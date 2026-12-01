@@ -151,7 +151,10 @@ fn rows_of_one_name_at_two_activations_are_apart() {
     assert_eq!(back.deployment.as_deref(), Some(first.as_str()));
     let mut b = PgStore::connect(&conn, &second).unwrap();
     let other = b.load().unwrap();
-    assert!(other.blocks.is_empty(), "another activation sees the rows");
+    assert!(
+        other.blocks.is_empty(),
+        "the rows of one activation are visible under another"
+    );
     assert_eq!(other.deployment.as_deref(), Some(second.as_str()));
     drop((a, b));
     let mut raw = postgres::Client::connect(&conn, postgres::NoTls).unwrap();
