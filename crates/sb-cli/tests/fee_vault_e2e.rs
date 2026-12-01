@@ -724,14 +724,31 @@ fn fee_vault_end_to_end() {
     );
     let acc = cli.ok(&["fee-vault", "accounts", "--name", "alice", "--vault", &url]);
     assert!(acc.contains("credit 0"), "{acc}");
+
+    // 8. a reorganisation deeper than k_min removes the reclaim's block
+    //    (and the two above it): the settled reclaim is reverted, the
+    //    credit it paid out comes back to the account, the fee it charged
+    //    is no longer earned, and the paid note leaves alice's wallet
+    let tip = shared.chain.lock().unwrap().height().unwrap();
+    shared.reorg(tip - 3, 900, 5);
+    cli.ok(&["sync"]);
+    let acc = cli.ok(&["fee-vault", "accounts", "--name", "alice", "--vault", &url]);
+    assert!(
+        acc.contains(&format!("credit {}", left_now + 2000)),
+        "{acc}"
+    );
+    assert_eq!(balance(&cli.ok(&["scan", "--name", "alice"])), before);
     stop_vault(&vault_cli, server, &url);
     let status = vault_cli.ok(&["fee-vault", "status", "--name", "vault"]);
     assert!(
-        status.contains("outstanding credit (upper bound): 0 sat"),
+        status.contains(&format!(
+            "outstanding credit (upper bound): {} sat",
+            left_now + 2000
+        )),
         "{status}"
     );
     assert!(
-        status.contains(&format!("earned: {} sat", fee1 + fee2 + est_transfer)),
+        status.contains(&format!("earned: {} sat", fee1 + fee2)),
         "{status}"
     );
 }

@@ -63,6 +63,19 @@ impl Shared {
         self.chain.lock().unwrap().push_block_salted(txs, salt)
     }
 
+    /// Reorganise: drop every block above `keep`, their transactions with
+    /// them (the other fork never carried them), and mine `fresh` empty
+    /// blocks salted from `salt` so the new tip is higher than the old.
+    pub fn reorg(&self, keep: u32, salt: u32, fresh: u32) -> BlockId {
+        let mut chain = self.chain.lock().unwrap();
+        chain.reorg_to(keep);
+        let mut id = chain.tip().expect("a block kept");
+        for i in 0..fresh {
+            id = chain.push_block_salted(Vec::new(), salt + i);
+        }
+        id
+    }
+
     /// Put a synthetic funding transaction (no inputs) into the mempool.
     pub fn fund(&self, script: &ScriptBuf, value: u64) -> Txid {
         let tx = Transaction {
