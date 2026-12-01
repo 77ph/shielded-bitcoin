@@ -116,8 +116,19 @@ impl Indexer {
     /// Bind the state to this deployment: a state built under another one
     /// (name, activation or salt) is refused rather than resumed from its
     /// tip under the wrong constants; an unbound state (new, or a file from
-    /// before the field) takes this deployment's id.
-    pub fn bind_state(&mut self) -> Result<(), crate::StateError> {
+    /// before the field) takes this deployment's id. `light` says whether
+    /// the caller is a proof client: a replayed state of the other kind is
+    /// refused rather than checked by the other kind's rules (the `light`
+    /// field comes from the store, so it cannot be what decides them).
+    pub fn bind_state(&mut self, light: bool) -> Result<(), crate::StateError> {
+        if !self.state.blocks.is_empty() && self.state.light.is_some() != light {
+            return Err(crate::StateError::Corrupt(if light {
+                "this state was built by a full replay; a proof client needs its own".into()
+            } else {
+                "this state was built by a proof client (no nullifier tree); a full replay needs its own"
+                    .into()
+            }));
+        }
         let id = self.deployment.state_id();
         match &self.state.deployment {
             Some(d) if *d != id => {

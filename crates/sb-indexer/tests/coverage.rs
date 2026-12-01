@@ -55,7 +55,7 @@ fn a_state_is_bound_to_its_deployment() {
     let d = deployment(&params, "bound");
     let mut idx = indexer(&params, &d);
     assert_eq!(idx.state.deployment, None);
-    idx.bind_state().unwrap();
+    idx.bind_state(false).unwrap();
     assert_eq!(idx.state.deployment.as_deref(), Some(d.state_id().as_str()));
     let json = idx.state.to_json();
     let back = ReplayState::from_json(&json).unwrap();
@@ -66,7 +66,7 @@ fn a_state_is_bound_to_its_deployment() {
         TransferVerifier::new(params.vk().clone()),
         back.clone(),
     );
-    same.bind_state().unwrap();
+    same.bind_state(false).unwrap();
     // another name, or another activation of the same name, does not
     let other = deployment(&params, "other");
     let mut idx2 = Indexer::new(
@@ -74,19 +74,19 @@ fn a_state_is_bound_to_its_deployment() {
         TransferVerifier::new(params.vk().clone()),
         back.clone(),
     );
-    let e = idx2.bind_state().unwrap_err().to_string();
+    let e = idx2.bind_state(false).unwrap_err().to_string();
     assert!(e.contains("built under deployment"), "{e}");
     let mut moved = d.clone();
     moved.activation_height += 1;
     let mut idx3 = Indexer::new(moved, TransferVerifier::new(params.vk().clone()), back);
-    assert!(idx3.bind_state().is_err());
+    assert!(idx3.bind_state(false).is_err());
     // a file from before the field is unbound and takes the deployment
     let mut unbound: serde_json::Value = serde_json::from_str(&json).unwrap();
     unbound.as_object_mut().unwrap().remove("deployment");
     let old = ReplayState::from_json(&unbound.to_string()).unwrap();
     assert_eq!(old.deployment, None);
     let mut idx4 = Indexer::new(d.clone(), TransferVerifier::new(params.vk().clone()), old);
-    idx4.bind_state().unwrap();
+    idx4.bind_state(false).unwrap();
     assert_eq!(
         idx4.state.deployment.as_deref(),
         Some(d.state_id().as_str())

@@ -317,7 +317,7 @@ fn accept_spend_reject_and_reorg() {
     let bound = |state: ReplayState| {
         let verifier = TransferVerifier::new(w.params.vk().clone());
         let mut i = Indexer::new(w.deployment.clone(), verifier, state);
-        i.bind_state().map_err(|e| e.to_string())
+        i.bind_state(false).map_err(|e| e.to_string())
     };
     assert!(bound(idx.state.clone()).is_ok());
     let mut planted = idx.state.clone();
@@ -355,6 +355,26 @@ fn accept_spend_reject_and_reorg() {
     let mut shifted = idx.state.clone();
     shifted.blocks.last_mut().unwrap().leaf_count_before += 1;
     assert!(bound(shifted).unwrap_err().contains("leaf count"));
+    // the kind of state is the caller's to say, not the file's
+    let mut flagged = idx.state.clone();
+    flagged.light = Some(Default::default());
+    assert!(
+        bound(flagged)
+            .unwrap_err()
+            .contains("built by a proof client")
+    );
+    let mut as_light = Indexer::new(
+        w.deployment.clone(),
+        TransferVerifier::new(w.params.vk().clone()),
+        idx.state.clone(),
+    );
+    assert!(
+        as_light
+            .bind_state(true)
+            .unwrap_err()
+            .to_string()
+            .contains("built by a full replay")
+    );
 
     // Roots: every replayed height has one; anchors below activation are empty.
     for h in ACTIVATION..=ACTIVATION + 2 {
