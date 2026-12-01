@@ -273,6 +273,14 @@ fn proxy_route_delay_and_anchor_policy() {
         100_000,
     );
     mine(1);
+    // a ledger that cannot be read is not an empty one
+    let ledger = relay_dir.join("wallets").join("relay.relay.json");
+    std::fs::write(&ledger, b"{").unwrap();
+    relay_cli.fails(
+        &["relay-serve", "--name", "relay", "--listen", "127.0.0.1:0"],
+        "relay ledger",
+    );
+    std::fs::remove_file(&ledger).unwrap();
     let server = Command::new(env!("CARGO_BIN_EXE_sb"))
         .arg("--profile")
         .arg(&relay_cli.profile)

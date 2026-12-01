@@ -1193,7 +1193,7 @@ pub fn run(ctx: &Ctx, cmd: FeeVaultCmd) -> Result<()> {
                 ctx.btc_network(),
                 fee_rate,
                 u32::MAX,
-            );
+            )?;
             r.max_checks_per_minute = max_checks_per_minute;
             r.sync_interval = Duration::from_secs(sync_interval);
             let mut v = Vault::new(r, ctx.ledger_path(&name), margin, &ctx.deployment, params)?;

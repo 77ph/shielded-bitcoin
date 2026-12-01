@@ -112,16 +112,17 @@ impl Relayer {
         network: bitcoin::Network,
         fee_rate: u64,
         max_per_hour: u32,
-    ) -> Self {
+    ) -> Result<Self> {
         let ledger_path = wallet_path.with_extension("relay.json");
-        let ledger = RelayLedger::load(&ledger_path).unwrap_or_else(|e| {
-            log::warn!(
-                "relay ledger {}: {e}; starting empty",
+        // a ledger that cannot be read is not an empty one: starting
+        // without it would pay again for what sits in the mempool
+        let ledger = RelayLedger::load(&ledger_path).with_context(|| {
+            format!(
+                "relay ledger {}: fix or remove the file",
                 ledger_path.display()
-            );
-            LoadedLedger::default()
-        });
-        Relayer {
+            )
+        })?;
+        Ok(Relayer {
             indexer,
             store,
             chain,
@@ -139,7 +140,7 @@ impl Relayer {
             checks: HashMap::new(),
             sync_interval: Duration::from_secs(5),
             last_sync: None,
-        }
+        })
     }
 
     /// Write the pending nullifiers and the payment times.
@@ -322,10 +323,25 @@ impl Relayer {
             bail!("busy: hourly budget spent, try later");
         }
         let carrier = self.build_carrier(envelope, memo)?;
-        let txid = self.broadcast_carrier(&carrier)?;
-        self.mark_pending(check.nullifiers);
+        // the ledger before the broadcast: a crash between the two leaves
+        // the transfer marked as paid for (the operator removes the entry
+        // from the ledger file once sure the carrier never went out); the
+        // other order would pay for it twice. A broadcast that reports its
+        // failure takes the entry back.
+        self.mark_pending(check.nullifiers.iter().copied());
         self.paid_at.push(now);
         self.save_ledger()?;
+        let txid = match self.broadcast_carrier(&carrier) {
+            Ok(txid) => txid,
+            Err(e) => {
+                for nf in &check.nullifiers {
+                    self.pending.remove(nf);
+                }
+                self.paid_at.pop();
+                self.save_ledger()?;
+                return Err(e);
+            }
+        };
         log::info!(
             "relayed transfer {} (anchor {}) in {txid}, fee {} sat",
             hex::encode(&sb_primitives::encoding::fr_to_bytes(&check.h_body)[..8]),
@@ -424,7 +440,6 @@ struct RelayLedger {
     paid_at: Vec<u64>,
 }
 
-#[derive(Default)]
 struct LoadedLedger {
     pending: HashSet<Fr>,
     paid_at: Vec<u64>,

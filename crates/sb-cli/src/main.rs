@@ -1803,7 +1803,7 @@ fn main() -> Result<()> {
                 ctx.btc_network(),
                 fee_rate,
                 max_per_hour,
-            );
+            )?;
             r.max_checks_per_minute = max_checks_per_minute;
             r.sync_interval = std::time::Duration::from_secs(sync_interval);
             r.serve(listener, max_requests)?;
