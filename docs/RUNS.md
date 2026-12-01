@@ -880,3 +880,78 @@ and 657, so the instances have the same length in both shapes and the
 512 bytes between 70 040 and 70 552 are one slot's sixteen elements.
 Three quarters of a step are the two instance vectors; the two proofs
 are a fifth.
+
+## Public signet, 25 November – 1 December 2026: the catch-up's end, five days at the tip, the binary switched between steps, the prover's memory over 36 hours (deployment `signet-a-2`)
+
+**The catch-up's end.** The follower restarted from the genesis at
+18:52:07 UTC on 24 November (above) wrote **step 229** (blocks
+332476–332484) at 20:49:43 UTC on the 25th and from step 230 on waited
+the 1 800 s settle before every step: it had reached the tip. **229
+steps, 2 052 blocks (330433–332484) in 25 h 58 min** from the restart,
+24 h 37 min net of the 1 h 20 min pause for the second-key-set test —
+**83.3 blocks an hour** with the key generation included, the blocks
+the network added meanwhile counted. The second half of the catch-up
+(steps 146–227, after the resume, host load mostly 9–19) proved its
+eight-empty-block steps in 381.8 s median (quartiles 332 and 428,
+extremes 304.5 and 832.0; N = 82) against 362.0 s in the first half;
+the interval between step files was the same (382 s median, N = 81).
+No step carried a slot: the deployment saw no transfer in the period.
+
+**The binary switched between steps** (20:35 UTC on the 25th). The
+follower was stopped three seconds after it wrote step 227 (blocks
+332458–332466, 20:35:27 UTC) and started again from the state on disk
+with a binary built from `0042f28`, the week's hardening commits (its
+loaded state is now re-derived from the envelopes it keeps before use;
+the live state passed). Before the switch the new binary decided the
+newest step alone against the live data directory (keys read in 22.1 s,
+step 226 accepted in 4.13 s). Started at 20:35:35 UTC under host load
+≈ 12, it read its keys in **171 s** (129.9 s the parameters and key
+files, 30.7 the transfer key and padding, 7.9 the shapes, 2.9 step 0),
+resumed from the chain state (227 steps, next block 332467, digest
+`df6410c6…`) and wrote **step 228** at 20:44:30 UTC, 543 s after step
+227 (proved in 332.6 s, decided in 2.15 s, 70 552 bytes). The chain
+continues from the state the old binary left; no step was redone.
+
+**Five days at the tip** (steps 230–433, 20:49 UTC on 25 November to
+11:32 UTC on 1 December, 134.1 h). Every step waits the settle and
+takes the blocks that arrived: **1–8 blocks a step** (one step of one,
+47 of two, 54 of three, 40 of four, 32 of five, 19 of six, 8 of seven,
+3 of eight), all without events; **765 blocks in 134.1 h = 5.70 blocks
+an hour**, the network's rate. Proved in **271.8 s median** (quartiles
+264.4 and 279.3, extremes 255.1 and 448.6; N = 204), decided in 2.1 s
+(1.6–5.2); a step file every **2 196 s median** (quartiles 2 075 and
+2 505, extremes 2 057 and 3 635; N = 203): the settle wait, the fetch
+and the prove. Every step 70 552 bytes; no reorganisation (nothing in
+`orphaned/`, no rollback in the log). The whole chain stands at **433
+steps, 2 823 blocks (330433–333255), 160.7 h after the genesis
+restart**.
+
+**The step's proving time does not depend on the blocks it holds**, it
+depends on the host's load. At the tip, by blocks a step: two 268.9 s
+(N = 47), three 271.0 (54), four 269.7 (40), five 274.6 (32), six
+281.0 (19), seven 278.6 (8), eight 283.7 (3) — medians within 15 s of
+one another, the circuit being of one fixed shape (eight block slots,
+the unused ones padded); the catch-up's eight-block steps took 362 and
+382 s median only because the host's load was 7–19 then and 2.8–8.6
+now (the host's one-minute load with the follower idle: 4.2 median;
+while it proves: 7.6 median — the prover's own four threads).
+
+**The prover's memory over 36 hours** (`sample-follower.sh`: one line
+a minute with the follower's `VmRSS` and `VmHWM`, the host's load and
+the container's `memory.current`; 2 160 samples, 10:52 UTC on 25
+November to 22:54 UTC on the 26th; 27 minutes with no follower during
+the pause for the second-key-set test; `/proc` values in MiB):
+
+| Phase | Resident, between steps | Resident, proving | Share of minutes ≥ 15 GiB |
+|---|---|---|---|
+| Catching up (steps 146–227, 554 min) | 11.2–12.7 GiB trough | up to 21 775 MiB | 57 % |
+| At the tip (steps 230–~290, 1 554 min from 21:00 UTC on the 25th) | **11 042–11 047 MiB** (plateau; 10 766–11 935 over all idle minutes) | up to 21 751 MiB; 60 episodes of 1–5 minutes (median 2) above 12 GiB | 7.0 % (9.4 % ≥ 12 GiB, 4.1 % ≥ 20 GiB) |
+
+The high-water mark of both binaries is **21 775 MiB** (22.8 GB), the
+chain tests' peaks of 22.78–22.85 GB (`/usr/bin/time`) being the same
+figure with the test's own keys; the idle plateau is the key set
+resident (the prover's 1.11 GB of key files expand to about 11 GiB in
+memory, §6 of `REPLAY-PROOF-A.md`). The container's `memory.current`
+followed the process: 11 098 MiB median at the tip, 22 646 MiB at most.
+Below 12 GiB the follower is waiting; it proves for about 4.5 of every
+36.6 minutes.
