@@ -227,6 +227,7 @@ pub fn prove(
     let mut store: Box<dyn StateStore> = Box::new(JsonStore::new(dir.indexer()));
     let state = store.load()?;
     let mut idx = Indexer::new(ctx.deployment.clone(), ctx.deployment.verifier()?, state);
+    idx.bind_state()?;
     let chain = ctx.chain_source()?;
     let (mut prover, next) = match std::fs::read(dir.chain_state()) {
         Ok(b) => {
