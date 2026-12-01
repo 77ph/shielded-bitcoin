@@ -205,6 +205,12 @@ impl ReplayState {
 
     /// Undo every block above `height`.
     pub fn rollback_to(&mut self, height: u32) {
+        // the sizes before the oldest block popped; the trees are truncated
+        // once, at the end (a truncation rebuilds a tree from its leaves,
+        // and one a block made a prover's rollback to the genesis over
+        // thousands of blocks take more than an hour on the root tree)
+        let mut before = None;
+        let mut unspent = 0usize;
         while let Some(last) = self.blocks.last() {
             if last.height <= height {
                 break;
@@ -213,11 +219,15 @@ impl ReplayState {
             for nf in &cp.nullifiers_added {
                 self.nullifiers.remove(&fp_to_bytes(nf));
             }
-            self.unspend_last(cp.nullifiers_added.len());
-            self.tree.truncate(cp.leaf_count_before);
-            self.events.truncate(cp.events_before);
-            self.rejections.truncate(cp.rejections_before);
+            unspent += cp.nullifiers_added.len();
             self.roots.remove(&cp.height);
+            before = Some((cp.leaf_count_before, cp.events_before, cp.rejections_before));
+        }
+        if let Some((leaves, events, rejections)) = before {
+            self.unspend_last(unspent);
+            self.tree.truncate(leaves);
+            self.events.truncate(events);
+            self.rejections.truncate(rejections);
             self.h_tree.truncate(self.blocks.len() as u64 + 1);
             self.batches.truncate(self.blocks.len());
         }
