@@ -978,3 +978,54 @@ set, are not separated. The laptop of 25 November (20 threads, load
 2.6–6.7) read the same set in 8.2–8.3 s and decided in 0.50–0.52 s.
 The resident size is the same 243 MB on both machines. This is the
 quietest figure the shared host gives; no quiet-machine figure exists.
+
+## Public signet, 1 December 2026: a third shape for the step — two proofs over six slots, the keys, one step from the genesis and its decision (deployment `signet-a-2`)
+
+**Why.** The two shapes run so far — two proofs over three slots (the
+chain test) and over four (the deployment) — both fit 2^18 rows and
+differ on the wire by one slot's sixteen field elements; the open
+question was what a wider step costs. A six-slot shape was run on the
+server with the follower stopped for it (12:42–15:14 UTC; its state
+file copied into a fresh data directory; the binary of `0042f28`; host
+load 5–8 from other projects).
+
+**The keys.** Two proofs over six slots, eight empty blocks a step,
+k = 18/18: generated in **739 s** (1 069 s for the four-slot set on
+24 November under load 7–19; 1 239 s for the three-slot chain test the
+same day) and written in 1 s; the files the same sizes as the four-slot
+set's — proving keys 647 and 429 MB, parameters 16 MB each, verifying
+keys 1.28 and 0.95 MB — because the circuits are the same 2^18 rows
+and only the relation's filled rows grow. The relation printed
+**8 987 small rows** at six slots against 6 461 at four and 5 198 at
+three: **1 263 rows a slot**, as before; the key-generation count 7 747
+against 5 221, the same 1 263 a slot. The verifier parts did not move:
+the field sides printed 3 268, 3 192, 3 192 and 4 199 rows and the group
+sides 221, 221, 586 and 657 public inputs, as at four slots, so the
+instances keep their 1 032 and 665 values.
+
+**The step.** Step 1 from the genesis, blocks 330433–330441 (eight
+without events, no slot used): proved in **276.7 s** with no wait,
+**71 576 bytes** on the wire — 70 552 plus two slots of sixteen field
+elements (2 × 512) — decided by the prover in 2.03 s. The same nine
+blocks took 359.5 s at four slots on 24 November (load 7–19), and the
+four-slot steps at the tip have median 271.8 s (above): the slot count
+does not show in the proving time within the host's spread. The
+prover's peak resident **21 864 MiB** (22.9 GB; 21 775 MiB at the
+four-slot peak of the 36-hour sample above). One step, one run.
+
+**The decider.** `replay-decide --latest` under the six-slot keys, host
+load 7.8: keys read in **14.4 s** (parameters and verifying keys 8.1,
+the transfer key 0.4, the shapes 5.9), step 1 **accepted in 1.71 s**,
+27.6 s wall, 242.5 MB resident — the four-slot decider's figures of the
+morning (14.7–15.3 s, 1.82–2.21 s, 243.0 MB) within their spread.
+
+**What the run also found.** The prover process ran 2 h 31 min 50 s for
+739 s of key generation and 277 s of proving: about **2 h 14 min** went
+to rolling the copied state (2 831 blocks, 330433–333263) back to the
+genesis, single-threaded and without I/O — `rollback_to` rebuilt the
+note tree and the root tree from their leaves once for every block it
+popped, quadratic in the depth. Fixed in `48b846c` (the trees are
+truncated once, for the oldest block popped); the fix is not yet
+measured on the server. The follower was restarted at 15:14:49 UTC on
+its own four-slot keys and state, step 435 the last written before the
+stop.
