@@ -469,8 +469,14 @@ impl RelayLedger {
     }
 
     fn save(&self, path: &PathBuf) -> Result<()> {
+        use std::io::Write;
         let tmp = path.with_extension("tmp");
-        std::fs::write(&tmp, serde_json::to_vec_pretty(self)?)?;
+        // written and synced before the rename: a power loss leaves either
+        // the old ledger or the new one, not a truncated file
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(&serde_json::to_vec_pretty(self)?)?;
+        f.sync_all()?;
+        drop(f);
         std::fs::rename(&tmp, path)?;
         Ok(())
     }
