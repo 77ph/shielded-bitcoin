@@ -1028,4 +1028,6 @@ popped, quadratic in the depth. Fixed in `48b846c` (the trees are
 truncated once, for the oldest block popped); the fix is not yet
 measured on the server. The follower was restarted at 15:14:49 UTC on
 its own four-slot keys and state, step 435 the last written before the
-stop.
+stop; it wrote step 436 (blocks 333264–333272, nine blocks, no wait —
+the tip had moved on during the two and a half hours) in 272.1 s,
+decided in 1.87 s, 70 552 bytes.
