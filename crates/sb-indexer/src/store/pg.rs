@@ -69,7 +69,13 @@ impl PgStore {
     /// is the state id the rows are keyed by.
     pub fn connect(conn: &str, deployment: &str) -> Result<Self, StoreError> {
         let mut client = Client::connect(conn, NoTls)?;
-        client.batch_execute(SCHEMA)?;
+        // the schema under a transaction lock: two first connections at
+        // once would otherwise race in CREATE TABLE IF NOT EXISTS and one
+        // of them fail on the catalogue's unique index
+        let mut tx = client.transaction()?;
+        tx.execute("SELECT pg_advisory_xact_lock(hashtext('sb_schema'))", &[])?;
+        tx.batch_execute(SCHEMA)?;
+        tx.commit()?;
         // one writer per deployment: a session lock, held while this
         // connection lives (two indexers appending to one deployment's
         // rows would interleave their blocks)
