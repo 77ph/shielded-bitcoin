@@ -130,6 +130,24 @@ fn mint_spend_reject_reorg_and_persist() {
     let mut moved = idx.state.clone();
     moved.events[0].leaves[0] += Fp::from(1u64);
     assert!(bound(moved).unwrap_err().contains("not the tree's"));
+    let mut forged_root = idx.state.clone();
+    let last = *forged_root.roots.keys().next_back().unwrap();
+    forged_root.roots.insert(last, Fp::from(9u64));
+    assert!(
+        bound(forged_root)
+            .unwrap_err()
+            .contains("root is not the tree's")
+    );
+    let mut miscounted = idx.state.clone();
+    miscounted.blocks[0].nullifiers_added.push(Fp::from(3u64));
+    assert!(
+        bound(miscounted)
+            .unwrap_err()
+            .contains("nullifiers are not its events'")
+    );
+    let mut shifted = idx.state.clone();
+    shifted.blocks.last_mut().unwrap().leaf_count_before += 1;
+    assert!(bound(shifted).unwrap_err().contains("leaf count"));
 
     // reorganisation: block 1002 is replaced by an empty one
     chain.reorg_to(1001);

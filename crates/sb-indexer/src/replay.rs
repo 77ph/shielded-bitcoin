@@ -206,6 +206,50 @@ impl Indexer {
         if position as u64 != s.tree.size() {
             return Err(corrupt("the tree holds leaves no event made"));
         }
+        // the checkpoints: each block's counters are where the events and
+        // rejections stood before it, its events are at its height, its
+        // nullifiers are its events' and the root recorded for it is the
+        // tree's after its leaves (a planted root would open the anchor
+        // window to notes no block made)
+        let (mut ev, mut rj) = (0usize, 0usize);
+        for (i, b) in s.blocks.iter().enumerate() {
+            let next = s.blocks.get(i + 1);
+            let ev_end = next.map_or(s.events.len(), |n| n.events_before);
+            let rj_end = next.map_or(s.rejections.len(), |n| n.rejections_before);
+            if b.events_before != ev
+                || b.rejections_before != rj
+                || ev_end < ev
+                || ev_end > s.events.len()
+                || rj_end < rj
+                || rj_end > s.rejections.len()
+            {
+                return Err(corrupt("a block's counters are not the events'"));
+            }
+            let leaf_at = |e: usize| s.events.get(e).map_or(s.tree.size(), |x| x.first_position);
+            if b.leaf_count_before != leaf_at(ev) {
+                return Err(corrupt("a block's leaf count is not the tree's"));
+            }
+            let in_block = &s.events[ev..ev_end];
+            if in_block.iter().any(|e| e.height != b.height) {
+                return Err(corrupt("an event is not at its block's height"));
+            }
+            if s.light.is_none() {
+                let added: Vec<_> = in_block
+                    .iter()
+                    .flat_map(|e| e.nullifiers.iter().copied())
+                    .collect();
+                if b.nullifiers_added != added {
+                    return Err(corrupt("a block's nullifiers are not its events'"));
+                }
+            }
+            if s.roots.get(&b.height) != Some(&s.tree.root_at(leaf_at(ev_end))) {
+                return Err(corrupt("a block's root is not the tree's"));
+            }
+            (ev, rj) = (ev_end, rj_end);
+        }
+        if ev != s.events.len() || s.roots.len() != s.blocks.len() {
+            return Err(corrupt("events or roots beyond the blocks"));
+        }
         if s.light.is_none() {
             let mut spent = HashSet::with_capacity(s.nullifiers.len());
             for nf in s.events.iter().flat_map(|e| e.nullifiers.iter()) {
