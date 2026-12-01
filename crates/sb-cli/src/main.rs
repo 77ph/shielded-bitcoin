@@ -538,7 +538,10 @@ impl Ctx {
 
     fn store(&self) -> Result<Box<dyn sb_indexer::StateStore>> {
         Ok(match &self.db {
-            Some(conn) => Box::new(sb_indexer::PgStore::connect(conn, &self.deployment.name)?),
+            Some(conn) => Box::new(sb_indexer::PgStore::connect(
+                conn,
+                &self.deployment.state_id(),
+            )?),
             None => Box::new(sb_indexer::JsonStore::new(self.state_path())),
         })
     }

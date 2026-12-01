@@ -124,6 +124,41 @@ fn pg_store_round_trip_and_rollback() {
 
 /// Rows damaged outside the indexer are reported as corruption, never
 /// silently replayed into state.
+/// Rows are keyed by the state id the CLI passes (name, activation, salt):
+/// the same name at another activation sees none of them, and a loaded
+/// state carries the id it was stored under.
+#[test]
+#[ignore]
+fn rows_of_one_name_at_two_activations_are_apart() {
+    let conn = std::env::var("SB_TEST_PG").expect("SB_TEST_PG connection string");
+    let pid = std::process::id();
+    let first = format!("pgid-{pid}@10/00");
+    let second = format!("pgid-{pid}@20/00");
+    let mut a = PgStore::connect(&conn, &first).unwrap();
+    let mut state = ReplayState::new();
+    state.blocks.push(sb_indexer::BlockCheckpoint {
+        height: 10,
+        hash: bitcoin::BlockHash::all_zeros(),
+        leaf_count_before: 0,
+        events_before: 0,
+        rejections_before: 0,
+        nullifiers_added: vec![],
+    });
+    state.roots.insert(10, state.tree.root());
+    a.commit_block(&state, 0).unwrap();
+    let back = a.load().unwrap();
+    assert_eq!(back.blocks.len(), 1);
+    assert_eq!(back.deployment.as_deref(), Some(first.as_str()));
+    let mut b = PgStore::connect(&conn, &second).unwrap();
+    let other = b.load().unwrap();
+    assert!(other.blocks.is_empty(), "another activation sees the rows");
+    assert_eq!(other.deployment.as_deref(), Some(second.as_str()));
+    drop((a, b));
+    let mut raw = postgres::Client::connect(&conn, postgres::NoTls).unwrap();
+    raw.execute("DELETE FROM sb_blocks WHERE deployment = $1", &[&first])
+        .unwrap();
+}
+
 #[test]
 #[ignore]
 fn pg_store_rejects_corrupt_rows() {

@@ -1,6 +1,9 @@
 //! PostgreSQL store: every block is one transaction appending its leaves,
 //! events, rejections, nullifiers and root; rollback deletes above a height.
-//! Tables are shared by deployments and keyed by deployment name.
+//! Tables are shared by deployments and keyed by the deployment's state id
+//! (name, activation height and salt, [`crate::Deployment::state_id`]): a
+//! name redeployed at another activation starts from empty rows instead of
+//! resuming the old ones under the wrong constants.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -62,7 +65,8 @@ fn arr32(b: &[u8], what: &str) -> Result<[u8; 32], StoreError> {
 impl PgStore {
     /// `conn` is a libpq-style string or URL, e.g.
     /// `host=/var/run/postgresql dbname=shielded_bitcoin` (peer auth) or
-    /// `postgresql://user:pass@127.0.0.1/shielded_bitcoin`.
+    /// `postgresql://user:pass@127.0.0.1/shielded_bitcoin`; `deployment`
+    /// is the state id the rows are keyed by.
     pub fn connect(conn: &str, deployment: &str) -> Result<Self, StoreError> {
         let mut client = Client::connect(conn, NoTls)?;
         client.batch_execute(SCHEMA)?;
@@ -207,7 +211,7 @@ impl StateStore for PgStore {
             nullifier_tree: Default::default(),
             root_tree: Default::default(),
             light: None,
-            deployment: None,
+            deployment: Some(self.deployment.clone()),
         };
         state.rebuild_commitments();
         Ok(state)
