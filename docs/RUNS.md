@@ -955,3 +955,26 @@ memory, §6 of `REPLAY-PROOF-A.md`). The container's `memory.current`
 followed the process: 11 098 MiB median at the tip, 22 646 MiB at most.
 Below 12 GiB the follower is waiting; it proves for about 4.5 of every
 36.6 minutes.
+
+**The decider on the server with the follower idle** (1 December, 12:07–12:09
+UTC; `e4-run.sh`: the script waited for the follower to write step 434 —
+blocks 333256–333257, 12:06:59 UTC — and, the follower now in its 1 800 s
+settle wait at its 11 GiB plateau, ran the latest-step decider three times
+in the same container under `/usr/bin/time -v`; the binary of `0042f28`,
+the deployment's own key set, host load 5.1–6.0 from other projects):
+
+| Run | Keys read (s) | Step 434 decided (s) | Wall clock (s) | Peak resident (MB) |
+|---|---|---|---|---|
+| 1 | 15.1 | 2.03 | 29.3 | 243.0 |
+| 2 | 15.3 | 2.21 | 28.3 | 243.0 |
+| 3 | 14.7 | 1.82 | 27.0 | 242.9 |
+
+Beside the *proving* follower on 24 November the same server read the
+old set's decider part in 29.9 s (17.9 s with the transfer key's files
+present) and decided a step in 3.18 and 2.86 s; with the follower idle
+and the new set (its decider part 36 MB) the read is 15 s and the
+decision 2 s — the two effects, the prover's load gone and the smaller
+set, are not separated. The laptop of 25 November (20 threads, load
+2.6–6.7) read the same set in 8.2–8.3 s and decided in 0.50–0.52 s.
+The resident size is the same 243 MB on both machines. This is the
+quietest figure the shared host gives; no quiet-machine figure exists.
