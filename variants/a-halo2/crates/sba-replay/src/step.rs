@@ -72,6 +72,11 @@ impl Circuit<Fp> for StepP {
         // here gates canonicity, and nothing needs to.
         let mut ch = FieldChip::new(&cfg.field);
         let l = &mut layouter;
+        assert_eq!(
+            inputs.len() + outputs.len(),
+            self.link.len(),
+            "one link list per field-side cell"
+        );
         let two_128 = ch.constant(l, Fp::from_u128(1u128 << 64).square())?;
         for (cell, m) in inputs.iter().chain(outputs.iter()).zip(&self.link) {
             // the T_q instance values at `m`, each as the cells T_p carries it in

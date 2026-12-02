@@ -32,6 +32,11 @@ pub fn bind<F: PrimeField>(
     instance_values: &[Vec<AssignedCell<F, F>>],
     offset: usize,
 ) -> Result<(), Error> {
+    assert_eq!(
+        cells.len(),
+        links.len(),
+        "one link list per field-side cell"
+    );
     let two_128 = ch.constant(l, F::from_u128(1u128 << 64).square())?;
     for (cell, m) in cells.iter().zip(links) {
         if m.is_empty() {
