@@ -122,17 +122,21 @@ impl<F: TranscriptField> TranscriptConfig<F> {
         // s0 = c + 2^128 h, and the pair is the canonical one: e = [h =
         // 2^126] (boolean, forced both ways through inv), h − e and c + e
         // (2^128 − p_lo) are the cells the range checks below bound by
-        // 2^126 and 2^128 — so either h < 2^126, or h = 2^126 and c < p_lo
+        // 2^126 and 2^128 — so either h < 2^126, or h = 2^126 and c < p_lo.
+        // Three rows, the selector on the middle one: the queries are at
+        // the rotations −1, 0, 1, the ones the recursive verifier of this
+        // circuit knows (`fieldside_body::rot_of`); a rotation of 2 would
+        // not be.
         let gap = two_128::<F>() - F::from_u128(p_lo::<F>());
         meta.create_gate("s0 = c + 2^128 h, canonical", |m| {
             let q = m.query_selector(q_split);
-            let s0 = m.query_advice(split[0], Rotation::cur());
-            let c = m.query_advice(split[1], Rotation::cur());
-            let h = m.query_advice(split[2], Rotation::cur());
-            let e = m.query_advice(split[0], Rotation::next());
-            let inv = m.query_advice(split[1], Rotation::next());
-            let hm = m.query_advice(split[2], Rotation::next());
-            let cp = m.query_advice(split[0], Rotation(2));
+            let s0 = m.query_advice(split[0], Rotation::prev());
+            let c = m.query_advice(split[1], Rotation::prev());
+            let h = m.query_advice(split[2], Rotation::prev());
+            let e = m.query_advice(split[0], Rotation::cur());
+            let inv = m.query_advice(split[1], Rotation::cur());
+            let hm = m.query_advice(split[2], Rotation::cur());
+            let cp = m.query_advice(split[0], Rotation::next());
             let one = Expression::Constant(F::ONE);
             let d = h.clone() - Expression::Constant(two_126::<F>());
             Constraints::with_selector(
@@ -237,7 +241,8 @@ impl<F: TranscriptField> TranscriptConfig<F> {
         let (c, h, hm, cp) = layouter.assign_region(
             || "challenge split",
             |mut r| {
-                self.q_split.enable(&mut r, 0)?;
+                // the gate looks one row up and one down from the selector
+                self.q_split.enable(&mut r, 1)?;
                 s0.copy_advice(|| "s0", &mut r, self.split[0], 0)?;
                 let c = r.assign_advice(|| "c", self.split[1], 0, || cv)?;
                 let h = r.assign_advice(|| "h", self.split[2], 0, || hv)?;
