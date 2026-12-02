@@ -225,10 +225,14 @@ wallet:
 }
 ```
 
-`raw` and `nullifiers` are kept while the entry is unsettled (I3), that
-is until replay has accepted the transfer `K_min` blocks below the tip, and
-dropped once replay has accepted the transfer; `at` is the vault's tip
-when the entry was written.
+`raw` and `nullifiers` are kept for the entry's life (I3): an entry is
+unsettled until replay has accepted the transfer `K_min` blocks below the
+tip, and a settled entry whose transfer a deeper reorganisation removes
+goes back to unsettled and is re-broadcast from them at once — its charge
+stands while the transfer can return, and it settles again when it does,
+so a branch that returns (A → B → A) finds the entry as it was. Only a
+transfer the network refuses is reverted, its charge given back. `at` is
+the vault's tip when the entry was written.
 
 Invariants, checked by the code on every write and reported by
 `sb fee-vault status`:

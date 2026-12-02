@@ -726,29 +726,51 @@ fn fee_vault_end_to_end() {
     assert!(acc.contains("credit 0"), "{acc}");
 
     // 8. a reorganisation deeper than k_min removes the reclaim's block
-    //    (and the two above it): the settled reclaim is reverted, the
-    //    credit it paid out comes back to the account, the fee it charged
-    //    is no longer earned, and the paid note leaves alice's wallet
+    //    (and the two above it): the settled reclaim goes back to unsettled
+    //    and is re-broadcast; its charge stands while the transfer can
+    //    return, and the paid note is out of alice's wallet meanwhile
     let tip = shared.chain.lock().unwrap().height().unwrap();
+    let saved: Vec<bitcoin::Block> = {
+        let chain = shared.chain.lock().unwrap();
+        let first = (tip - 3 + 1 - chain.start_height()) as usize;
+        chain.blocks()[first..].to_vec()
+    };
     shared.reorg(tip - 3, 900, 5);
     cli.ok(&["sync"]);
     let acc = cli.ok(&["fee-vault", "accounts", "--name", "alice", "--vault", &url]);
-    assert!(
-        acc.contains(&format!("credit {}", left_now + 2000)),
-        "{acc}"
-    );
+    assert!(acc.contains("credit 0"), "the charge stands: {acc}");
     assert_eq!(balance(&cli.ok(&["scan", "--name", "alice"])), before);
+    assert!(
+        !shared.mempool.lock().unwrap().is_empty(),
+        "the vault re-broadcast the reclaim"
+    );
+    // 9. A → B → A: the original branch returns, block by block with the
+    //    same headers; the reclaim settles again and nothing is counted
+    //    twice — the note is back and the credit stays consumed
+    {
+        let mut chain = shared.chain.lock().unwrap();
+        chain.reorg_to(tip - 3);
+        for b in &saved {
+            let id = chain.push_block_salted(b.txdata[1..].to_vec(), b.header.nonce);
+            assert_eq!(id.hash, b.block_hash(), "the same block again");
+        }
+    }
+    shared.mempool.lock().unwrap().clear();
+    cli.ok(&["sync"]);
+    let acc = cli.ok(&["fee-vault", "accounts", "--name", "alice", "--vault", &url]);
+    assert!(acc.contains("credit 0"), "{acc}");
+    assert_eq!(
+        balance(&cli.ok(&["scan", "--name", "alice"])),
+        before + paid
+    );
     stop_vault(&vault_cli, server, &url);
     let status = vault_cli.ok(&["fee-vault", "status", "--name", "vault"]);
     assert!(
-        status.contains(&format!(
-            "outstanding credit (upper bound): {} sat",
-            left_now + 2000
-        )),
+        status.contains("outstanding credit (upper bound): 0 sat"),
         "{status}"
     );
     assert!(
-        status.contains(&format!("earned: {} sat", fee1 + fee2)),
-        "{status}"
+        status.contains(&format!("earned: {} sat", fee1 + fee2 + est_transfer)),
+        "the reclaim's fee is earned once: {status}"
     );
 }

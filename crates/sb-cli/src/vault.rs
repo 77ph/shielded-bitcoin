@@ -49,7 +49,8 @@ const WITHDRAW_MEMO_LEN: usize = 46;
 // ---------------------------------------------------------------- ledger
 
 /// A draw (§6): what was charged for which publication, and what is
-/// needed to re-broadcast it until replay accepts it (I3).
+/// needed to re-broadcast it until replay accepts it — kept after it
+/// settles too, for a reorganisation that removes it again (I3).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Draw {
     pub txid: String,
@@ -268,11 +269,16 @@ impl Vault {
     }
 
     /// Mark draws and reclaims whose transfer replay has accepted and that
-    /// are `k_min` blocks deep (I3): their raw transactions and nullifiers
-    /// are no longer needed. Shallower ones stay unsettled, so a
-    /// reorganisation within `k_min` still finds what to re-broadcast. A
-    /// settled entry whose transfer a deeper reorganisation removed is
-    /// reverted: nothing was published for it, so the charge goes back.
+    /// are `k_min` blocks deep (I3) settled. Shallower ones stay unsettled,
+    /// so a reorganisation within `k_min` still finds what to re-broadcast.
+    /// A settled entry whose transfer a deeper reorganisation removed goes
+    /// back to unsettled and is re-broadcast from its kept raw transactions
+    /// at once: its charge stands while the transfer can return, and it
+    /// settles again when it does — the entry is never deleted on
+    /// departure, so a branch that comes back (A → B → A) finds it where it
+    /// was. Only a transfer the network refuses (or an entry from before
+    /// raw transactions were kept, which cannot be re-broadcast) is
+    /// reverted, its charge given back.
     fn settle(&mut self) -> Result<()> {
         let tip = self.r.indexer.state.last_height().unwrap_or(0);
         let k_min = self.k_min;
@@ -286,61 +292,103 @@ impl Vault {
             .map(|e| (hex_fr(&e.h_body), e.height.saturating_add(k_min) <= tip))
             .collect();
         let mut changed = false;
-        let mut unlock = Vec::new();
-        for (key, a) in self.ledger.accounts.iter_mut() {
+        for a in self.ledger.accounts.values_mut() {
             for d in a.draws.iter_mut() {
                 if !d.settled && accepted.get(&d.h_body) == Some(&true) {
                     d.settled = true;
-                    d.raw.clear();
-                    d.nullifiers.clear();
                     changed = true;
                 }
             }
             for r in a.reclaims.iter_mut() {
                 if !r.settled && accepted.get(&r.h_body) == Some(&true) {
                     r.settled = true;
-                    r.raw.clear();
-                    r.nullifiers.clear();
                     changed = true;
                 }
             }
-            let gone = |settled: bool, h_body: &String| settled && !accepted.contains_key(h_body);
-            let reverted_fees: u64 = a
-                .draws
-                .iter()
-                .filter(|d| gone(d.settled, &d.h_body))
-                .map(|d| d.fee)
-                .sum();
-            if reverted_fees > 0 {
-                a.draws.retain(|d| !gone(d.settled, &d.h_body));
-                a.released = a.released.saturating_sub(reverted_fees);
-                changed = true;
+        }
+        // settled entries whose transfer left the chain: (key, is_draw, index)
+        let gone = |settled: bool, h_body: &String| settled && !accepted.contains_key(h_body);
+        let mut departed: Vec<(String, bool, usize)> = Vec::new();
+        for (key, a) in &self.ledger.accounts {
+            departed.extend(
+                a.draws
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, d)| gone(d.settled, &d.h_body))
+                    .map(|(i, _)| (key.clone(), true, i)),
+            );
+            departed.extend(
+                a.reclaims
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, r)| gone(r.settled, &r.h_body))
+                    .map(|(i, _)| (key.clone(), false, i)),
+            );
+        }
+        // re-broadcast each; what the network refuses is reverted below
+        let mut revert: Vec<(String, bool, usize)> = Vec::new();
+        let mut pending: Vec<Fr> = Vec::new();
+        for (key, is_draw, i) in &departed {
+            let a = &self.ledger.accounts[key];
+            let (what, txid, raw, nullifiers) = if *is_draw {
+                let d = &a.draws[*i];
+                ("draw", &d.txid, &d.raw, &d.nullifiers)
+            } else {
+                let r = &a.reclaims[*i];
+                ("reclaim", &r.txid, &r.raw, &r.nullifiers)
+            };
+            if raw.is_empty() {
                 log::warn!(
-                    "settled draws of {} left the chain; {reverted_fees} sat of credit given back",
+                    "settled {what} {txid} of {} left the chain and cannot be re-broadcast (no raw transactions kept); reverting",
                     &key[..16]
                 );
-            }
-            let reverted_credit: u64 = a
-                .reclaims
-                .iter()
-                .filter(|r| gone(r.settled, &r.h_body))
-                .map(|r| r.credit)
-                .sum();
-            if reverted_credit > 0 {
-                unlock.extend(
-                    a.reclaims
+                revert.push((key.clone(), *is_draw, *i));
+            } else if self.rebroadcast(raw)? {
+                log::warn!(
+                    "settled {what} {txid} of {} left the chain; re-broadcast, unsettled again",
+                    &key[..16]
+                );
+                pending.extend(
+                    nullifiers
                         .iter()
-                        .filter(|r| gone(r.settled, &r.h_body))
-                        .map(|r| r.h_body.clone()),
+                        .filter_map(|h| hex::decode(h).ok())
+                        .filter_map(|b| fr_from_bytes(&b).ok()),
                 );
-                a.reclaims.retain(|r| !gone(r.settled, &r.h_body));
-                a.reclaimed = a.reclaimed.saturating_sub(reverted_credit);
-                changed = true;
+            } else {
                 log::warn!(
-                    "a settled reclaim of {} left the chain; {reverted_credit} sat of credit given back",
+                    "settled {what} {txid} of {} left the chain and the network refuses it; reverting",
                     &key[..16]
                 );
+                revert.push((key.clone(), *is_draw, *i));
             }
+        }
+        for (key, is_draw, i) in &departed {
+            let a = self.ledger.accounts.get_mut(key).expect("listed above");
+            if *is_draw {
+                a.draws[*i].settled = false;
+            } else {
+                a.reclaims[*i].settled = false;
+            }
+            changed = true;
+        }
+        // highest index first so earlier removals do not shift later ones
+        revert.sort_by_key(|r| std::cmp::Reverse(r.2));
+        let mut unlock = Vec::new();
+        for (key, is_draw, i) in revert {
+            let a = self.ledger.accounts.get_mut(&key).expect("listed above");
+            if is_draw {
+                let d = a.draws.remove(i);
+                a.released = a.released.saturating_sub(d.fee);
+                log::warn!("{} sat of credit given back to {}", d.fee, &key[..16]);
+            } else {
+                let r = a.reclaims.remove(i);
+                a.reclaimed = a.reclaimed.saturating_sub(r.credit);
+                unlock.push(r.h_body.clone());
+                log::warn!("{} sat of credit given back to {}", r.credit, &key[..16]);
+            }
+        }
+        if !pending.is_empty() {
+            self.r.mark_pending(pending);
         }
         for h in &unlock {
             self.unlock(h);
