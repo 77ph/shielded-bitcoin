@@ -145,9 +145,12 @@ pub struct Backing {
 }
 
 pub fn backing(wallet: &Wallet, ledger: &Ledger) -> Backing {
+    // plain notes only, as `Wallet::balance` counts them: a locked note
+    // (the swap extension) is not a deposit and is not spendable backing
     let received: u64 = wallet
         .notes
         .iter()
+        .filter(|n| n.is_plain())
         .filter(|n| !wallet.sent.iter().any(|s| s.is_change && s.pos == n.pos))
         .map(|n| n.value)
         .sum();
