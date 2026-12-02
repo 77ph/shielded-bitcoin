@@ -49,6 +49,13 @@ pub struct IncomingViewingKey {
     pub sk_view: JubjubScalar,
 }
 
+impl Drop for IncomingViewingKey {
+    fn drop(&mut self) {
+        self.vk_in.0.0.zeroize();
+        self.sk_view.0.0.zeroize();
+    }
+}
+
 impl IncomingViewingKey {
     pub fn from_vk_in(vk_in: Fr) -> Self {
         let sk_view = scalar250(&hash(t_view(), &[vk_in]));

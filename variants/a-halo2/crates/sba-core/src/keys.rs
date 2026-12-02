@@ -52,6 +52,19 @@ pub struct IncomingViewingKey {
     pub sk_view: Scalar,
 }
 
+impl Drop for IncomingViewingKey {
+    fn drop(&mut self) {
+        // as in `WalletKeys::drop`
+        // SAFETY: each pointer is to a live, aligned field of `self`,
+        // borrowed exclusively here, and the value written is a valid one.
+        unsafe {
+            std::ptr::write_volatile(&mut self.vk_in, Fp::ZERO);
+            std::ptr::write_volatile(&mut self.sk_view, Scalar::ZERO);
+        }
+        std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 impl IncomingViewingKey {
     pub fn from_vk_in(vk_in: Fp) -> Self {
         let sk_view = scalar_from_fp(&hash(t_view(), &[vk_in]));
