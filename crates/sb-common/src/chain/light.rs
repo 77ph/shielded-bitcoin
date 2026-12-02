@@ -6,7 +6,13 @@
 //! carriers from such a client, which makes the client's roots diverge from
 //! the network's (it can compare them with the indexer's own claimed roots
 //! and with other indexers); it cannot forge, alter or reorder a carrier,
-//! because the proofs and the replay rules are checked locally.
+//! because the proofs and the replay rules are checked locally. A txid
+//! proof covers a transaction's outputs, not its witness: for a deployment
+//! whose carrier is in the witness (`WITNESS-CARRIER.md`) the view also
+//! carries the coinbase and a partial tree over the wtxids, and the client
+//! checks the carriers' witnesses against the commitment the coinbase makes
+//! to them (BIP 141) — required by the deployment's carrier mode, never by
+//! what the view happens to carry.
 //!
 //! With a header source next to it (any full chain source), the client does
 //! not trust the indexer for chain selection either: the hash the indexer
@@ -18,8 +24,9 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use bitcoin::block::Header;
+use bitcoin::block::{Header, WitnessMerkleNode};
 use bitcoin::consensus::{deserialize, serialize};
+use bitcoin::hashes::Hash;
 use bitcoin::merkle_tree::PartialMerkleTree;
 use bitcoin::{Block, BlockHash, Transaction, Txid};
 use serde::{Deserialize, Serialize};
@@ -29,6 +36,10 @@ use crate::carrier::CarrierMode;
 
 /// More transactions than a block holds (under 16 000 at 4 MB of weight).
 const MAX_TX_COUNT: u32 = 1 << 16;
+
+/// The witness commitment output of a coinbase starts with these bytes
+/// (BIP 141: `OP_RETURN`, a 36-byte push, the header `aa21a9ed`).
+const WITNESS_COMMITMENT_PREFIX: [u8; 6] = [0x6a, 0x24, 0xaa, 0x21, 0xa9, 0xed];
 
 /// What an indexer serves for one block: the header, every transaction the
 /// carrier rule would look at, and one partial merkle tree proving their
@@ -44,6 +55,17 @@ pub struct BlockView {
     pub carriers: Vec<CarrierView>,
     /// Consensus-encoded `PartialMerkleTree`, hex; empty when there are no carriers.
     pub merkle: String,
+    /// For a witness-carrier deployment with carriers: the coinbase
+    /// transaction, hex, proven at position 0 by `merkle`, and a second
+    /// partial merkle tree, hex, over the wtxids (zero for the coinbase,
+    /// BIP 141) with the coinbase and the carriers matched, which proves
+    /// the carriers' witnesses into the root the coinbase commits to.
+    /// Empty for an OP_RETURN deployment, whose envelopes the txid tree
+    /// covers; a view is for one carrier mode.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub coinbase: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub wmerkle: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub root_after: Option<String>,
 }
@@ -64,7 +86,8 @@ pub fn is_carrier(mode: CarrierMode, prefix: &[u8], tx: &Transaction) -> bool {
 impl BlockView {
     /// The view of a full block under a carrier rule: every candidate
     /// (including malformed probes, so rejections replay the same way)
-    /// with its proof.
+    /// with its proof; under the witness carrier, the coinbase and the
+    /// wtxid tree beside it.
     pub fn from_block(
         mode: CarrierMode,
         prefix: &[u8],
@@ -73,7 +96,7 @@ impl BlockView {
         root_after: Option<String>,
     ) -> Self {
         let txids: Vec<Txid> = block.txdata.iter().map(|t| t.compute_txid()).collect();
-        let matches: Vec<bool> = block
+        let mut matches: Vec<bool> = block
             .txdata
             .iter()
             .map(|t| is_carrier(mode, prefix, t))
@@ -88,10 +111,35 @@ impl BlockView {
                 tx: hex::encode(serialize(t)),
             })
             .collect::<Vec<_>>();
+        let witness = matches!(mode, CarrierMode::Witness) && !carriers.is_empty();
+        if witness {
+            // the coinbase is proven at position 0, for its commitment
+            matches[0] = true;
+        }
         let merkle = if carriers.is_empty() {
             String::new()
         } else {
             hex::encode(serialize(&PartialMerkleTree::from_txids(&txids, &matches)))
+        };
+        let (coinbase, wmerkle) = if witness {
+            let wtxids: Vec<Txid> = block
+                .txdata
+                .iter()
+                .enumerate()
+                .map(|(i, t)| {
+                    if i == 0 {
+                        Txid::all_zeros()
+                    } else {
+                        Txid::from_byte_array(t.compute_wtxid().to_byte_array())
+                    }
+                })
+                .collect();
+            (
+                hex::encode(serialize(&block.txdata[0])),
+                hex::encode(serialize(&PartialMerkleTree::from_txids(&wtxids, &matches))),
+            )
+        } else {
+            (String::new(), String::new())
         };
         BlockView {
             height,
@@ -100,6 +148,8 @@ impl BlockView {
             tx_count: block.txdata.len() as u32,
             carriers,
             merkle,
+            coinbase,
+            wmerkle,
             root_after,
         }
     }
@@ -107,8 +157,12 @@ impl BlockView {
     /// Check the view against `expected` and turn it into a block the replay
     /// can run on: the real header, the carriers at their proven positions,
     /// and empty placeholder transactions (which the carrier rule skips)
-    /// everywhere else so transaction indexes match a full replay.
-    pub fn into_block(self, expected: &BlockHash) -> Result<Block, ChainError> {
+    /// everywhere else so transaction indexes match a full replay. `mode`
+    /// is the deployment's carrier: under the witness carrier the envelopes
+    /// are read from witnesses, which a txid proof does not cover, so the
+    /// view must prove them too (`check_witnesses`) — the deployment
+    /// decides that, not the view.
+    pub fn into_block(self, expected: &BlockHash, mode: CarrierMode) -> Result<Block, ChainError> {
         let bad = |what: &str| ChainError::Decode(format!("indexer block {}: {what}", self.height));
         let header: Header =
             deserialize(&hex::decode(&self.header).map_err(|_| bad("header hex"))?)
@@ -137,6 +191,11 @@ impl BlockView {
             }
             txs.push((c.index, tx));
         }
+        let coinbase = if matches!(mode, CarrierMode::Witness) && !txs.is_empty() {
+            Some(self.coinbase_for_witnesses(&txs, &bad)?)
+        } else {
+            None
+        };
         if !txs.is_empty() {
             let pmt: PartialMerkleTree =
                 deserialize(&hex::decode(&self.merkle).map_err(|_| bad("merkle hex"))?)
@@ -158,11 +217,17 @@ impl BlockView {
                 .copied()
                 .zip(matched.iter().copied())
                 .collect();
-            let claimed: Vec<(u32, Txid)> =
-                txs.iter().map(|(i, t)| (*i, t.compute_txid())).collect();
+            let mut claimed: Vec<(u32, Txid)> = Vec::with_capacity(txs.len() + 1);
+            if let Some(cb) = &coinbase {
+                claimed.push((0, cb.compute_txid()));
+            }
+            claimed.extend(txs.iter().map(|(i, t)| (*i, t.compute_txid())));
             if proven != claimed {
                 return Err(bad("carriers are not the proven transactions"));
             }
+        }
+        if let Some(cb) = &coinbase {
+            self.check_witnesses(cb, &txs, &bad)?;
         }
         let placeholder = Transaction {
             version: bitcoin::transaction::Version::ONE,
@@ -176,6 +241,93 @@ impl BlockView {
         }
         Ok(Block { header, txdata })
     }
+
+    /// The coinbase a witness-carrier view with carriers must carry: a
+    /// coinbase (one input spending nothing), with no carrier at its
+    /// position. A view without it proves no witness and is refused.
+    fn coinbase_for_witnesses(
+        &self,
+        txs: &[(u32, Transaction)],
+        bad: &impl Fn(&str) -> ChainError,
+    ) -> Result<Transaction, ChainError> {
+        if self.coinbase.is_empty() || self.wmerkle.is_empty() {
+            return Err(bad(
+                "the view does not authenticate the witnesses this deployment's carriers are read from (no coinbase, no wtxid tree)",
+            ));
+        }
+        let cb: Transaction =
+            deserialize(&hex::decode(&self.coinbase).map_err(|_| bad("coinbase hex"))?)
+                .map_err(|_| bad("coinbase"))?;
+        if !cb.is_coinbase() {
+            return Err(bad("the transaction given as the coinbase is not one"));
+        }
+        if txs.iter().any(|(i, _)| *i == 0) {
+            return Err(bad("a carrier at the coinbase's position"));
+        }
+        Ok(cb)
+    }
+
+    /// BIP 141, as a full node checks it: the wtxid tree proves zero for
+    /// the coinbase and the carriers' wtxids at the carriers' positions;
+    /// its root and the reserved value in the coinbase's witness hash to
+    /// the commitment in the coinbase's last commitment output. A block
+    /// without a commitment proves no witness.
+    fn check_witnesses(
+        &self,
+        cb: &Transaction,
+        txs: &[(u32, Transaction)],
+        bad: &impl Fn(&str) -> ChainError,
+    ) -> Result<(), ChainError> {
+        let pmt: PartialMerkleTree =
+            deserialize(&hex::decode(&self.wmerkle).map_err(|_| bad("wtxid tree hex"))?)
+                .map_err(|_| bad("wtxid tree"))?;
+        if pmt.num_transactions() != self.tx_count {
+            return Err(bad("wtxid tree is for another transaction count"));
+        }
+        let mut matched = Vec::new();
+        let mut indexes = Vec::new();
+        let root = pmt
+            .extract_matches(&mut matched, &mut indexes)
+            .map_err(|e| bad(&format!("wtxid tree: {e:?}")))?;
+        let proven: Vec<(u32, Txid)> = indexes
+            .iter()
+            .copied()
+            .zip(matched.iter().copied())
+            .collect();
+        let mut claimed = vec![(0u32, Txid::all_zeros())];
+        claimed.extend(
+            txs.iter()
+                .map(|(i, t)| (*i, Txid::from_byte_array(t.compute_wtxid().to_byte_array()))),
+        );
+        if proven != claimed {
+            return Err(bad("the carriers' witnesses are not the proven ones"));
+        }
+        let Some(out) = cb.output.iter().rev().find(|o| {
+            o.script_pubkey.len() >= 38
+                && o.script_pubkey.as_bytes()[..6] == WITNESS_COMMITMENT_PREFIX
+        }) else {
+            return Err(bad("the coinbase carries no witness commitment"));
+        };
+        let committed = &out.script_pubkey.as_bytes()[6..38];
+        let reserved: Vec<&[u8]> = cb
+            .input
+            .first()
+            .map(|i| i.witness.iter().collect())
+            .unwrap_or_default();
+        if reserved.len() != 1 || reserved[0].len() != 32 {
+            return Err(bad("the coinbase's witness is not one reserved value"));
+        }
+        let commitment = Block::compute_witness_commitment(
+            &WitnessMerkleNode::from_byte_array(root.to_byte_array()),
+            reserved[0],
+        );
+        if commitment.as_byte_array()[..] != *committed {
+            return Err(bad(
+                "the coinbase does not commit to the witnesses as proven",
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// A chain source over an indexer's `/tip` and `/block/<height|hash>`
@@ -183,16 +335,19 @@ impl BlockView {
 pub struct LightSource {
     base: String,
     headers: Option<Box<dyn ChainSource>>,
+    /// The deployment's carrier: what a view has to prove.
+    carrier: CarrierMode,
     views: Mutex<HashMap<BlockHash, BlockView>>,
     /// `R[h]` as the indexer claimed it, per height served.
     claims: Mutex<HashMap<u32, String>>,
 }
 
 impl LightSource {
-    pub fn new(base: &str, headers: Option<Box<dyn ChainSource>>) -> Self {
+    pub fn new(base: &str, headers: Option<Box<dyn ChainSource>>, carrier: CarrierMode) -> Self {
         LightSource {
             base: base.trim_end_matches('/').to_string(),
             headers,
+            carrier,
             views: Mutex::new(HashMap::new()),
             claims: Mutex::new(HashMap::new()),
         }
@@ -307,13 +462,13 @@ impl ChainSource for LightSource {
                 .view(&format!("/block/{hash}"))?
                 .ok_or_else(|| ChainError::NotFound(hash.to_string()))?,
         };
-        view.into_block(hash)
+        view.into_block(hash, self.carrier)
     }
 
-    /// The carriers are proven into the header's merkle root by the view;
-    /// the other positions hold placeholders. The witnesses are not
-    /// authenticated this way (no coinbase, no witness tree), so a light
-    /// block is read for its outputs only.
+    /// The carriers are proven into the header's merkle root by the view
+    /// and, under the witness carrier, their witnesses into the root the
+    /// coinbase commits to; the other positions hold placeholders, so a
+    /// light block is read for its carriers only.
     fn partial_blocks(&self) -> bool {
         true
     }
@@ -323,8 +478,7 @@ impl ChainSource for LightSource {
 mod tests {
     use super::*;
     const CANDIDATE_PREFIX: [u8; 4] = *b"btc\x01"; // the paper profile's prefix, for the tests
-    use crate::chain::mock::{MockChain, carrier_tx};
-    use bitcoin::hashes::Hash;
+    use crate::chain::mock::{MockChain, carrier_tx, carrier_tx_witness};
 
     fn block_with(n_plain: usize, carriers_at: &[usize]) -> Block {
         let mut txs = Vec::new();
@@ -371,7 +525,9 @@ mod tests {
             assert_eq!(view.carriers.len(), at.len());
             let json = serde_json::to_string(&view).unwrap();
             let back: BlockView = serde_json::from_str(&json).unwrap();
-            let rebuilt = back.into_block(&block.block_hash()).unwrap();
+            let rebuilt = back
+                .into_block(&block.block_hash(), CarrierMode::OpReturn)
+                .unwrap();
             assert_eq!(rebuilt.block_hash(), block.block_hash());
             assert_eq!(rebuilt.txdata.len(), block.txdata.len());
             // (the mock chain puts a coinbase first, so every position is +1)
@@ -396,7 +552,8 @@ mod tests {
         let block = block_with(6, &[1, 4]);
         let hash = block.block_hash();
         let good = BlockView::from_block(CarrierMode::OpReturn, &CANDIDATE_PREFIX, 1, &block, None);
-        let err = |v: BlockView, h: &BlockHash| match v.clone().into_block(h) {
+        let err = |v: BlockView, h: &BlockHash| match v.clone().into_block(h, CarrierMode::OpReturn)
+        {
             Ok(_) => panic!(
                 "accepted: carriers {:?}, tx_count {}, header {}…, merkle {}…, expected {h}",
                 v.carriers.iter().map(|c| c.index).collect::<Vec<_>>(),
@@ -476,5 +633,157 @@ mod tests {
         )
         .merkle;
         assert!(err(v, &hash).contains("merkle root does not match"));
+    }
+
+    /// `block_with` under the witness carrier: the carriers reveal their
+    /// envelopes in tapscripts; `tag` varies the envelopes between blocks.
+    fn witness_block(n_plain: usize, carriers_at: &[usize], tag: u8) -> Block {
+        let mut txs = Vec::new();
+        for i in 0..n_plain {
+            if carriers_at.contains(&i) {
+                let mut env = vec![0u8; 700];
+                env[..4].copy_from_slice(&CANDIDATE_PREFIX);
+                env[4] = i as u8;
+                env[5] = tag;
+                txs.push(carrier_tx_witness(
+                    &env,
+                    i as u32,
+                    vec![bitcoin::TxOut {
+                        value: bitcoin::Amount::from_sat(1000),
+                        script_pubkey: bitcoin::ScriptBuf::new(),
+                    }],
+                ));
+            } else {
+                txs.push(Transaction {
+                    version: bitcoin::transaction::Version::TWO,
+                    lock_time: bitcoin::absolute::LockTime::from_consensus(i as u32),
+                    input: vec![],
+                    output: vec![bitcoin::TxOut {
+                        value: bitcoin::Amount::from_sat(1 + i as u64),
+                        script_pubkey: bitcoin::ScriptBuf::new(),
+                    }],
+                });
+            }
+        }
+        let mut chain = MockChain::new(0);
+        chain.push_block(txs);
+        chain.blocks()[0].clone()
+    }
+
+    #[test]
+    fn witness_views_prove_the_witnesses() {
+        let block = witness_block(6, &[1, 4], 0);
+        let hash = block.block_hash();
+        let view = BlockView::from_block(CarrierMode::Witness, &CANDIDATE_PREFIX, 3, &block, None);
+        assert_eq!(view.carriers.len(), 2);
+        assert!(!view.coinbase.is_empty() && !view.wmerkle.is_empty());
+        let json = serde_json::to_string(&view).unwrap();
+        let back: BlockView = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, view);
+        let rebuilt = back.into_block(&hash, CarrierMode::Witness).unwrap();
+        for c in &view.carriers {
+            let i = c.index as usize;
+            assert_eq!(rebuilt.txdata[i], block.txdata[i], "witness and all");
+        }
+        assert!(
+            rebuilt.txdata[0].output.is_empty(),
+            "the coinbase is proven, not replayed"
+        );
+        // a view is for one carrier mode: under OP_RETURN the coinbase is not
+        // expected among the proven transactions
+        assert!(
+            view.clone()
+                .into_block(&hash, CarrierMode::OpReturn)
+                .is_err()
+        );
+        let err = |v: BlockView| match v.into_block(&hash, CarrierMode::Witness) {
+            Ok(_) => panic!("accepted"),
+            Err(e) => e.to_string(),
+        };
+        // the deployment, not the view, decides that witnesses must be proven
+        let mut v = view.clone();
+        v.coinbase.clear();
+        v.wmerkle.clear();
+        assert!(err(v).contains("does not authenticate the witnesses"));
+        let mut v = view.clone();
+        v.wmerkle.clear();
+        assert!(err(v).contains("does not authenticate the witnesses"));
+        // a carrier whose witness was replaced: the txid proof still holds
+        let mut v = view.clone();
+        let mut a: Transaction = deserialize(&hex::decode(&v.carriers[0].tx).unwrap()).unwrap();
+        let b: Transaction = deserialize(&hex::decode(&v.carriers[1].tx).unwrap()).unwrap();
+        a.input[0].witness = b.input[0].witness.clone();
+        assert_eq!(
+            a.compute_txid(),
+            block.txdata[v.carriers[0].index as usize].compute_txid()
+        );
+        v.carriers[0].tx = hex::encode(serialize(&a));
+        assert!(err(v).contains("witnesses are not the proven"));
+        // the wtxid tree of a block with other envelopes at the same positions
+        let mut v = view.clone();
+        v.wmerkle = BlockView::from_block(
+            CarrierMode::Witness,
+            &CANDIDATE_PREFIX,
+            3,
+            &witness_block(6, &[1, 4], 1),
+            None,
+        )
+        .wmerkle;
+        assert!(err(v).contains("witnesses are not the proven"));
+        // the coinbase's reserved value changed: same txid, another commitment
+        let mut v = view.clone();
+        let mut cb: Transaction = deserialize(&hex::decode(&v.coinbase).unwrap()).unwrap();
+        cb.input[0].witness = bitcoin::Witness::from_slice(&[[1u8; 32]]);
+        v.coinbase = hex::encode(serialize(&cb));
+        assert!(err(v).contains("does not commit to the witnesses"));
+        // a coinbase witness that is not one reserved value
+        let mut v = view.clone();
+        let mut cb: Transaction = deserialize(&hex::decode(&v.coinbase).unwrap()).unwrap();
+        cb.input[0].witness = bitcoin::Witness::from_slice(&[[0u8; 32], [0u8; 32]]);
+        v.coinbase = hex::encode(serialize(&cb));
+        assert!(err(v).contains("not one reserved value"));
+        // a block mined without a witness commitment proves no witness
+        let mut bare = block.clone();
+        bare.txdata[0].output.pop();
+        bare.header.merkle_root = bare.compute_merkle_root().unwrap();
+        let v = BlockView::from_block(CarrierMode::Witness, &CANDIDATE_PREFIX, 3, &bare, None);
+        let e = v
+            .into_block(&bare.block_hash(), CarrierMode::Witness)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("carries no witness commitment"), "{e}");
+        // something other than the coinbase in its place: a transaction that
+        // spends an output is not a coinbase, and the real coinbase's txid is
+        // what the tree proves at position 0
+        let mut v = view.clone();
+        v.coinbase = v.carriers[0].tx.clone();
+        let e = err(v);
+        assert!(
+            e.contains("is not one") || e.contains("not the proven transactions"),
+            "{e}"
+        );
+        let mut v = view.clone();
+        let mut fake: Transaction = deserialize(&hex::decode(&v.coinbase).unwrap()).unwrap();
+        fake.input[0].previous_output.vout = 0;
+        v.coinbase = hex::encode(serialize(&fake));
+        assert!(err(v).contains("is not one"));
+        // garbage
+        let mut v = view.clone();
+        v.wmerkle = "zz".into();
+        assert!(err(v).contains("wtxid tree hex"));
+        let mut v = view.clone();
+        v.wmerkle = "00".repeat(4);
+        assert!(err(v).contains("wtxid tree"));
+        let mut v = view.clone();
+        v.coinbase = "zz".into();
+        assert!(err(v).contains("coinbase hex"));
+        // a block without carriers carries no proof and needs none
+        let empty = witness_block(3, &[], 0);
+        let v = BlockView::from_block(CarrierMode::Witness, &CANDIDATE_PREFIX, 3, &empty, None);
+        assert!(v.coinbase.is_empty() && v.wmerkle.is_empty());
+        assert!(
+            v.into_block(&empty.block_hash(), CarrierMode::Witness)
+                .is_ok()
+        );
     }
 }

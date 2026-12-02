@@ -462,7 +462,11 @@ impl Ctx {
             Some((u, h)) => (u, Some(Self::full_source(h)?)),
             None => (rest, None),
         };
-        Ok(Some(Rc::new(LightSource::new(url, headers))))
+        Ok(Some(Rc::new(LightSource::new(
+            url,
+            headers,
+            self.deployment.carrier,
+        ))))
     }
 
     fn full_source(spec: &str) -> Result<Box<dyn ChainSource>> {

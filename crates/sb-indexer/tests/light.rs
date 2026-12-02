@@ -124,7 +124,7 @@ fn light_replay_equals_full_replay_and_every_check_fires() {
 
     // light replay, with and without a header source
     for headers in [Some(esplora()), None] {
-        let light = LightSource::new(&light_url, headers);
+        let light = LightSource::new(&light_url, headers, d.carrier);
         let mut idx = Indexer::new(
             d.clone(),
             TransferVerifier::new(params.vk().clone()),
@@ -155,7 +155,7 @@ fn light_replay_equals_full_replay_and_every_check_fires() {
     // proofs still verify (it is a valid view of fewer carriers) but the
     // replay diverges, and a bogus root claim is caught
     shared.light_omit.store(true, Ordering::SeqCst);
-    let light = LightSource::new(&light_url, None);
+    let light = LightSource::new(&light_url, None, d.carrier);
     let mut idx = Indexer::new(
         d.clone(),
         TransferVerifier::new(params.vk().clone()),
@@ -170,7 +170,7 @@ fn light_replay_equals_full_replay_and_every_check_fires() {
     assert_ne!(state_json(&idx), state_json(&full));
     shared.light_omit.store(false, Ordering::SeqCst);
     shared.light_bogus_root.store(true, Ordering::SeqCst);
-    let light = LightSource::new(&light_url, None);
+    let light = LightSource::new(&light_url, None, d.carrier);
     let mut idx = Indexer::new(
         d.clone(),
         TransferVerifier::new(params.vk().clone()),
@@ -192,32 +192,36 @@ fn light_replay_equals_full_replay_and_every_check_fires() {
 
     // an indexer on another chain than the header source
     shared.light_wrong_hash.store(true, Ordering::SeqCst);
-    let light = LightSource::new(&light_url, Some(esplora()));
+    let light = LightSource::new(&light_url, Some(esplora()), d.carrier);
     let e = light.block_hash(12).unwrap_err().to_string();
     assert!(e.contains("header source has"), "{e}");
     // without a header source the wrong hash is caught by the header check
-    let light = LightSource::new(&light_url, None);
+    let light = LightSource::new(&light_url, None, d.carrier);
     let claimed = light.block_hash(12).unwrap().unwrap();
     let e = light.block(&claimed).unwrap_err().to_string();
     assert!(e.contains("header hashes to"), "{e}");
     shared.light_wrong_hash.store(false, Ordering::SeqCst);
 
     // tip cross-check, unknown heights, bad answers
-    let light = LightSource::new(&light_url, Some(esplora()));
+    let light = LightSource::new(&light_url, Some(esplora()), d.carrier);
     assert!(light.block_hash(99).unwrap().is_none());
     assert!(matches!(
         light.block(&bitcoin::BlockHash::from_byte_array([9u8; 32])),
         Err(ChainError::NotFound(_))
     ));
-    let bad = LightSource::new(&format!("{}/light/bad-json", http.esplora_url()), None);
+    let bad = LightSource::new(
+        &format!("{}/light/bad-json", http.esplora_url()),
+        None,
+        d.carrier,
+    );
     assert!(matches!(bad.tip(), Err(ChainError::Decode(_))));
-    let bad = LightSource::new(&format!("{}/nothing", http.esplora_url()), None);
+    let bad = LightSource::new(&format!("{}/nothing", http.esplora_url()), None, d.carrier);
     assert!(matches!(bad.tip(), Err(ChainError::NotFound(_))));
-    let bad = LightSource::new("http://127.0.0.1:1", None);
+    let bad = LightSource::new("http://127.0.0.1:1", None, d.carrier);
     assert!(matches!(bad.tip(), Err(ChainError::Http(_))));
     // a tip the header source does not know
     shared.light_wrong_hash.store(true, Ordering::SeqCst);
-    let light = LightSource::new(&light_url, Some(esplora()));
+    let light = LightSource::new(&light_url, Some(esplora()), d.carrier);
     assert!(
         light.tip().is_ok(),
         "the tip route is unaffected by the flag"
@@ -232,6 +236,7 @@ fn light_replay_equals_full_replay_and_every_check_fires() {
     let light = LightSource::new(
         &light_url,
         Some(Box::new(Esplora::new(&other_http.esplora_url()))),
+        d.carrier,
     );
     let e = light.tip().unwrap_err().to_string();
     assert!(e.contains("not on the header source"), "{e}");

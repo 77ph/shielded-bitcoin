@@ -460,7 +460,11 @@ impl Ctx {
             Some((u, h)) => (u, Some(Self::full_source(h)?)),
             None => (rest, None),
         };
-        Ok(Some(Rc::new(LightSource::new(url, headers))))
+        Ok(Some(Rc::new(LightSource::new(
+            url,
+            headers,
+            self.deployment.carrier,
+        ))))
     }
 
     /// UTXO lookup and broadcast through `--publish-via` or `--chain` (for

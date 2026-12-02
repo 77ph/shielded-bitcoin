@@ -94,7 +94,9 @@ witness data, through the witness commitment (the wtxid Merkle root)
 in the coinbase transaction: an OP_RETURN carrier is visible in the
 txid tree, a witness carrier (`WITNESS-CARRIER.md`) only in the wtxid
 tree, so proving completeness for a witness deployment needs the
-coinbase and a second tree on top of the above. The txid tree itself
+coinbase and a second tree on top of the above (the verified sync of
+`light:` carries both for a witness deployment, to authenticate the
+carriers it is given, not to prove completeness). The txid tree itself
 has the leaf-count malleability of CVE-2012-2459 (one root for trees
 whose last leaf is duplicated), which is why the verified sync of
 `light:` requires the partial tree to be built for exactly the

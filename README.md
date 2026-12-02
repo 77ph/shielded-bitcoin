@@ -120,7 +120,12 @@ transaction the carrier rule looks at, a BIP 37 partial merkle tree for
 them and the indexer's own `R[h]`. A client with `--chain
 light:<url>` checks each tree against the header, replays the carriers
 itself and compares its roots with the indexer's claims, so the indexer
-cannot forge, alter or reorder a carrier; with `light:<url>|<full source>`
+cannot forge, alter or reorder a carrier. A txid proof covers a
+transaction's outputs, not its witness, so for a deployment whose carrier
+is in the witness the view also carries the coinbase and a partial tree
+over the wtxids, and the client checks the carriers' witnesses against the
+commitment the coinbase makes to them (BIP 141); the deployment's carrier
+mode, not the view, decides that this is required. With `light:<url>|<full source>`
 the block hashes are also cross-checked against that source, so it cannot
 choose the chain either. What it can do is **omit** carriers, which the
 client sees only as a root mismatch (against the indexer's own claim, or
