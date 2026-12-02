@@ -293,8 +293,12 @@ the sponge rule of `PROFILE-A.md` §1.1: **done the same day,
 `variants/a-halo2/crates/sba-replay/src/transcript.rs`** [measured]: the gadget
 reproduces the native sponge's challenges on random scripts (the mock
 prover refuses a wrong challenge), the 128-bit challenge is a
-constrained cell (`s0 = c + 2^128 h`, `c < 2^128`, `h < 2^127` through
-the 10-bit table), and a transcript of the shape of a transfer proof's
+constrained cell (`s0 = c + 2^128 h` as the canonical pair: `c < 2^128`
+and either `h < 2^126` or `h = 2^126 ∧ c < p mod 2^128`, through the
+10-bit table — the bound `h < 2^127` the gadget had until 2 December
+2026 admitted the pair `(c + p mod 2^128, h + 2^126)` as well, and with
+it a challenge that is not the native verifier's; the audit of that day
+found it), and a transcript of the shape of a transfer proof's
 (201 absorbed elements, 25 challenges, 104 permutations) fits
 **k = 13** on its own, below the ≈ 9 000 rows estimated above.
 
