@@ -491,6 +491,16 @@ pub fn run_swap(ctx: &Ctx, cmd: SwapCmd) -> Result<()> {
                     r.v_sh
                 );
             }
+            // the note is in this wallet, so it is to one of its addresses;
+            // the agreement names which
+            let owner = shielded(ctx, &r.owner_address)?;
+            if note.d != hex::encode(owner.d) {
+                bail!(
+                    "the locked note is to another address of this wallet (diversifier {}), not to the agreement's {}: do not fund",
+                    note.d,
+                    r.owner_address
+                );
+            }
             // settled: a lock a reorganisation could still undo is no lock
             // to fund against
             if note.height.saturating_add(ctx.deployment.k_min) > tip {
