@@ -106,6 +106,12 @@ impl FileCrypto {
             .map_err(|_| CryptoError::Corrupt("salt".into()))?;
         let crypto = FileCrypto::derive(passphrase, salt, f.m_cost_kib, f.t_cost, f.p_cost)?;
         let nonce = hex::decode(&f.nonce).map_err(|e| CryptoError::Corrupt(e.to_string()))?;
+        if nonce.len() != 12 {
+            return Err(CryptoError::Corrupt(format!(
+                "nonce of {} bytes, 12 expected",
+                nonce.len()
+            )));
+        }
         let ct = hex::decode(&f.ciphertext).map_err(|e| CryptoError::Corrupt(e.to_string()))?;
         let body = ChaCha20Poly1305::new(Key::from_slice(&crypto.key))
             .decrypt(Nonce::from_slice(&nonce), Payload { msg: &ct, aad })
@@ -154,6 +160,23 @@ mod tests {
                 Err(CryptoError::Corrupt(_))
             ));
         }
+    }
+
+    /// A file whose nonce is not 12 bytes is corrupt, not a panic.
+    #[test]
+    fn a_malformed_nonce_is_corrupt_not_a_panic() {
+        let c = FileCrypto::derive("pw", [1u8; 16], 8, 1, 1).unwrap();
+        let mut f = c.seal(b"body", b"aad");
+        f.nonce = "00".repeat(10);
+        assert!(matches!(
+            FileCrypto::open(&f, "pw", b"aad"),
+            Err(CryptoError::Corrupt(m)) if m.contains("nonce")
+        ));
+        f.nonce = "zz".into();
+        assert!(matches!(
+            FileCrypto::open(&f, "pw", b"aad"),
+            Err(CryptoError::Corrupt(_))
+        ));
     }
 
     #[test]
