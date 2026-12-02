@@ -94,6 +94,12 @@ T_FEEAUTH = tag("sb/v1/feeauth")
   implementation does not do so yet: the accounts are kept in the wallet
   file, and a wallet restored from its seed alone does not know its
   deposits.
+* Deposits under one key are **linkable on chain**: `rseed = C(P)` is the
+  same for each of them, so they publish the same `pk_eph` and share one
+  `rho` (the ciphertexts differ with the value). That is why the wallet
+  takes a fresh key for every deposit. A top-up (`deposit --index` of an
+  existing account) chooses the link knowingly, to keep one credit, and
+  is visible to any chain observer as the deposit's sibling.
 * A deposit **counts** once its creating transfer is accepted at a height
   at least `K_min` below the vault's replayed tip (the deployment's
   minimum anchor depth, `PROFILE.md` §A.6): the same depth the protocol
