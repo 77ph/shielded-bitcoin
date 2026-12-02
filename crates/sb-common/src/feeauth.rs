@@ -44,12 +44,14 @@ pub fn draw_message(
 }
 
 /// The reclaim message (§3): deployment, the address to pay, the total
-/// the client believes it deposited under the key.
-pub fn reclaim_message(deployment: &str, address: &str, deposited: u64) -> [u8; 32] {
+/// the client believes it deposited under the key, and the most the
+/// reclaim may cost it (`max_fee`, as a draw's).
+pub fn reclaim_message(deployment: &str, address: &str, deposited: u64, max_fee: u64) -> [u8; 32] {
     let mut m = Vec::new();
     push_len16(&mut m, deployment.as_bytes());
     push_len16(&mut m, address.as_bytes());
     m.extend_from_slice(&deposited.to_le_bytes());
+    m.extend_from_slice(&max_fee.to_le_bytes());
     tagged_hash(RECLAIM_TAG, &m)
 }
 
@@ -109,8 +111,9 @@ mod tests {
         assert_ne!(m, draw_message("e2e", &hb, 1001, None));
         assert_ne!(m, draw_message("e2e", &hb, 1000, Some(b"x")));
         assert_ne!(m, draw_message("e2f", &hb, 1000, None));
-        let r = reclaim_message("e2e", "addr", 5);
-        assert_ne!(r, reclaim_message("e2e", "addr", 6));
+        let r = reclaim_message("e2e", "addr", 5, 900);
+        assert_ne!(r, reclaim_message("e2e", "addr", 6, 900));
+        assert_ne!(r, reclaim_message("e2e", "addr", 5, 901));
         let sig = k0.sign(&m);
         verify(&k0.public(), &m, &sig).unwrap();
         assert!(verify(&k1.public(), &m, &sig).is_err());

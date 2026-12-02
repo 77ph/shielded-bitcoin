@@ -186,6 +186,8 @@ pub struct ReclaimRequest {
     pub address: String,
     /// What the client believes it deposited under the key.
     pub deposited: u64,
+    /// The most the reclaim may cost (its fee is taken from the credit).
+    pub max_fee: u64,
     pub sig: String,
 }
 
@@ -805,7 +807,7 @@ impl Vault {
         let name = self.name().to_string();
         verify(
             &key,
-            &reclaim_message(&name, &req.address, req.deposited),
+            &reclaim_message(&name, &req.address, req.deposited, req.max_fee),
             &sig,
         )?;
         let cr = self.require_deposit(&key, tip)?;
@@ -828,6 +830,9 @@ impl Vault {
             .r
             .build_carrier_from(&coins, st, &vec![0u8; ENVELOPE_LEN], None)?;
         let fee = probe.fee + self.margin;
+        if fee > req.max_fee {
+            bail!("fee {fee} exceeds max_fee {}", req.max_fee);
+        }
         if cr.credit <= fee {
             bail!("credit {} does not cover the reclaim fee {fee}", cr.credit);
         }
@@ -1278,6 +1283,9 @@ pub enum FeeVaultCmd {
         /// Shielded address to pay; default: a fresh one of this wallet.
         #[arg(long)]
         to: Option<String>,
+        /// The most the reclaim may cost; default: twice the vault's transfer estimate.
+        #[arg(long)]
+        max_fee: Option<u64>,
     },
     /// Operator: outstanding credit against the shielded balance (I2), earned fees.
     Status {
@@ -1472,9 +1480,21 @@ pub fn run(ctx: &Ctx, cmd: FeeVaultCmd) -> Result<()> {
             vault,
             index,
             to,
+            max_fee,
         } => {
             let mut w = ctx.wallet(&name)?;
             let info = vault_info(&vault)?;
+            // the ceiling is the client's call; by default twice the vault's
+            // estimate for the carrier the reclaim rides (a transfer)
+            let max_fee = match max_fee {
+                Some(m) => m,
+                None => info["fee_estimate"]["transfer"]
+                    .as_u64()
+                    .ok_or_else(|| {
+                        anyhow!("{SERVICE} gives no fee estimate for a transfer: {info}")
+                    })?
+                    .saturating_mul(2),
+            };
             let accounts = accounts_at(&w, &vault, &deposit_address_of(&info)?);
             let acct = match index {
                 Some(i) => accounts
@@ -1500,11 +1520,17 @@ pub fn run(ctx: &Ctx, cmd: FeeVaultCmd) -> Result<()> {
                 }
             };
             let key = crate::feeauth::derive(&w.keys, acct.index)?;
-            let sig = key.sign(&reclaim_message(&ctx.deployment.name, &address, deposited));
+            let sig = key.sign(&reclaim_message(
+                &ctx.deployment.name,
+                &address,
+                deposited,
+                max_fee,
+            ));
             let req = ReclaimRequest {
                 key: acct.key.clone(),
                 address: address.clone(),
                 deposited,
+                max_fee,
                 sig: hex::encode(sig),
             };
             let (txid, amount, fee) = submit_reclaim(&vault, &req)?;

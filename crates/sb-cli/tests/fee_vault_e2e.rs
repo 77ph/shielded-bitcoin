@@ -698,6 +698,20 @@ fn fee_vault_end_to_end() {
         "{acc}"
     );
     let before = balance(&cli.ok(&["scan", "--name", "alice"]));
+    // the client's ceiling binds the reclaim's fee as it binds a draw's
+    cli.fails(
+        &[
+            "fee-vault",
+            "reclaim",
+            "--name",
+            "alice",
+            "--vault",
+            &url,
+            "--max-fee",
+            "1",
+        ],
+        "exceeds max_fee",
+    );
     let rc = cli.ok(&["fee-vault", "reclaim", "--name", "alice", "--vault", &url]);
     assert!(rc.contains("reclaimed "), "{rc}");
     let paid: u64 = rc

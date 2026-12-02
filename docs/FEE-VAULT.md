@@ -150,11 +150,13 @@ network failure either repeats a refusal ("already published") or, if the
 first attempt never reached the vault, publishes once. No nonce is needed.
 
 A reclaim (§5, R-R) signs
-`tagged_hash("sb/v1/feeauth/reclaim", LE16(len(name)) ‖ name ‖ LE16(len(addr)) ‖ addr ‖ LE64(deposited))`
-where `addr` is the encoded shielded address to pay and `deposited` the
-total the client believes it has deposited under `P`; the vault accepts
-only if that total matches, so a reclaim signed before a later deposit
-cannot be replayed against it.
+`tagged_hash("sb/v1/feeauth/reclaim", LE16(len(name)) ‖ name ‖ LE16(len(addr)) ‖ addr ‖ LE64(deposited) ‖ LE64(max_fee))`
+where `addr` is the encoded shielded address to pay, `deposited` the
+total the client believes it has deposited under `P`, and `max_fee` the
+most the reclaim may cost it, as a draw's; the vault accepts only if that
+total matches, so a reclaim signed before a later deposit cannot be
+replayed against it, and only if its fee is within the ceiling, so the
+operator cannot set the fee of the exit.
 
 ## 4. Credit
 
@@ -201,10 +203,10 @@ acceptance exactly to avoid it.
 `max_fee` from them (§8).
 
 **R-R, reclaim.** For a reclaim the vault checks R1 with the reclaim
-message, R2, that the signed `deposited` equals `deposited(P)`, and that
-`credit(P) > fee_R + margin` where `fee_R` is the vault's fee for the
-reclaim carrier (a transfer it builds from its own notes to `addr`, change
-to itself). It writes `reclaimed += credit(P)` to the ledger, builds the
+message, R2, that the signed `deposited` equals `deposited(P)`, that
+`fee_R + margin ≤ max_fee`, and that `credit(P) > fee_R + margin` where
+`fee_R` is the vault's fee for the reclaim carrier (a transfer it builds
+from its own notes to `addr`, change to itself). It writes `reclaimed += credit(P)` to the ledger, builds the
 transfer paying `credit(P) − fee_R − margin` to `addr`, and publishes it
 from the pool like a draw; a failed broadcast reverts the entry. After a
 reclaim `credit(P) = 0`. The reclaim is the exit path: it exists so that
@@ -292,7 +294,7 @@ its fee wallet, as for any `sb` wallet.
 | `GET /info` | | `{deployment, network, tip, fee_rate, margin, carrier, deposit_address, min_depth, fee_estimate: {transfer, withdraw}}` |
 | `GET /credit/<P hex>` | | `{deposited, unsettled, released, reclaimed, credit, settled: bool}`: `deposited` counts only settled deposits, `unsettled` the rest; public knowledge to whoever knows `P`, which only the client and the vault do |
 | `POST /draw` | `{envelope: hex, memo?: hex, key: P hex, max_fee, sig: hex}` | `{txid, fee, credit}` or `{error}` (400) |
-| `POST /reclaim` | `{key: P hex, address, deposited, sig: hex}` | `{txid, amount, fee}` or `{error}` (400) |
+| `POST /reclaim` | `{key: P hex, address, deposited, max_fee, sig: hex}` | `{txid, amount, fee}` or `{error}` (400) |
 
 `fee_estimate` is the fee for a one-input carrier of each kind at the
 vault's rate plus the margin; the actual fee may be higher when the pool's
@@ -328,9 +330,10 @@ draw); request bodies are capped.
   deposit can be topped up under the same key (`--index`), which is how
   a remainder too small to reclaim (below the reclaim fee) is recovered.
 * `sb fee-vault reclaim --name <w> --vault <url> [--to <address>]
-  [--index <i>]` (the default: the deposit that holds credit): signs
-  a reclaim to one of the wallet's own addresses (the default: a fresh
-  one) and posts it.
+  [--index <i>] [--max-fee <sat>]` (the default: the deposit that holds
+  credit; the ceiling: twice the vault's transfer estimate): signs a
+  reclaim to one of the wallet's own addresses (the default: a fresh one)
+  and posts it.
 * **Unavailable vault**: the draw fails with `fee vault unreachable`, the
   carrier stays in the outbox, and any of the other three models publishes
   it (`sb publish <label>` with `--name`, `--relay`, or the unfunded
