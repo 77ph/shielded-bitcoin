@@ -144,6 +144,22 @@ fn electrum_source_batching_merkle_and_reconnect() {
     shared
         .truncate
         .store(false, std::sync::atomic::Ordering::SeqCst);
+    // a server that never ends the enumeration is cut at what a block
+    // holds, in bounded time
+    shared
+        .endless
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let t = std::time::Instant::now();
+    match e.block(&hash) {
+        Err(ChainError::Rpc(msg)) => {
+            assert!(msg.contains("more than a block holds"), "{msg}")
+        }
+        other => panic!("expected the enumeration cap, got {other:?}"),
+    }
+    assert!(t.elapsed() < std::time::Duration::from_secs(60));
+    shared
+        .endless
+        .store(false, std::sync::atomic::Ordering::SeqCst);
     // URL parsing
     assert!(Electrum::new("ssl-pin://host:1").is_err());
     assert!(Electrum::new("ssl-pin://host:1/zz").is_err());

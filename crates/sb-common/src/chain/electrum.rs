@@ -23,7 +23,7 @@ use bitcoin::hashes::{Hash, sha256};
 use bitcoin::{Block, BlockHash, ScriptBuf, Transaction, Txid};
 use serde_json::{Value, json};
 
-use super::{BlockId, ChainError, ChainSource};
+use super::{BlockId, ChainError, ChainSource, MAX_TX_COUNT};
 
 trait ReadWrite: Read + Write {}
 impl<T: Read + Write> ReadWrite for T {}
@@ -540,11 +540,19 @@ impl ChainSource for Electrum {
         let (height, header) = self.headers.borrow().get(hash).copied().ok_or_else(|| {
             ChainError::NotFound(format!("{hash} (height unknown; call block_hash first)"))
         })?;
-        // Enumerate txids in chunks; the first application error marks the end.
+        // Enumerate txids in chunks; the first application error marks the
+        // end, and a server that never gives one is cut at what a block
+        // holds (the fetch below is bounded by the same count).
         const CHUNK: usize = 64;
         let mut txids: Vec<Txid> = Vec::new();
         'outer: loop {
             let base = txids.len();
+            if base >= MAX_TX_COUNT as usize {
+                return Err(ChainError::Rpc(format!(
+                    "electrum {}:{}: block {height} enumerates more than {MAX_TX_COUNT} transactions, more than a block holds",
+                    self.host, self.port
+                )));
+            }
             let params: Vec<Value> = (0..CHUNK).map(|i| json!([height, base + i])).collect();
             for r in self.call_batch("blockchain.transaction.id_from_pos", &params)? {
                 match r {

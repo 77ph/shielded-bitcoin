@@ -28,6 +28,9 @@ pub struct Shared {
     pub mempool: Arc<Mutex<Vec<Transaction>>>,
     /// Electrum: report one transaction fewer per block (merkle mismatch).
     pub truncate: Arc<AtomicBool>,
+    /// Electrum: answer `id_from_pos` for every position (an enumeration
+    /// that never ends).
+    pub endless: Arc<AtomicBool>,
     /// Electrum: close the connection after the next request (reconnect test).
     pub drop_next: Arc<AtomicBool>,
     /// Electrum: close the connection when the next request is a batch.
@@ -48,6 +51,7 @@ impl Shared {
             chain: Arc::new(Mutex::new(chain)),
             mempool: Arc::new(Mutex::new(Vec::new())),
             truncate: Arc::new(AtomicBool::new(false)),
+            endless: Arc::new(AtomicBool::new(false)),
             light_omit: Arc::new(AtomicBool::new(false)),
             light_bogus_root: Arc::new(AtomicBool::new(false)),
             light_wrong_hash: Arc::new(AtomicBool::new(false)),
@@ -664,7 +668,11 @@ fn electrum_one(s: &Shared, req: &Value) -> Value {
                     } else {
                         b.txdata.len()
                     };
-                    if pos < n {
+                    if s.endless.load(Ordering::SeqCst) {
+                        ok(json!(
+                            b.txdata[pos % b.txdata.len()].compute_txid().to_string()
+                        ))
+                    } else if pos < n {
                         ok(json!(b.txdata[pos].compute_txid().to_string()))
                     } else {
                         err("no tx at position")

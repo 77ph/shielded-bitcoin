@@ -31,11 +31,8 @@ use bitcoin::merkle_tree::PartialMerkleTree;
 use bitcoin::{Block, BlockHash, Transaction, Txid};
 use serde::{Deserialize, Serialize};
 
-use super::{BlockId, ChainError, ChainSource};
+use super::{BlockId, ChainError, ChainSource, MAX_TX_COUNT};
 use crate::carrier::CarrierMode;
-
-/// More transactions than a block holds (under 16 000 at 4 MB of weight).
-const MAX_TX_COUNT: u32 = 1 << 16;
 
 /// The witness commitment output of a coinbase starts with these bytes
 /// (BIP 141: `OP_RETURN`, a 36-byte push, the header `aa21a9ed`).

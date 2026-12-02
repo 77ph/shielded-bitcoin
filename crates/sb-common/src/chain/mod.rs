@@ -46,6 +46,10 @@ pub struct BlockId {
 
 /// Read access to the active chain. Implementations must return the full
 /// block (all transactions, in block order) for a hash.
+/// More transactions than a block holds (under 16 000 at 4 MB of weight):
+/// the bound on what a source may claim for one block.
+pub const MAX_TX_COUNT: u32 = 1 << 16;
+
 pub trait ChainSource {
     /// Height and hash of the chain tip.
     fn tip(&self) -> Result<BlockId, ChainError>;
