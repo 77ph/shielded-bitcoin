@@ -593,11 +593,9 @@ impl Ctx {
     }
 
     fn funding(&self, wallet: &Wallet) -> Result<FundingWallet> {
-        let seed = hex::decode(wallet.seed_hex())?;
-        Ok(FundingWallet::new(
-            seed.try_into().unwrap(),
-            self.btc_network(),
-        ))
+        let seed = Zeroizing::new(hex::decode(&*wallet.seed_hex())?);
+        let seed = <[u8; 32]>::try_from(&seed[..]).map_err(|_| anyhow!("seed length"))?;
+        Ok(FundingWallet::new(seed, self.btc_network()))
     }
 
     fn funding_state(wallet: &Wallet) -> FundingState {

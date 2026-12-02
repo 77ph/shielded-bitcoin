@@ -22,6 +22,7 @@ use bitcoin::{
 use hkdf::Hkdf;
 use serde::Deserialize;
 use sha2::Sha256;
+use zeroize::{Zeroize, ZeroizeOnDrop};
 
 /// One transparent key of the fee wallet.
 pub struct FundingKey {
@@ -94,9 +95,12 @@ pub struct Coin {
     pub index: u32,
 }
 
-/// The fee wallet: every key of both chains, derived on demand.
+/// The fee wallet: every key of both chains, derived on demand; the seed
+/// is erased when the wallet is dropped.
+#[derive(Zeroize, ZeroizeOnDrop)]
 pub struct FundingWallet {
     seed: [u8; 32],
+    #[zeroize(skip)]
     network: Network,
 }
 

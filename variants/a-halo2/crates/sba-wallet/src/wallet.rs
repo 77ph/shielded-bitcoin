@@ -10,6 +10,7 @@ use std::path::Path;
 
 use rand::{CryptoRng, RngCore};
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
 
 use sb_common::filecrypto::{CryptoError, EncryptedFile, FileCrypto};
 use sba_circuit::TransferParams;
@@ -117,7 +118,7 @@ pub struct PayoutRecord {
 struct WalletFile {
     version: u32,
     family: String,
-    seed: String,
+    seed: Zeroizing<String>,
     network: Network,
     deployment: String,
     notes: Vec<NoteRecord>,
@@ -212,24 +213,33 @@ impl Wallet {
         Self::from_seed(Seed::random(rng), network, deployment)
     }
 
-    pub fn seed_hex(&self) -> String {
-        hex::encode(self.seed.0)
+    /// The seed as the file carries it; the copy is erased when dropped.
+    pub fn seed_hex(&self) -> Zeroizing<String> {
+        Zeroizing::new(hex::encode(self.seed.0))
     }
 
     /// Load a wallet file. Version-2 files need `passphrase`; version-1
     /// (plaintext) files load without one.
     pub fn load(path: &Path, passphrase: Option<&str>) -> Result<Self, WalletError> {
-        let text = std::fs::read_to_string(path)?;
-        let probe: serde_json::Value = serde_json::from_str(&text)?;
-        match probe.get("version").and_then(|v| v.as_u64()) {
-            Some(1) => Self::from_body(serde_json::from_str(&text)?, None),
-            Some(2) => {
+        // every copy of the file's plaintext (a version-1 file, a decrypted
+        // body) holds the seed and is erased when dropped
+        let text = Zeroizing::new(std::fs::read_to_string(path)?);
+        #[derive(Deserialize)]
+        struct Version {
+            #[serde(default)]
+            version: u64,
+        }
+        let probe: Version = serde_json::from_str(&text)?;
+        match probe.version {
+            1 => Self::from_body(serde_json::from_str(&text)?, None),
+            2 => {
                 let f: EncryptedFile = serde_json::from_str(&text)?;
                 let passphrase = passphrase.ok_or(WalletError::PassphraseRequired)?;
                 let (body, crypto) = FileCrypto::open(&f, passphrase, WALLET_AAD)?;
+                let body = Zeroizing::new(body);
                 Self::from_body(serde_json::from_slice(&body)?, Some(crypto))
             }
-            other => Err(WalletError::Corrupt(format!("unknown version {other:?}"))),
+            other => Err(WalletError::Corrupt(format!("unknown version {other}"))),
         }
     }
 
@@ -240,9 +250,10 @@ impl Wallet {
                 f.version, f.family
             )));
         }
-        let seed = hex::decode(&f.seed).map_err(|e| WalletError::Corrupt(e.to_string()))?;
+        let seed =
+            Zeroizing::new(hex::decode(&*f.seed).map_err(|e| WalletError::Corrupt(e.to_string()))?);
         let seed = Seed(
-            seed.try_into()
+            <[u8; 32]>::try_from(&seed[..])
                 .map_err(|_| WalletError::Corrupt("seed length".into()))?,
         );
         let mut w = Self::from_seed(seed, f.network, &f.deployment);
@@ -325,10 +336,10 @@ impl Wallet {
     /// Write the wallet file (encrypted when a passphrase is set).
     pub fn save(&self, path: &Path) -> Result<(), WalletError> {
         let text = match &self.crypto {
-            None => serde_json::to_string_pretty(&self.body())?,
+            None => Zeroizing::new(serde_json::to_string_pretty(&self.body())?),
             Some(c) => {
-                let plain = serde_json::to_vec(&self.body())?;
-                serde_json::to_string_pretty(&c.seal(&plain, WALLET_AAD))?
+                let plain = Zeroizing::new(serde_json::to_vec(&self.body())?);
+                Zeroizing::new(serde_json::to_string_pretty(&c.seal(&plain, WALLET_AAD))?)
             }
         };
         let tmp = path.with_extension("tmp");
