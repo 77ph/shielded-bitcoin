@@ -325,7 +325,7 @@ fn mint_pay_change_persist_reorg() {
     assert_eq!(pending[0].request.amount, 250);
     assert_eq!(pending[0].request.script_pubkey[1], 0x14);
     operator.record_payout(
-        &pending[0].note.txid,
+        &pending[0].note,
         &pending[0].request,
         Some("deadbeef".into()),
     );

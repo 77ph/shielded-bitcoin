@@ -54,9 +54,12 @@ The carrier rule ignores OP_RETURN outputs without the protocol magic, so the
 memo never affects replay; the indexer only records it next to the accepted
 event. The operator wallet (`sb payouts`) scans its received notes, matches
 each creating transfer's memo, pays `amount` (at most the note value) to the
-destination from the vault key, and records the payout so it is never made
-twice. Nothing binds the memo to the proof: a relayer that rewrote it could
-redirect a payout, which is acceptable only for a development deployment.
+destination from the vault key once the carrier is `K_min` blocks deep, and
+records the payout under the carrier's txid and the transfer's `h_body`, so
+that it is never made twice — not even for the same envelope re-published
+under another carrier after a reorganisation. Nothing binds the memo to the
+proof: a relayer that rewrote it could redirect a payout, which is
+acceptable only for a development deployment.
 
 ## Fee funding
 

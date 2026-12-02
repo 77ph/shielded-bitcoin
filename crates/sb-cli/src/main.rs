@@ -1850,7 +1850,7 @@ fn main() -> Result<()> {
                         "  refused: below the dust limit ({} sat); recorded as unpaid",
                         funding::DUST_LIMIT
                     );
-                    w.record_payout(&p.note.txid, &p.request, None);
+                    w.record_payout(&p.note, &p.request, None);
                     w.save(&ctx.wallet_path(&name))?;
                     continue;
                 }
@@ -1863,7 +1863,7 @@ fn main() -> Result<()> {
                 };
                 let txid = ctx.pay(&mut w, &name, vec![out], fee_rate)?.compute_txid();
                 println!("  paid in {txid}");
-                w.record_payout(&p.note.txid, &p.request, Some(txid.to_string()));
+                w.record_payout(&p.note, &p.request, Some(txid.to_string()));
                 w.save(&ctx.wallet_path(&name))?;
             }
         }

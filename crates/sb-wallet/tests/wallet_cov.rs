@@ -380,6 +380,6 @@ fn pending_payout_branches() {
     // a note whose creating event is unknown is skipped too
     w.notes.push(record(99, 7, &txid_hex(&[0xaa; 32])));
     assert_eq!(w.pending_payouts(&events, 1_000, 1).len(), 1);
-    w.record_payout(&pending[0].note.txid, &pending[0].request, None);
+    w.record_payout(&pending[0].note, &pending[0].request, None);
     assert!(w.pending_payouts(&events, 1_000, 1).is_empty());
 }
