@@ -21,7 +21,7 @@ use sba_core::tree::NoteTree;
 use sba_primitives::Fp;
 use sba_primitives::encoding::{fp_from_bytes, fp_to_bytes, point_to_bytes};
 
-use crate::builder::{BuildError, BuiltTransfer, Recipient, SpendableNote, build_transfer};
+use crate::builder::{BuildError, BuiltTransfer, Recipient, SpendableNote, build_transfer_seeded};
 use crate::scan::{scan_incoming, scan_outgoing};
 
 /// Default wallet anchor depth `K_wallet` (profile §9).
@@ -30,11 +30,11 @@ pub const K_WALLET: u32 = 3;
 /// This family's file domain for the encrypted wallet format.
 const WALLET_AAD: &[u8] = b"sb-a/v1/wallet";
 
-fn hex_fp(f: &Fp) -> String {
+pub(crate) fn hex_fp(f: &Fp) -> String {
     hex::encode(fp_to_bytes(f))
 }
 
-fn fp_hex(s: &str) -> Result<Fp, WalletError> {
+pub(crate) fn fp_hex(s: &str) -> Result<Fp, WalletError> {
     let b = hex::decode(s).map_err(|e| WalletError::Corrupt(e.to_string()))?;
     fp_from_bytes(&b).map_err(|e| WalletError::Corrupt(e.to_string()))
 }
@@ -523,6 +523,35 @@ impl Wallet {
         amount: u64,
         rng: &mut R,
     ) -> Result<BuiltTransfer, WalletError> {
+        self.build_send_seeded(
+            params,
+            const_salt,
+            tree,
+            h_anchor,
+            anchor_size,
+            to,
+            amount,
+            None,
+            rng,
+        )
+    }
+
+    /// [`Self::build_send`] with a chosen `rseed` for the payment output:
+    /// a withdraw binds its payout memo to the operator's note this way
+    /// (`docs/BOUNDARY.md`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn build_send_seeded<R: RngCore + CryptoRng>(
+        &mut self,
+        params: &TransferParams,
+        const_salt: &[u8; 32],
+        tree: &NoteTree,
+        h_anchor: u32,
+        anchor_size: u64,
+        to: PaymentAddress,
+        amount: u64,
+        rseed: Option<Fp>,
+        rng: &mut R,
+    ) -> Result<BuiltTransfer, WalletError> {
         let selected: Vec<NoteRecord> = self
             .select_inputs(amount, anchor_size)?
             .into_iter()
@@ -543,7 +572,7 @@ impl Wallet {
                 value: total - amount,
             });
         }
-        let built = build_transfer(
+        let built = build_transfer_seeded(
             params,
             &self.keys,
             const_salt,
@@ -552,6 +581,7 @@ impl Wallet {
             anchor_size,
             &inputs,
             &outputs,
+            &[rseed],
             rng,
         )?;
         let lock = hex_fp(&built.statement.h_body);

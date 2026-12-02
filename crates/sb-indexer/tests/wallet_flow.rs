@@ -15,7 +15,7 @@ use sb_indexer::chain::mock::{MockChain, carrier_tx, carrier_tx_with_memo, mint_
 use sb_indexer::deployment::DevBoundary;
 use sb_indexer::{Deployment, Indexer, ReplayState, Setup};
 use sb_primitives::Fr;
-use sb_wallet::{K_WALLET, Wallet, WalletError, anchor_for, build_payout_memo};
+use sb_wallet::{K_WALLET, Wallet, WalletError, anchor_for, new_payout_memo};
 
 const ACTIVATION: u32 = 1000;
 
@@ -275,14 +275,15 @@ fn mint_pay_change_persist_reorg() {
     let tip = idx.state.last_height().unwrap();
     let h_anchor = anchor_for(tip, K_WALLET);
     let size = idx.state.size_at(h_anchor).unwrap();
-    let memo = build_payout_memo(
+    let (memo, rseed) = new_payout_memo(
         250,
         &[
             0x00, 0x14, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7,
         ],
+        &mut rng,
     );
     let wd = alice
-        .build_send(
+        .build_send_seeded(
             &params,
             &deployment.const_salt,
             &idx.state.tree,
@@ -290,6 +291,7 @@ fn mint_pay_change_persist_reorg() {
             size,
             operator_addr,
             250,
+            Some(rseed),
             &mut rng,
         )
         .unwrap();

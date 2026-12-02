@@ -31,11 +31,11 @@ use crate::scan::{scan_incoming, scan_outgoing};
 /// Default wallet anchor depth `K_wallet` (profile §9).
 pub const K_WALLET: u32 = 3;
 
-fn hex_fr(f: &Fr) -> String {
+pub(crate) fn hex_fr(f: &Fr) -> String {
     hex::encode(fr_to_bytes(f))
 }
 
-fn fr_hex(s: &str) -> Result<Fr, WalletError> {
+pub(crate) fn fr_hex(s: &str) -> Result<Fr, WalletError> {
     let b = hex::decode(s).map_err(|e| WalletError::Corrupt(e.to_string()))?;
     fr_from_bytes(&b).map_err(|e| WalletError::Corrupt(e.to_string()))
 }

@@ -47,7 +47,7 @@ additionally carries a **payout memo** in an OP_RETURN output of its own
 (the second one under the OP_RETURN carrier):
 
 ```
-"sbx" 0x01 ‖ amount (u64 LE) ‖ destination scriptPubKey
+"sbx" 0x02 ‖ amount (u64 LE) ‖ nonce (32 bytes) ‖ destination scriptPubKey
 ```
 
 The carrier rule ignores OP_RETURN outputs without the protocol magic, so the
@@ -57,9 +57,30 @@ each creating transfer's memo, pays `amount` (at most the note value) to the
 destination from the vault key once the carrier is `K_min` blocks deep, and
 records the payout under the carrier's txid and the transfer's `h_body`, so
 that it is never made twice — not even for the same envelope re-published
-under another carrier after a reorganisation. Nothing binds the memo to the
-proof: a relayer that rewrote it could redirect a payout, which is
-acceptable only for a development deployment.
+under another carrier after a reorganisation.
+
+**The memo is bound to the note.** The memo is carrier data, outside the
+proof. What ties it to the transfer is the operator's output note: the
+withdrawing wallet sets that note's `rseed` to
+
+```
+rseed = bytes_to_fr_253(SHA-256("sb/v1/payout-rseed" ‖ memo))
+```
+
+The proof covers `ct_note`, so the `rseed` the operator decrypts is the one
+the prover chose, and the operator pays a memo only if it derives the note's
+`rseed`. A publisher that rewrites the memo in transit (a relayer redirecting
+the payout to its own script, say) hands the operator a memo that derives
+another `rseed`; `sb payouts` shows it as refused and never pays it. So a
+payout goes to the withdrawer's destination or not at all; what a publisher
+can still do is withhold it, which it could do anyway by not publishing. The
+withdrawer keeps the memo (`<label>.json` in the outbox) and the note stays
+the operator's to settle by hand. The 32-byte nonce gives the `rseed` the
+randomness of a drawn one, so the note hides as any other. Note the double
+role of `rseed` here, hiding randomness and memo binding — the same device a
+fee-vault deposit uses to commit to its authorization key (`FEE-VAULT.md`
+§2). Version 1 memos (`0x01`, no nonce) bound nothing; the operator parses
+them, shows them as refused, and never pays them.
 
 ## Fee funding
 

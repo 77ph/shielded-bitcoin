@@ -1226,7 +1226,14 @@ pub fn run(args: Vec<String>) -> Result<()> {
             let dest: bitcoin::Address = to
                 .parse::<bitcoin::Address<bitcoin::address::NetworkUnchecked>>()?
                 .require_network(ctx.btc_network())?;
-            let memo = sba_wallet::build_payout_memo(amount, dest.script_pubkey().as_bytes());
+            // the memo is bound to the operator's note: the note's rseed
+            // derives from the memo (docs/BOUNDARY.md), so a memo rewritten
+            // in transit is refused, not paid
+            let (memo, rseed) = sba_wallet::new_payout_memo(
+                amount,
+                dest.script_pubkey().as_bytes(),
+                &mut rand::thread_rng(),
+            );
             let (idx, _store) = ctx.indexer()?;
             let tip = idx
                 .state
@@ -1246,7 +1253,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
             eprintln!("deriving the proving key (k = {})…", sba_circuit::K);
             let params = ctx.deployment.params()?;
             eprintln!("proving withdraw of {amount} sat to {dest} (anchor {h_anchor})…");
-            let built = w.build_send(
+            let built = w.build_send_seeded(
                 &params,
                 &ctx.deployment.const_salt,
                 &idx.state.tree,
@@ -1254,6 +1261,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
                 size,
                 op_addr,
                 amount,
+                Some(rseed),
                 &mut rand::thread_rng(),
             )?;
             w.save(&ctx.wallet_path(&name))?;

@@ -12,14 +12,42 @@ use sb_core::keys::{Seed, WalletKeys};
 use sb_core::note::{NotePlaintext, encrypt_note, note_leaf, nullifier};
 use sb_core::recovery::{RecoveryEntry, binding_digest, encrypt_recovery};
 use sb_primitives::Fr;
-use sb_wallet::{NoteRecord, Wallet, WalletError, build_payout_memo, scan_incoming, scan_outgoing};
+use sb_wallet::{
+    NoteRecord, Wallet, WalletError, build_payout_memo, build_unbound_payout_memo, payout_rseed,
+    scan_incoming, scan_outgoing,
+};
 
 const SALT: [u8; 32] = [9u8; 32];
 
 /// An accepted transfer event from `sender` paying `outs`, without a proof.
+#[allow(clippy::too_many_arguments)]
 fn transfer_event(
     sender: &WalletKeys,
     outs: [(PaymentAddress, u64); 2],
+    nfs: [Fr; 2],
+    height: u32,
+    first_position: u64,
+    memo: Option<Vec<u8>>,
+    rng: &mut ChaCha20Rng,
+) -> AcceptedEvent {
+    transfer_event_seeded(
+        sender,
+        outs,
+        [None, None],
+        nfs,
+        height,
+        first_position,
+        memo,
+        rng,
+    )
+}
+
+/// [`transfer_event`] with chosen rseeds for the outputs (`None`: random).
+#[allow(clippy::too_many_arguments)]
+fn transfer_event_seeded(
+    sender: &WalletKeys,
+    outs: [(PaymentAddress, u64); 2],
+    rseeds: [Option<Fr>; 2],
     nfs: [Fr; 2],
     height: u32,
     first_position: u64,
@@ -31,12 +59,12 @@ fn transfer_event(
         NotePlaintext {
             value: outs[0].1,
             d: outs[0].0.d,
-            rseed: Fr::rand(rng),
+            rseed: rseeds[0].unwrap_or_else(|| Fr::rand(rng)),
         },
         NotePlaintext {
             value: outs[1].1,
             d: outs[1].0.d,
-            rseed: Fr::rand(rng),
+            rseed: rseeds[1].unwrap_or_else(|| Fr::rand(rng)),
         },
     ];
     let (p0, c0) = encrypt_note(&pts[0], &outs[0].0.pk_d).unwrap();
@@ -312,11 +340,20 @@ fn pending_payout_branches() {
     let (_, p) = payer.ivk.find_address(0);
     let salt_fe = bytes_to_fr_253(&SALT);
     let mut w = Wallet::from_seed(Seed([8u8; 32]), Network::Regtest, "cov");
-    let good = build_payout_memo(5, &[0x51]);
+    let nonce = [5u8; 32];
+    let good = build_payout_memo(5, &nonce, &[0x51]);
+    let big = build_payout_memo(11, &nonce, &[0x51]);
+    let zero = build_payout_memo(0, &nonce, &[0x51]);
+    // the destination rewritten after the note was built for `good`
+    let rewritten = build_payout_memo(5, &nonce, &[0x52]);
+    let v1 = build_unbound_payout_memo(5, &[0x51]);
+    let bound = |m: &[u8]| [Some(payout_rseed(m)), None];
+    let outs = [(o, 10), (p, 1)];
     let events = vec![
-        transfer_event(
+        transfer_event_seeded(
             &payer,
-            [(o, 10), (p, 1)],
+            outs,
+            bound(&good),
             [Fr::from(1u64), Fr::from(2u64)],
             1,
             0,
@@ -325,7 +362,7 @@ fn pending_payout_branches() {
         ),
         transfer_event(
             &payer,
-            [(o, 10), (p, 1)],
+            outs,
             [Fr::from(3u64), Fr::from(4u64)],
             2,
             2,
@@ -334,43 +371,68 @@ fn pending_payout_branches() {
         ),
         transfer_event(
             &payer,
-            [(o, 10), (p, 1)],
+            outs,
             [Fr::from(5u64), Fr::from(6u64)],
             3,
             4,
             Some(b"garbage".to_vec()),
             &mut rng,
         ),
-        transfer_event(
+        transfer_event_seeded(
             &payer,
-            [(o, 10), (p, 1)],
+            outs,
+            bound(&big),
             [Fr::from(7u64), Fr::from(8u64)],
             4,
             6,
-            Some(build_payout_memo(11, &[0x51])),
+            Some(big),
+            &mut rng,
+        ),
+        transfer_event_seeded(
+            &payer,
+            outs,
+            bound(&zero),
+            [Fr::from(9u64), Fr::from(10u64)],
+            5,
+            8,
+            Some(zero),
+            &mut rng,
+        ),
+        transfer_event_seeded(
+            &payer,
+            outs,
+            bound(&good),
+            [Fr::from(11u64), Fr::from(12u64)],
+            6,
+            10,
+            Some(rewritten),
             &mut rng,
         ),
         transfer_event(
             &payer,
-            [(o, 10), (p, 1)],
-            [Fr::from(9u64), Fr::from(10u64)],
-            5,
-            8,
-            Some(build_payout_memo(0, &[0x51])),
+            outs,
+            [Fr::from(13u64), Fr::from(14u64)],
+            7,
+            12,
+            Some(v1),
             &mut rng,
         ),
     ];
     w.scan(&salt_fe, &events, &Default::default()).unwrap();
-    assert_eq!(w.notes.len(), 5);
-    // only the first request is payable: no memo, bad memo, too large, zero are skipped
+    assert_eq!(w.notes.len(), 7);
+    // only the first request is payable: no memo, bad memo, too large, zero,
+    // rewritten and unbound are skipped
     let pending = w.pending_payouts(&events, 1_000, 1);
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].request.amount, 5);
-    // the two that ask wrongly are shown as refused, the others not at all
+    assert_eq!(pending[0].request.script_pubkey, [0x51]);
+    // the four that ask wrongly are shown as refused, the others not at all
     let refused = w.refused_payouts(&events);
-    assert_eq!(refused.len(), 2);
+    assert_eq!(refused.len(), 4);
     assert!(refused.iter().any(|r| r.reason.contains("more than")));
     assert!(refused.iter().any(|r| r.reason.contains("nothing")));
+    assert!(refused.iter().any(|r| r.reason.contains("rewritten")));
+    assert!(refused.iter().any(|r| r.reason.contains("version 1")));
     // not before the note is k_min blocks below the tip
     let h = pending[0].note.height;
     assert!(w.pending_payouts(&events, h, 1).is_empty());

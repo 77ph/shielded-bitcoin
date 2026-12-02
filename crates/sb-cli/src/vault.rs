@@ -43,8 +43,8 @@ use crate::{Ctx, OutboxEntry, PublishMode};
 
 const SERVICE: &str = "fee vault";
 /// Payout memo size used for the withdraw fee estimate (`sbx` ‖ version ‖
-/// amount ‖ a P2TR script).
-const WITHDRAW_MEMO_LEN: usize = 46;
+/// amount ‖ nonce ‖ a P2TR script).
+const WITHDRAW_MEMO_LEN: usize = 78;
 
 // ---------------------------------------------------------------- ledger
 

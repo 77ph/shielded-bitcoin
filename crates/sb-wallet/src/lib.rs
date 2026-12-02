@@ -11,7 +11,8 @@ pub use builder::{
     build_swap_transfer, build_transfer,
 };
 pub use payout::{
-    PayoutRequest, PendingPayout, RefusedPayout, build_payout_memo, parse_payout_memo,
+    PayoutRequest, PendingPayout, RefusedPayout, build_payout_memo, build_unbound_payout_memo,
+    new_payout_memo, parse_payout_memo, payout_rseed,
 };
 pub use scan::{ReceivedNote, SentNote, scan_incoming, scan_outgoing};
 pub use wallet::{
