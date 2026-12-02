@@ -460,5 +460,108 @@ fn light_client_syncs_from_proofs() {
     indexer.ok(&["sync"]);
     indexer.ok(&["prove-batches"]);
     light.fails(&["sync"], "diverged");
+
+    // one more block, with two statements: a mint and a payment
+    indexer.ok(&["unlock", "--name", "alice"]);
+    indexer.ok(&[
+        "mint",
+        "--name",
+        "alice",
+        "--amount",
+        "1000",
+        "--fee-rate",
+        "1",
+    ]);
+    indexer.ok(&[
+        "send",
+        "--name",
+        "alice",
+        "--to",
+        &bob_shielded,
+        "--amount",
+        "100",
+        "--fee-rate",
+        "1",
+    ]);
+    mine(1);
+    assert!(indexer.ok(&["sync"]).contains("accepted: 2"));
+    indexer.ok(&["prove-batches"]);
+    // in process: a block refused while its statements are being applied
+    // leaves the client's state as it was, so the next attempt starts
+    // where the last good block left it (a store is written per good
+    // block; this is the state in memory)
+    {
+        use sb_indexer::proof::{ProofSource, ProofVerifiers, ProvenBlockJson};
+        struct Files(Vec<ProvenBlockJson>);
+        impl ProofSource for Files {
+            fn proven_block(
+                &self,
+                height: u32,
+            ) -> Result<Option<ProvenBlockJson>, sb_indexer::ChainError> {
+                Ok(self.0.iter().find(|b| b.height == height).cloned())
+            }
+        }
+        let mut blocks: Vec<ProvenBlockJson> = std::fs::read_dir(&batches)
+            .unwrap()
+            .map(|e| {
+                serde_json::from_str(&std::fs::read_to_string(e.unwrap().path()).unwrap()).unwrap()
+            })
+            .collect();
+        blocks.sort_by_key(|b| b.height);
+        let slots = |b: &ProvenBlockJson| {
+            b.fragments
+                .iter()
+                .flat_map(|f| f.slots.iter().flatten())
+                .count()
+        };
+        let target = blocks
+            .iter()
+            .find(|b| slots(b) >= 2)
+            .expect("a proven block with two statements")
+            .height;
+        let d = sb_indexer::Deployment::load(&indexer.profile).unwrap();
+        let base = indexer.profile.parent().unwrap();
+        let batch_v = d.batch_verifier(base).unwrap().unwrap();
+        let transfer_v = d.verifier(base).unwrap();
+        let v = ProofVerifiers {
+            batch: &batch_v,
+            transfer: &transfer_v.vk,
+            swap: None,
+        };
+        let mut rng = rand::thread_rng();
+        let mut state = sb_indexer::ReplayState::new();
+        let before: Vec<ProvenBlockJson> = blocks
+            .iter()
+            .filter(|b| b.height < target)
+            .cloned()
+            .collect();
+        sb_indexer::proof::sync(&mut state, &Files(before), &d, &v, None, &mut rng).unwrap();
+        let snapshot = state.clone();
+        let mut poisoned = blocks.clone();
+        let t = poisoned.iter_mut().find(|b| b.height == target).unwrap();
+        // the last statement's carrier txid: refused after the earlier
+        // statements of the block went into the tree
+        t.fragments
+            .iter_mut()
+            .flat_map(|f| f.slots.iter_mut().flatten())
+            .last()
+            .unwrap()
+            .txid = "zz".into();
+        let e = sb_indexer::proof::sync(&mut state, &Files(poisoned), &d, &v, None, &mut rng)
+            .unwrap_err();
+        assert!(e.to_string().contains("txid"), "{e}");
+        assert_eq!(
+            state, snapshot,
+            "a refused block leaves the state as it was"
+        );
+        let r = sb_indexer::proof::sync(&mut state, &Files(blocks.clone()), &d, &v, None, &mut rng)
+            .unwrap();
+        assert_eq!(
+            state.blocks.last().map(|b| b.height),
+            blocks.last().map(|b| b.height),
+            "{r:?}"
+        );
+    }
+
     drop(server);
 }

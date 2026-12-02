@@ -270,10 +270,20 @@ pub fn sync<R: RngCore + CryptoRng>(
             rejections_before: state.rejections.len(),
             nullifiers_added: Vec::new(),
         };
+        // the block is applied to the state as a whole or not at all: on
+        // any refusal the state is what it was before, the light view
+        // included
+        let before = state.clone();
         let accepted = if block.empty {
             0
         } else {
-            apply_fragments(state, &block, deployment, v, rng)?
+            match apply_fragments(state, &block, deployment, v, rng) {
+                Ok(n) => n,
+                Err(e) => {
+                    *state = before;
+                    return Err(e);
+                }
+            }
         };
         // the block's root into the root tree, as replay does; the
         // checkpoint goes in first so that the opening sees this block as
@@ -289,15 +299,7 @@ pub fn sync<R: RngCore + CryptoRng>(
         state.blocks.push(cp);
         let ours = state.opening(activation);
         if ours.digest() != claimed.digest() {
-            // undo what this block added before refusing it
-            let cp = state.blocks.pop().expect("just pushed");
-            for nf in &cp.nullifiers_added {
-                state.nullifiers.remove(nf);
-            }
-            state.roots.remove(&height);
-            state.tree.truncate(cp.leaf_count_before);
-            state.events.truncate(cp.events_before);
-            state.rebuild_commitments();
+            *state = before;
             return Err(invalid(
                 height,
                 if block.empty {
