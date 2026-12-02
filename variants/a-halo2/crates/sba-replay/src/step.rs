@@ -65,7 +65,11 @@ impl Circuit<Fp> for StepP {
         let (inputs, outputs) =
             self.field
                 .synthesize_core(&cfg.field, None, None, &mut layouter)?;
-        // bind: each field-side value is the T_q instance value its limbs say
+        // bind: each field-side value is the T_q instance value its limbs
+        // say. The limbs are T_q's exposed cells, range-checked there
+        // (`witness_scalar`: lo < 2^128, hi < 2^126), so lo + 2^128 hi is
+        // below 2^254 < p in both fields and names one integer; nothing
+        // here gates canonicity, and nothing needs to.
         let mut ch = FieldChip::new(&cfg.field);
         let l = &mut layouter;
         let two_128 = ch.constant(l, Fp::from_u128(1u128 << 64).square())?;

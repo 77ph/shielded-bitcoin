@@ -540,7 +540,13 @@ fn witness<L: Layouter<F>>(
     )
 }
 
-/// A scalar of the verified proof as `n` range-checked limbs, exposed or not.
+/// A scalar of the verified proof as `n` range-checked limbs, exposed or
+/// not. The limbs are the canonical ones: the low limb below `2^128`, the
+/// high one below `2^126`, so the scalar they encode is below `2^254 < p`
+/// of either field and has no second encoding — every recombination `lo +
+/// 2^128 hi` of exposed limbs (`fold` below, `step::bind`, `step2::bind`,
+/// in whichever circuit reads them) rests on these checks and makes none
+/// of its own. A single cell is bounded by `2^254` for the same reason.
 fn witness_scalar<L: Layouter<F>>(
     cfg: &VerifierConfig,
     layouter: &mut L,
@@ -600,7 +606,8 @@ impl Acc {
         Ok(())
     }
 
-    /// `acc_0 + [2^128] acc_1`.
+    /// `acc_0 + [2^128] acc_1`: the per-limb accumulators recombined, the
+    /// limbs canonical by `witness_scalar`'s checks.
     fn fold<L: Layouter<F>>(self, cfg: &VerifierConfig, ecc: &Ecc, layouter: &mut L) -> Result<Point<C, Ecc>, Error> {
         let mut it = self.0.into_iter();
         let lo = it.next().flatten().expect("terms");

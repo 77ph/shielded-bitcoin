@@ -21,6 +21,9 @@ use crate::verifier::{p, q};
 
 /// Bind each field-side cell to the value its limbs (cells of the group
 /// side's instance values) say: one cell is the value, two are `lo + 2^128 hi`.
+/// The limbs are canonical where they were exposed (`witness_scalar`: lo
+/// below `2^128`, hi below `2^126`, the value below `2^254 < p` of either
+/// field), so the recombination gates nothing and needs no check of its own.
 pub fn bind<F: PrimeField>(
     ch: &mut impl Binder<F>,
     l: &mut impl Layouter<F>,
