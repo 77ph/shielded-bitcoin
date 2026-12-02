@@ -1031,3 +1031,73 @@ its own four-slot keys and state, step 435 the last written before the
 stop; it wrote step 436 (blocks 333264–333272, nine blocks, no wait —
 the tip had moved on during the two and a half hours) in 272.1 s,
 decided in 1.87 s, 70 552 bytes.
+
+## Public signet, 2 December 2026: the audit's circuit fixes under the chain test, the chain restarted from the genesis (deployment `signet-a-2`)
+
+**What changed.** The audit of 2 December (issues #1–#10 of the public
+tracker) touched the chain circuits in two places: the transcript's
+challenge split is the canonical decomposition — the circuit shows
+`s0 = c + 2^128 h` with `h < 2^126`, or `h = 2^126` and `c` below the
+modulus's low half, so that no two splits of one challenge verify (#3)
+— and the step circuits assert one link list per field-side cell before
+zipping (#10 L-12). A circuit change is a new key set, so the chain
+restarts from the genesis (activation 330433) in a fresh data directory
+with the same profile and arguments, as on 24 November. The split's
+first version read a cell at a rotation the recursive verifier does not
+know (`fieldside_body::rot_of` knows 0, 1, −1 and −(blinding + 1)): its
+gates were right and the gate-level tests green, and the chain test of
+the afternoon stopped at `Structure::build` with that panic after eight
+minutes — the integration level is the only one that builds the
+recursion, which is why it runs on the server before any restart. The
+region was relaid with the selector on its middle row (c857a78: the same
+six constraints and three range checks, the queries at rotations −1, 0
+and 1) and the test run again.
+
+**The chain test under the relaid transcript** (c857a78; the server
+container, host load ≈ 8). The test binary was built beside the live
+follower, which was stopped at 19:33 UTC right after step 477 (blocks
+333447–333452, five without events, no slots, 276.4 s after a 1 800 s
+wait, decided in 1.92 s) — 477 steps over blocks 330433–333452 under the
+key set of 24 November. The test passed in **50 min 58 s** of wall clock
+at **22.77 GB** resident at the peak (22.85 on 24 November): keys
+generated in **763.6 s** (1 239.0 s under load 18–20 on 24 November);
+`T_p` **225 836 rows** at k = 18, unchanged — the split's rows are in
+the field sides, **3 376** and **4 331** where 1 December measured
+3 268 and 4 199 (the two sides that carry a transcript with the split),
+3 192 twice as before; the relation 5 198 small rows at three slots, as
+before; step 1 (two mints, the base) 249.3 s and **70 136 bytes** on the
+wire, 96 more than on 24 November — three field elements an instance;
+the base step over a dummy step 0 carrying another hash of `T_q`'s key
+253.6 s, refused by both deciders; the saved chain state 92 837 bytes
+(92 802); the keys written, **1 104 482 969 bytes** (8 388 680 fewer
+than the 1 112 871 649 of 24 November: one column of 2^18 field
+elements and 72 bytes) in 1.6 s and read back by the prover's read in
+134.5 s (the parameters and key files 102.0 s, the transfer key and
+padding 24.5 s, the shapes 5.8 s, step 0 2.3 s) and by the decider's
+read in **15.5 s** (8.6 + 0.5 + 6.5); step 2 (two transfers, a mint)
+258.3 s; the rogue base step at block 1001 251.5 s, refused; step 3 (one
+transfer, padded) 253.6 s, decided in sequence in **2.11 s** and alone
+in **2.07 s**; the nine negatives refused without a panic; step 3 again
+after a reorganisation (a mint) 261.2 s; block 1003 as two fragments
+502.9 s.
+
+**The second restart from the genesis.** The new circuits mean a new key
+set, so the follower of c857a78 was started at 20:28:59 UTC in a second
+fresh data directory with the same profile and arguments (`--proofs 2
+--slots 4 --empty 8 --k-q 18 --k-p 18`, `--settle 1800 --confirm 3`), the
+old follower stopped between steps a moment before; the old directory
+with its 477 steps and the key set `4764610…` stays as the record of the
+second chain. A smoke run of the new binary against the old directory
+was refused first — "t_q.vk: a key of another circuit" — which is the
+decider's check of §6 doing its job across the change. Keys generated in
+**759 s** at a host load of about 7 (1 069 s on 24 November at load
+≈ 10), id `5c6df876…`; on disk **1 104 482 969 bytes**: against the set
+of 24 November `t_q.pk` is 8 388 648 bytes smaller and `t_q.vk` 32 —
+one fixed column of `T_q` gone with the old range check — and every other
+file the same size; the decider's part is 36 896 236 bytes. Step 1
+(blocks 330433–330441, nine blocks, eight without events, no slots)
+proved in **271.8 s** — the second chain's median at the tip to the
+tenth — decided in 1.94 s, **70 648 bytes** on the wire: 96 more than
+the 70 552 of the second chain, as the chain test's 70 136 against
+70 040. The catch-up of the third chain was under way as this was
+written; its figures follow in this log as they come.
