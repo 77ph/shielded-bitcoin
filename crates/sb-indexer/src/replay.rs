@@ -131,12 +131,22 @@ impl Indexer {
         }
         let id = self.deployment.state_id();
         match &self.state.deployment {
-            Some(d) if *d != id => {
+            Some(d) if *d == id => {}
+            // the id's old form named the deployment but not its rules: a
+            // state replayed under it may have been built under other
+            // rules, so it is not resumed; an empty one just takes the id
+            Some(d) if !d.contains('#') && !self.state.blocks.is_empty() => {
+                return Err(crate::StateError::Corrupt(format!(
+                    "the state was built under deployment {d}, before the id bound the replay's rules; this is {id}: replay it afresh from the activation height"
+                )));
+            }
+            Some(d) if !d.contains('#') => self.state.deployment = Some(id),
+            Some(d) => {
                 return Err(crate::StateError::Corrupt(format!(
                     "the state was built under deployment {d}, this is {id}"
                 )));
             }
-            _ => self.state.deployment = Some(id),
+            None => self.state.deployment = Some(id),
         }
         self.check_state()
     }

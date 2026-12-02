@@ -76,6 +76,16 @@ fn a_state_is_bound_to_its_deployment() {
     );
     let e = idx2.bind_state(false).unwrap_err().to_string();
     assert!(e.contains("built under deployment"), "{e}");
+    // another rule — here the carrier — is another deployment too
+    let mut other_carrier = d.clone();
+    other_carrier.carrier = sb_indexer::carrier::CarrierMode::Witness;
+    let mut idx_c = Indexer::new(
+        other_carrier,
+        TransferVerifier::new(params.vk().clone()),
+        back.clone(),
+    );
+    let e = idx_c.bind_state(false).unwrap_err().to_string();
+    assert!(e.contains("built under deployment"), "{e}");
     let mut moved = d.clone();
     moved.activation_height += 1;
     let mut idx3 = Indexer::new(moved, TransferVerifier::new(params.vk().clone()), back);
@@ -91,6 +101,44 @@ fn a_state_is_bound_to_its_deployment() {
         idx4.state.deployment.as_deref(),
         Some(d.state_id().as_str())
     );
+    // the id's old form named the deployment but bound none of its rules:
+    // a state that replayed anything under it is not resumed, an empty one
+    // takes the new id
+    let legacy = format!(
+        "{}@{}/{}",
+        d.name,
+        d.activation_height,
+        hex::encode(d.const_salt)
+    );
+    let mut empty = ReplayState::new();
+    empty.deployment = Some(legacy.clone());
+    let mut idx5 = Indexer::new(
+        d.clone(),
+        TransferVerifier::new(params.vk().clone()),
+        empty.clone(),
+    );
+    idx5.bind_state(false).unwrap();
+    assert_eq!(
+        idx5.state.deployment.as_deref(),
+        Some(d.state_id().as_str())
+    );
+    let mut replayed = empty;
+    replayed.blocks.push(sb_indexer::BlockCheckpoint {
+        height: ACT,
+        hash: <BlockHash as bitcoin::hashes::Hash>::all_zeros(),
+        leaf_count_before: 0,
+        events_before: 0,
+        rejections_before: 0,
+        nullifiers_added: Vec::new(),
+    });
+    let mut idx6 = Indexer::new(
+        d.clone(),
+        TransferVerifier::new(params.vk().clone()),
+        replayed,
+    );
+    let e = idx6.bind_state(false).unwrap_err().to_string();
+    assert!(e.contains("before the id bound the replay's rules"), "{e}");
+    assert!(e.contains(&legacy), "{e}");
 }
 
 fn zero_transfer(

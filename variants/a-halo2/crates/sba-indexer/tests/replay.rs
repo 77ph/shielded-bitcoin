@@ -113,6 +113,37 @@ fn mint_spend_reject_reorg_and_persist() {
         i.bind_state().map_err(|e| e.to_string())
     };
     assert!(bound(idx.state.clone()).is_ok());
+    // the state is bound to the deployment's rules, not only its name: the
+    // id's old form (name, activation and salt) bound none of them, so a
+    // state that replayed anything under it is not resumed and an empty
+    // one takes the new id; a deployment with another rule is another
+    let legacy = format!(
+        "{}@{}/{}",
+        w.deployment.name,
+        w.deployment.activation_height,
+        hex::encode(w.deployment.const_salt)
+    );
+    let mut old = idx.state.clone();
+    old.deployment = Some(legacy.clone());
+    assert!(
+        bound(old)
+            .unwrap_err()
+            .contains("before the id bound the replay's rules")
+    );
+    let mut empty = ReplayState::new();
+    empty.deployment = Some(legacy);
+    assert!(bound(empty).is_ok());
+    let mut other_rules = w.deployment.clone();
+    other_rules.k_min += 1;
+    let mut under_ours = idx.state.clone();
+    under_ours.deployment = Some(w.deployment.state_id());
+    let mut i = Indexer::new(other_rules, w.deployment.verifier().unwrap(), under_ours);
+    assert!(
+        i.bind_state()
+            .unwrap_err()
+            .to_string()
+            .contains("built under deployment")
+    );
     let mut planted = idx.state.clone();
     planted.tree.append(Fp::from(7u64));
     assert!(bound(planted).unwrap_err().contains("leaves no event made"));

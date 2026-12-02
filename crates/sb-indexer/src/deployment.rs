@@ -124,17 +124,55 @@ pub enum DeploymentError {
     Invalid(String),
 }
 
+/// `serde_json::to_string` behind a trait object, for the rules digest.
+mod erased {
+    pub trait Serialize {
+        fn to_json(&self) -> String;
+    }
+    impl<T: serde::Serialize> Serialize for T {
+        fn to_json(&self) -> String {
+            serde_json::to_string(self).expect("serializable")
+        }
+    }
+}
+
 impl Deployment {
-    /// What a replay state is bound to: the name, the activation height
-    /// and the salt — a state built under one deployment is not resumed
-    /// under another ([`crate::Indexer::bind_state`]).
+    /// What a replay state is bound to: the name, the activation height,
+    /// the salt and a digest of every parameter the replay's rules depend
+    /// on — the profile, the network, the carrier, the verifying keys of
+    /// the transfer, swap and batch circuits, `W`, `K_min` and the
+    /// boundary — so a state built under one set of rules is not resumed
+    /// under another ([`crate::Indexer::bind_state`]). The anchor depth
+    /// is a wallet policy, not a rule, and is not part of it.
     pub fn state_id(&self) -> String {
         format!(
-            "{}@{}/{}",
+            "{}@{}/{}#{}",
             self.name,
             self.activation_height,
-            hex::encode(self.const_salt)
+            hex::encode(self.const_salt),
+            hex::encode(&self.rules_digest()[..16])
         )
+    }
+
+    /// SHA-256 over the rule parameters, one per line.
+    fn rules_digest(&self) -> [u8; 32] {
+        let json = |v: &dyn erased::Serialize| v.to_json();
+        let mut h = Sha256::new();
+        for line in [
+            format!("profile {}", self.profile),
+            format!("network {}", json(&self.network)),
+            format!("carrier {}", json(&self.carrier)),
+            format!("transfer_vk {}", hex::encode(self.transfer_vk_sha256)),
+            format!("window_w {}", self.window_w),
+            format!("k_min {}", self.k_min),
+            format!("boundary {}", json(&self.boundary)),
+            format!("swap {}", json(&self.swap)),
+            format!("batch {}", json(&self.batch)),
+        ] {
+            h.update(line.as_bytes());
+            h.update(b"\n");
+        }
+        h.finalize().into()
     }
 
     /// `const_salt = SHA-256("sb/v1/const_salt/" ‖ name)` (profile §9).

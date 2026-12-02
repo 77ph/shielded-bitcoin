@@ -86,17 +86,55 @@ pub enum DeploymentError {
     KMismatch { found: u32, expected: u32 },
 }
 
+/// `serde_json::to_string` behind a trait object, for the rules digest.
+mod erased {
+    pub trait Serialize {
+        fn to_json(&self) -> String;
+    }
+    impl<T: serde::Serialize> Serialize for T {
+        fn to_json(&self) -> String {
+            serde_json::to_string(self).expect("serializable")
+        }
+    }
+}
+
 impl Deployment {
-    /// What a replay state is bound to: the name, the activation height
-    /// and the salt — a state built under one deployment is not resumed
-    /// under another ([`crate::Indexer::bind_state`]).
+    /// What a replay state is bound to: the name, the activation height,
+    /// the salt and a digest of every parameter the replay's rules depend
+    /// on — the profile and the family, the network, the carrier, the
+    /// transfer circuit's size and verifying-key identifier, `W`, `K_min`
+    /// and the boundary — so a state built under one set of rules is not
+    /// resumed under another ([`crate::Indexer::bind_state`]). The anchor
+    /// depth is a wallet policy, not a rule, and is not part of it.
     pub fn state_id(&self) -> String {
         format!(
-            "{}@{}/{}",
+            "{}@{}/{}#{}",
             self.name,
             self.activation_height,
-            hex::encode(self.const_salt)
+            hex::encode(self.const_salt),
+            hex::encode(&self.rules_digest()[..16])
         )
+    }
+
+    /// SHA-256 over the rule parameters, one per line.
+    fn rules_digest(&self) -> [u8; 32] {
+        let json = |v: &dyn erased::Serialize| v.to_json();
+        let mut h = Sha256::new();
+        for line in [
+            format!("profile {}", self.profile),
+            format!("family {}", self.family),
+            format!("network {}", json(&self.network)),
+            format!("carrier {}", json(&self.carrier)),
+            format!("transfer_k {}", self.transfer_k),
+            format!("transfer_vk {}", hex::encode(self.transfer_vk_id)),
+            format!("window_w {}", self.window_w),
+            format!("k_min {}", self.k_min),
+            format!("boundary {}", json(&self.boundary)),
+        ] {
+            h.update(line.as_bytes());
+            h.update(b"\n");
+        }
+        h.finalize().into()
     }
 
     /// `const_salt = SHA-256("sb-a/v1/const_salt/" ‖ name)` (PROFILE-A.md §9).
@@ -180,6 +218,48 @@ impl Deployment {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn state_id_binds_the_rules() {
+        let d = Deployment {
+            profile: sba_core::PROFILE_VERSION.into(),
+            family: sba_core::FAMILY.into(),
+            name: "regtest-a".into(),
+            network: Network::Regtest,
+            activation_height: 100,
+            const_salt: Deployment::derive_const_salt("regtest-a"),
+            transfer_k: K,
+            transfer_vk_id: [0u8; 32],
+            window_w: 100,
+            k_min: 1,
+            anchor_depth: 3,
+            boundary: None,
+            carrier: default_carrier(),
+        };
+        let id = d.state_id();
+        assert!(id.starts_with("regtest-a@100/") && id.contains('#'));
+        let mut c = d.clone();
+        c.carrier = sb_common::carrier::CarrierMode::OpReturn;
+        assert_ne!(c.state_id(), id, "the carrier is a rule");
+        let mut k = d.clone();
+        k.transfer_vk_id[0] ^= 1;
+        assert_ne!(k.state_id(), id, "the verifying key is a rule");
+        let mut w = d.clone();
+        w.window_w += 1;
+        assert_ne!(w.state_id(), id);
+        let mut m = d.clone();
+        m.k_min += 1;
+        assert_ne!(m.state_id(), id);
+        let mut b = d.clone();
+        b.boundary = Some(DevBoundary {
+            vault_script_hex: "00".into(),
+            operator_address: None,
+        });
+        assert_ne!(b.state_id(), id, "the boundary is a rule");
+        let mut a = d.clone();
+        a.anchor_depth += 1;
+        assert_eq!(a.state_id(), id, "a wallet policy is not");
+    }
 
     #[test]
     fn json_round_trip_and_refusals() {
