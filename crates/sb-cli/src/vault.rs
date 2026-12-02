@@ -878,6 +878,13 @@ impl Vault {
         match (method, path) {
             ("GET", "/info") => (200, self.info()),
             ("GET", p) if p.starts_with("/credit/") => {
+                // a credit names a key's deposit: not to be enumerated
+                if !self.r.admit(ip) {
+                    return (
+                        429,
+                        json!({"error": "too many requests from this address; try later"}),
+                    );
+                }
                 let key = match key_from_hex(&p["/credit/".len()..]) {
                     Ok(k) => k,
                     Err(e) => return (400, json!({"error": e.to_string()})),
