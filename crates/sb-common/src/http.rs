@@ -19,7 +19,9 @@ const MAX_HEADERS: usize = 64;
 /// How long a client has to send its whole request, and how long the
 /// answer may take to be taken.
 const READ_DEADLINE: Duration = Duration::from_secs(15);
-const WRITE_TIMEOUT: Duration = Duration::from_secs(15);
+/// The whole answer must be out within this: a client that reads it
+/// slowly, or not at all, is cut off rather than holding its slot.
+const WRITE_DEADLINE: Duration = Duration::from_secs(60);
 /// Requests being read or answered at once; beyond it a connection is
 /// closed unanswered.
 const MAX_IN_FLIGHT: usize = 256;
@@ -167,8 +169,9 @@ pub type Incoming = (TcpStream, IpAddr, Result<(String, String, Vec<u8>)>);
 /// Serve `listener`: every connection's request is read by its own thread
 /// under [`READ_DEADLINE`] (a slow or silent client holds that thread, not
 /// the server), `handle` runs on the calling thread one request at a time,
-/// and the answer is written by a thread with [`WRITE_TIMEOUT`] (a client
-/// that does not read holds that thread alone). At most [`MAX_IN_FLIGHT`]
+/// and the answer is written by a thread under [`WRITE_DEADLINE`] in all
+/// (a client that does not read holds that thread alone, and only that
+/// long). At most [`MAX_IN_FLIGHT`]
 /// connections are in hand at once; further ones are closed unanswered.
 /// Returns after `max_requests` answers (`None`: never), or when `stop`
 /// says so after an answer.
@@ -222,7 +225,6 @@ where
         let counter = in_flight.clone();
         writers.retain(|w| !w.is_finished());
         writers.push(std::thread::spawn(move || {
-            let _ = conn.set_write_timeout(Some(WRITE_TIMEOUT));
             respond(conn, status, &body);
             counter.fetch_sub(1, Ordering::SeqCst);
         }));
@@ -275,7 +277,13 @@ fn refusal(e: ureq::Error, service: &str) -> anyhow::Error {
     }
 }
 
-pub fn respond(mut conn: TcpStream, status: u16, body: &Value) {
+pub fn respond(conn: TcpStream, status: u16, body: &Value) {
+    respond_until(conn, status, body, Instant::now() + WRITE_DEADLINE)
+}
+
+/// [`respond`] with the deadline given: every write waits at most for the
+/// time left, and the answer is abandoned when none is.
+pub fn respond_until(mut conn: TcpStream, status: u16, body: &Value, deadline: Instant) {
     let out = serde_json::to_vec(body).unwrap_or_default();
     let header = format!(
         "HTTP/1.1 {} {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
@@ -289,8 +297,21 @@ pub fn respond(mut conn: TcpStream, status: u16, body: &Value) {
         },
         out.len()
     );
-    let _ = conn.write_all(header.as_bytes());
-    let _ = conn.write_all(&out);
+    let mut bytes = header.into_bytes();
+    bytes.extend_from_slice(&out);
+    let mut off = 0;
+    while off < bytes.len() {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() || conn.set_write_timeout(Some(left)).is_err() {
+            return;
+        }
+        match conn.write(&bytes[off..]) {
+            Ok(0) => return,
+            Ok(n) => off += n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => return,
+        }
+    }
     let _ = conn.flush();
 }
 
@@ -343,6 +364,27 @@ mod tests {
     /// A connection that says nothing, a request line past the cap and a
     /// header storm are each refused or left to their own thread; a good
     /// request behind them is answered.
+    /// A client that never reads its answer holds the writer for the
+    /// deadline, not for as long as it pleases.
+    #[test]
+    fn a_client_that_does_not_read_is_cut_at_the_write_deadline() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = TcpStream::connect(addr).unwrap();
+        let (server_side, _) = listener.accept().unwrap();
+        // past any socket buffer, so the write has to wait on the client
+        let big = json!({"pad": "x".repeat(32 << 20)});
+        let t = Instant::now();
+        respond_until(
+            server_side,
+            200,
+            &big,
+            Instant::now() + Duration::from_millis(500),
+        );
+        assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
+        drop(client);
+    }
+
     #[test]
     fn a_stalled_or_abusive_connection_does_not_hold_the_server() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
