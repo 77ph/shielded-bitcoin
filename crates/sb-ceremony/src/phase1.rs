@@ -397,7 +397,10 @@ impl Phase1 {
 
 /// A length-prefixed vector of exactly `expected` elements, read element
 /// by element without validation (the caller validates the points in
-/// parallel) and without allocating from a length the file names.
+/// parallel) and grown as the elements arrive, not reserved from the
+/// length the file names: a domain of `2^28` is admissible, and reserving
+/// its `2^29` points before the first one is read would ask for tens of
+/// gigabytes on the strength of a header.
 pub(crate) fn read_points<T: CanonicalDeserialize, R: Read>(
     r: &mut R,
     expected: usize,
@@ -406,7 +409,7 @@ pub(crate) fn read_points<T: CanonicalDeserialize, R: Read>(
     if len != expected as u64 {
         return Err(CeremonyError::Invalid("vector lengths".into()));
     }
-    let mut out = Vec::with_capacity(expected);
+    let mut out = Vec::new();
     for _ in 0..expected {
         out.push(T::deserialize_compressed_unchecked(&mut *r)?);
     }
@@ -442,6 +445,23 @@ mod tests {
     use crate::transcript::digest;
     use rand::SeedableRng;
     use rand_chacha::ChaCha20Rng;
+
+    /// A header naming the largest admissible domain, followed by nothing:
+    /// refused when the first point is missing, with no memory reserved
+    /// for the points the header promised.
+    #[test]
+    fn a_huge_claimed_domain_fails_without_reserving_memory() {
+        let mut b = Vec::new();
+        b.extend_from_slice(MAGIC);
+        b.extend_from_slice(&VERSION.to_le_bytes());
+        b.extend_from_slice(&(1u64 << 28).to_le_bytes());
+        b.extend_from_slice(&[0u8; 32]);
+        b.push(0); // no key
+        b.extend_from_slice(&((1u64 << 29) - 1).to_le_bytes()); // tau_g1's claimed length
+        let t = std::time::Instant::now();
+        assert!(Phase1::read(&b[..]).is_err());
+        assert!(t.elapsed() < std::time::Duration::from_secs(5));
+    }
 
     #[test]
     fn two_contributions_verify_and_tampering_is_caught() {
