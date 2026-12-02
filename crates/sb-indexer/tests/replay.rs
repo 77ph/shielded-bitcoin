@@ -355,6 +355,45 @@ fn accept_spend_reject_and_reorg() {
     let mut shifted = idx.state.clone();
     shifted.blocks.last_mut().unwrap().leaf_count_before += 1;
     assert!(bound(shifted).unwrap_err().contains("leaf count"));
+    // the checkpoints run from the activation without a gap
+    let mut gapped = idx.state.clone();
+    gapped.blocks.remove(1);
+    assert!(bound(gapped).unwrap_err().contains("not contiguous"));
+    let mut late = idx.state.clone();
+    for b in &mut late.blocks {
+        b.height += 1;
+    }
+    assert!(bound(late).unwrap_err().contains("not the activation"));
+    // one spend, one event
+    let mut doubled = idx.state.clone();
+    let nf = *doubled.nullifiers.iter().next().unwrap();
+    let other = doubled
+        .events
+        .iter()
+        .position(|e| !e.nullifiers.contains(&nf))
+        .unwrap();
+    doubled.events[other].nullifiers.push(nf);
+    assert!(bound(doubled).unwrap_err().contains("two events"));
+    // a proof client's events keep no envelope: their leaves are checked
+    // against the statement they keep instead
+    let bound_light = |state: ReplayState| {
+        let verifier = TransferVerifier::new(w.params.vk().clone());
+        let mut i = Indexer::new(w.deployment.clone(), verifier, state);
+        i.bind_state(true).map_err(|e| e.to_string())
+    };
+    let mut light = idx.state.clone();
+    light.light = Some(Default::default());
+    for e in &mut light.events {
+        e.raw.clear();
+    }
+    assert_eq!(bound_light(light.clone()), Ok(()));
+    let mut restated = light.clone();
+    restated.events[0].h_body += Fr::from(1u64);
+    assert!(
+        bound_light(restated)
+            .unwrap_err()
+            .contains("not its statement's")
+    );
     // the kind of state is the caller's to say, not the file's
     let mut flagged = idx.state.clone();
     flagged.light = Some(Default::default());

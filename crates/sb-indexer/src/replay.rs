@@ -158,8 +158,25 @@ impl Indexer {
     fn check_state(&self) -> Result<(), crate::StateError> {
         let corrupt = |what: &str| crate::StateError::Corrupt(format!("state: {what}"));
         let s = &self.state;
-        if s.blocks.windows(2).any(|w| w[0].height >= w[1].height) {
-            return Err(corrupt("block heights do not increase"));
+        // every block from the activation on has a checkpoint, in order
+        if s.blocks
+            .first()
+            .is_some_and(|b| b.height != self.deployment.activation_height)
+        {
+            return Err(corrupt("the first block is not the activation"));
+        }
+        if s.blocks.windows(2).any(|w| w[1].height != w[0].height + 1) {
+            return Err(corrupt("block heights are not contiguous"));
+        }
+        // a nullifier is spent by one event, and the set is the events'
+        let mut spent = HashSet::with_capacity(s.nullifiers.len());
+        for nf in s.events.iter().flat_map(|e| e.nullifiers.iter()) {
+            if !spent.insert(*nf) {
+                return Err(corrupt("a nullifier is spent by two events"));
+            }
+        }
+        if spent != s.nullifiers {
+            return Err(corrupt("the nullifier set is not the events'"));
         }
         let salt_fe = self.deployment.const_salt_fr();
         let const_salt = &self.deployment.const_salt;
@@ -174,7 +191,20 @@ impl Indexer {
             }
             position += n;
             if e.raw.is_empty() {
-                // a proof client's event carries no envelope
+                // a proof client's event carries no envelope: its leaves are
+                // recomputed from the statement it kept
+                let derived: Vec<Fr> = e
+                    .outputs
+                    .iter()
+                    .enumerate()
+                    .map(|(j, (pk_eph, ct))| {
+                        let h_aux = e.h_aux.get(j).copied().unwrap_or_default();
+                        note_leaf_aux(&salt_fe, &e.h_body, j as u64, pk_eph, ct, &h_aux)
+                    })
+                    .collect();
+                if derived != e.leaves {
+                    return Err(corrupt("an event's leaves are not its statement's"));
+                }
                 continue;
             }
             let envelope = parse_envelope(&e.raw)
