@@ -102,6 +102,11 @@ pub struct SentRecord {
 pub struct PayoutRecord {
     /// Carrier txid of the transfer that requested the payout.
     pub txid: String,
+    /// `h_body` of that transfer: what a re-published envelope keeps while
+    /// its carrier's txid changes, so the request is paid once (a record
+    /// from before the field has none).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub h_body: Option<String>,
     pub amount: u64,
     pub script_hex: String,
     pub paid_txid: Option<String>,

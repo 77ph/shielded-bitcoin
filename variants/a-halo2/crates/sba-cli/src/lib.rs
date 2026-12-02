@@ -1274,7 +1274,17 @@ pub fn run(args: Vec<String>) -> Result<()> {
                 &idx.state.events,
                 &idx.state.nullifiers,
             )?;
-            let pending = w.pending_payouts(&idx.state.events);
+            let tip = idx
+                .state
+                .last_height()
+                .ok_or_else(|| anyhow!("run `sba sync` first"))?;
+            for r in w.refused_payouts(&idx.state.events) {
+                println!(
+                    "  refused: the request in {} {} ({} sat of a {} sat note)",
+                    r.note.txid, r.reason, r.request.amount, r.note.value
+                );
+            }
+            let pending = w.pending_payouts(&idx.state.events, tip, ctx.deployment.k_min);
             println!("{} pending payout(s)", pending.len());
             for p in pending {
                 let spk = bitcoin::ScriptBuf::from_bytes(p.request.script_pubkey.clone());
@@ -1290,7 +1300,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
                         "  refused: below the dust limit ({} sat); recorded as unpaid",
                         funding::DUST_LIMIT
                     );
-                    w.record_payout(&p.note.txid, &p.request, None);
+                    w.record_payout(&p.note, &p.request, None);
                     w.save(&ctx.wallet_path(&name))?;
                     continue;
                 }
@@ -1303,7 +1313,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
                 };
                 let txid = ctx.pay(&mut w, &name, vec![out], fee_rate)?.compute_txid();
                 println!("  paid in {txid}");
-                w.record_payout(&p.note.txid, &p.request, Some(txid.to_string()));
+                w.record_payout(&p.note, &p.request, Some(txid.to_string()));
                 w.save(&ctx.wallet_path(&name))?;
             }
         }
