@@ -10,6 +10,13 @@ use std::process::Command;
 use sb_indexer::chain::fake::{FakeHttp, Shared};
 use sb_indexer::chain::mock::MockChain;
 
+/// A passphrase file readable by its owner alone, as the CLI expects (it
+/// warns about any other mode).
+fn owner_only(path: &std::path::Path) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+}
+
 fn sb(args: &[&str]) -> (bool, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_sb"))
         .args(args)
@@ -423,6 +430,7 @@ fn ceremony_commands_and_a_ceremony_profile() {
         p("pass"),
     ];
     std::fs::write(dir.join("pass"), "pw\n").unwrap();
+    owner_only(&dir.join("pass"));
     let run = |args: &[&str]| -> String {
         let mut all: Vec<&str> = common.iter().map(String::as_str).collect();
         all.extend_from_slice(args);

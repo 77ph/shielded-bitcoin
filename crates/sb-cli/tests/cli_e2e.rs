@@ -11,6 +11,13 @@ use bitcoin::ScriptBuf;
 use sb_indexer::chain::fake::{FakeElectrum, FakeHttp, Shared};
 use sb_indexer::chain::mock::MockChain;
 
+/// A passphrase file readable by its owner alone, as the CLI expects (it
+/// warns about any other mode).
+fn owner_only(path: &std::path::Path) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+}
+
 struct Cli {
     data: PathBuf,
     profile: PathBuf,
@@ -115,6 +122,7 @@ fn full_cycle_on_fake_node() {
     let tmp = common::TempDir::new("cli-e2e");
     let dir = tmp.path().to_path_buf();
     std::fs::write(dir.join("pass"), "test passphrase\n").unwrap();
+    owner_only(&dir.join("pass"));
     let mut chain = MockChain::new(10);
     chain.push_block(vec![]);
     chain.push_block(vec![]);
@@ -238,6 +246,7 @@ fn full_cycle_on_fake_node() {
     assert!(!cli.ok(&["address", "--name", "plain"]).contains("warning"));
     // wrong passphrase
     std::fs::write(dir.join("pass2"), "wrong\n").unwrap();
+    owner_only(&dir.join("pass2"));
     let out = Command::new(env!("CARGO_BIN_EXE_sb"))
         .args(["--profile"])
         .arg(&cli.profile)
@@ -455,6 +464,7 @@ fn full_cycle_on_fake_node() {
     let relay_dir = dir.join("relay");
     std::fs::create_dir_all(&relay_dir).unwrap();
     std::fs::write(relay_dir.join("pass"), "relay passphrase\n").unwrap();
+    owner_only(&relay_dir.join("pass"));
     let relay_cli = Cli {
         data: relay_dir.clone(),
         profile: dir.join("profile.json"),

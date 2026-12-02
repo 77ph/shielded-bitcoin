@@ -13,6 +13,13 @@ use bitcoin::ScriptBuf;
 use sb_indexer::chain::fake::{FakeHttp, Shared};
 use sb_indexer::chain::mock::MockChain;
 
+/// A passphrase file readable by its owner alone, as the CLI expects (it
+/// warns about any other mode).
+fn owner_only(path: &std::path::Path) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+}
+
 struct Cli {
     data: PathBuf,
     profile: PathBuf,
@@ -115,6 +122,7 @@ fn cycle(carrier: &str, tag: &str, full: bool) {
     let tmp = common::TempDir::new(&format!("a-e2e-{tag}"));
     let dir = tmp.path().to_path_buf();
     std::fs::write(dir.join("pass"), "pw\n").unwrap();
+    owner_only(&dir.join("pass"));
     let mut chain = MockChain::new(10);
     chain.push_block(vec![]);
     chain.push_block(vec![]);
@@ -382,6 +390,7 @@ fn cycle(carrier: &str, tag: &str, full: bool) {
     let relay_dir = dir.join("relay");
     std::fs::create_dir_all(&relay_dir).unwrap();
     std::fs::write(relay_dir.join("pass"), "pw\n").unwrap();
+    owner_only(&relay_dir.join("pass"));
     let relay_cli = Cli {
         data: relay_dir.clone(),
         profile: cli.profile.clone(),
