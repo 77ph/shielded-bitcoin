@@ -565,6 +565,17 @@ impl Ctx {
     /// Passphrase from --passphrase-file, then SB_WALLET_PASSPHRASE, then a prompt.
     fn passphrase(&self, prompt: &str, confirm: bool) -> Result<Zeroizing<String>> {
         let p = if let Some(p) = &self.passphrase_file {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = std::fs::metadata(p)?.permissions().mode() & 0o777;
+                if mode & 0o077 != 0 {
+                    eprintln!(
+                        "warning: {} is readable by others (mode {mode:03o}); chmod 600 it",
+                        p.display()
+                    );
+                }
+            }
             Zeroizing::new(
                 std::fs::read_to_string(p)?
                     .trim_end_matches(['\n', '\r'])
