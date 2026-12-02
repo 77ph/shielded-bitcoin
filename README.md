@@ -127,7 +127,9 @@ over the wtxids, and the client checks the carriers' witnesses against the
 commitment the coinbase makes to them (BIP 141); the deployment's carrier
 mode, not the view, decides that this is required. With `light:<url>|<full source>`
 the block hashes are also cross-checked against that source, so it cannot
-choose the chain either. What it can do is **omit** carriers, which the
+choose the chain either; a bare `light:<url>` takes the indexer's headers
+for the chain, so it trusts the indexer for *which* chain is replayed,
+not for what the carriers say. What it can do is **omit** carriers, which the
 client sees only as a root mismatch (against the indexer's own claim, or
 against a second indexer or a full replay). This is the "verification of an
 indexer response against Bitcoin data" option of the paper's §22.2. The
