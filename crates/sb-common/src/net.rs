@@ -92,21 +92,30 @@ pub fn json<T: serde::de::DeserializeOwned>(resp: ureq::Response) -> std::io::Re
     serde_json::from_slice(&bytes).map_err(std::io::Error::other)
 }
 
-/// The HTTP client every request goes through: a connection, a read and a
-/// write each time out on their own, so a silent peer holds no sync.
+/// How long a request may take as a whole: the connection, the headers
+/// and the body. A peer that sends a byte at a time, each one just inside
+/// a per-read timeout, holds a sync no longer than this; a full block of
+/// signet (4 MB, 8 MB of hex) arrives well inside it over Tor.
+pub const REQUEST_DEADLINE: Duration = Duration::from_secs(180);
+
+/// The HTTP client every request goes through: the connection times out on
+/// its own and the request as a whole — headers and body included — ends at
+/// [`REQUEST_DEADLINE`], so neither a silent nor a dripping peer holds a
+/// sync. [`json`] reads the body through the same deadline.
 pub fn agent() -> &'static ureq::Agent {
-    AGENT.get_or_init(|| {
-        let mut b = ureq::AgentBuilder::new()
-            .timeout_connect(Duration::from_secs(20))
-            .timeout_read(Duration::from_secs(60))
-            .timeout_write(Duration::from_secs(60));
-        if let Some(p) = proxy() {
-            b = b.proxy(
-                ureq::Proxy::new(p.url()).expect("a parsed socks5 proxy is a valid ureq proxy"),
-            );
-        }
-        b.build()
-    })
+    AGENT.get_or_init(|| agent_with_deadline(REQUEST_DEADLINE))
+}
+
+/// [`agent`]'s client with another whole-request deadline (tests).
+pub fn agent_with_deadline(deadline: Duration) -> ureq::Agent {
+    let mut b = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(20))
+        .timeout(deadline);
+    if let Some(p) = proxy() {
+        b = b
+            .proxy(ureq::Proxy::new(p.url()).expect("a parsed socks5 proxy is a valid ureq proxy"));
+    }
+    b.build()
 }
 
 /// A TCP connection to `host:port`, through the proxy when one is set
@@ -222,6 +231,59 @@ mod tests {
         for bad in ["http://x:1", "socks5://x", "socks5://:1", "socks5://x:y"] {
             assert!(Proxy::parse(bad).is_err(), "{bad}");
         }
+    }
+
+    /// A server that drips the body (or the headers) a byte at a time,
+    /// each inside any per-read timeout, is cut at the request's deadline.
+    #[test]
+    fn a_dripping_peer_is_cut_at_the_request_deadline() {
+        use std::net::TcpListener;
+        fn drip(headers_first: bool) -> u16 {
+            let l = TcpListener::bind("127.0.0.1:0").unwrap();
+            let port = l.local_addr().unwrap().port();
+            std::thread::spawn(move || {
+                let (mut c, _) = l.accept().unwrap();
+                let mut req = [0u8; 2048];
+                let _ = c.read(&mut req);
+                if headers_first {
+                    let _ = c.write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 1000000\r\n\r\n",
+                    );
+                }
+                while c.write_all(b" ").is_ok() {
+                    std::thread::sleep(Duration::from_millis(40));
+                }
+            });
+            port
+        }
+        let agent = agent_with_deadline(Duration::from_millis(600));
+        let bounded =
+            |t: Instant| assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
+        // the body
+        let port = drip(true);
+        let t = Instant::now();
+        let resp = agent
+            .get(&format!("http://127.0.0.1:{port}/"))
+            .call()
+            .unwrap();
+        let e = json::<serde_json::Value>(resp).unwrap_err();
+        bounded(t);
+        assert!(
+            matches!(
+                e.kind(),
+                std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+            ),
+            "{e:?}"
+        );
+        // the headers
+        let port = drip(false);
+        let t = Instant::now();
+        let e = agent
+            .get(&format!("http://127.0.0.1:{port}/"))
+            .call()
+            .unwrap_err();
+        bounded(t);
+        assert!(e.to_string().contains("timed out"), "{e}");
     }
 
     #[test]

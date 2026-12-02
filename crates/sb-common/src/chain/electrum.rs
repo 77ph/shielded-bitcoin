@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use bitcoin::block::Header;
 use bitcoin::consensus::{deserialize, serialize};
@@ -27,6 +27,42 @@ use super::{BlockId, ChainError, ChainSource};
 
 trait ReadWrite: Read + Write {}
 impl<T: Read + Write> ReadWrite for T {}
+
+/// How long one reply may take to arrive as a whole, however it is paced.
+const REPLY_DEADLINE: Duration = Duration::from_secs(180);
+
+/// The connection, with the moment the current call began: a read past
+/// [`REPLY_DEADLINE`] from it fails, so a server that sends a byte at a
+/// time, each inside the socket's read timeout, holds a call no longer
+/// than the deadline plus one read.
+struct Paced {
+    inner: Box<dyn ReadWrite>,
+    since: Instant,
+}
+
+impl Read for Paced {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if self.since.elapsed() > REPLY_DEADLINE {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::TimedOut,
+                format!(
+                    "electrum: no complete reply within {} s",
+                    REPLY_DEADLINE.as_secs()
+                ),
+            ));
+        }
+        self.inner.read(buf)
+    }
+}
+
+impl Write for Paced {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.inner.write(buf)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+}
 
 /// SHA-256 of a DER certificate, the fingerprint Electrum clients pin.
 fn fingerprint(cert: &rustls::pki_types::CertificateDer<'_>) -> [u8; 32] {
@@ -160,7 +196,7 @@ pub struct Electrum {
     tls: bool,
     /// `ssl-pin://`: accept only the certificate with this SHA-256 fingerprint.
     pin: Option<[u8; 32]>,
-    stream: RefCell<Option<BufReader<Box<dyn ReadWrite>>>>,
+    stream: RefCell<Option<BufReader<Paced>>>,
     next_id: Cell<u64>,
     /// `block_hash` results, so `block(hash)` knows the height.
     headers: RefCell<HashMap<BlockHash, (u32, Header)>>,
@@ -257,7 +293,7 @@ impl Electrum {
         seen.ok_or_else(|| ChainError::Rpc("server presented no certificate".into()))
     }
 
-    fn connect(&self) -> Result<BufReader<Box<dyn ReadWrite>>, ChainError> {
+    fn connect(&self) -> Result<BufReader<Paced>, ChainError> {
         let tcp = self.tcp()?;
         let stream: Box<dyn ReadWrite> = if self.tls {
             let (builder, provider) = Self::tls_builder()?;
@@ -281,7 +317,10 @@ impl Electrum {
         } else {
             Box::new(tcp)
         };
-        let mut reader = BufReader::new(stream);
+        let mut reader = BufReader::new(Paced {
+            inner: stream,
+            since: Instant::now(),
+        });
         // Protocol negotiation; also validates that this is an Electrum server.
         let id = self.bump();
         let req = json!({"jsonrpc": "2.0", "id": id, "method": "server.version", "params": ["shielded-bitcoin", "1.4"]});
@@ -296,7 +335,8 @@ impl Electrum {
         id
     }
 
-    fn send_on(reader: &mut BufReader<Box<dyn ReadWrite>>, req: &Value) -> Result<(), ChainError> {
+    fn send_on(reader: &mut BufReader<Paced>, req: &Value) -> Result<(), ChainError> {
+        reader.get_mut().since = Instant::now();
         let mut line = serde_json::to_string(req).expect("json");
         line.push('\n');
         reader.get_mut().write_all(line.as_bytes())?;
@@ -306,7 +346,7 @@ impl Electrum {
 
     /// Read lines until the response with `id` arrives (notifications are
     /// skipped, up to [`MAX_SKIPPED`] of them).
-    fn recv_on(reader: &mut BufReader<Box<dyn ReadWrite>>, id: u64) -> Result<Value, ChainError> {
+    fn recv_on(reader: &mut BufReader<Paced>, id: u64) -> Result<Value, ChainError> {
         let mut skipped = 0usize;
         loop {
             let mut line = String::new();
@@ -585,15 +625,12 @@ const MAX_SKIPPED: usize = 10_000;
 
 /// One line of at most [`MAX_LINE`] bytes; a longer one is an error, not
 /// an allocation that grows with what the server sends.
-fn read_line_capped(
-    reader: &mut BufReader<Box<dyn ReadWrite>>,
-    line: &mut String,
-) -> Result<usize, ChainError> {
+fn read_line_capped(reader: &mut BufReader<Paced>, line: &mut String) -> Result<usize, ChainError> {
     read_line_up_to(reader, line, MAX_LINE)
 }
 
 fn read_line_up_to(
-    reader: &mut BufReader<Box<dyn ReadWrite>>,
+    reader: &mut BufReader<Paced>,
     line: &mut String,
     cap: u64,
 ) -> Result<usize, ChainError> {
@@ -608,8 +645,36 @@ fn read_line_up_to(
 mod tests {
     use super::*;
 
-    fn reader(bytes: Vec<u8>) -> BufReader<Box<dyn ReadWrite>> {
-        BufReader::new(Box::new(std::io::Cursor::new(bytes)))
+    fn reader(bytes: Vec<u8>) -> BufReader<Paced> {
+        BufReader::new(Paced {
+            inner: Box::new(std::io::Cursor::new(bytes)),
+            since: Instant::now(),
+        })
+    }
+
+    /// A server that drips a reply a byte at a time, each inside the
+    /// socket's read timeout, is cut at the reply's deadline.
+    #[test]
+    fn a_dripping_reply_is_cut_at_the_deadline() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let (mut c, _) = l.accept().unwrap();
+            while c.write_all(b" ").is_ok() {
+                std::thread::sleep(Duration::from_millis(40));
+            }
+        });
+        let tcp = TcpStream::connect(addr).unwrap();
+        tcp.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        // as if the call had begun almost a deadline ago
+        let mut r = BufReader::new(Paced {
+            inner: Box::new(tcp),
+            since: Instant::now() - (REPLY_DEADLINE - Duration::from_millis(400)),
+        });
+        let t = Instant::now();
+        let e = Electrum::recv_on(&mut r, 1).unwrap_err().to_string();
+        assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
+        assert!(e.contains("no complete reply"), "{e}");
     }
 
     #[test]
