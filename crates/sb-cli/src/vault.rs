@@ -238,6 +238,21 @@ pub struct Vault {
     resolved_at: Option<u32>,
 }
 
+/// A revert's `total -= amount`: what a draw or reclaim added is taken
+/// back, so a total below the amount is a ledger desync — loud under
+/// debug assertions, logged and floored at zero in service (a panic would
+/// stop the vault, a silent floor would hide the desync).
+fn give_back(total: &mut u64, amount: u64, what: &str) {
+    debug_assert!(
+        *total >= amount,
+        "ledger desync: {what} {total} below {amount}"
+    );
+    if *total < amount {
+        log::error!("ledger desync: {what} {total} below {amount}; floored at zero");
+    }
+    *total = total.saturating_sub(amount);
+}
+
 impl Vault {
     pub fn new(
         r: Relayer,
@@ -434,11 +449,11 @@ impl Vault {
             let a = self.ledger.accounts.get_mut(&key).expect("listed above");
             if is_draw {
                 let d = a.draws.remove(i);
-                a.released = a.released.saturating_sub(d.fee);
+                give_back(&mut a.released, d.fee, "released");
                 log::warn!("{} sat of credit given back to {}", d.fee, &key[..16]);
             } else {
                 let r = a.reclaims.remove(i);
-                a.reclaimed = a.reclaimed.saturating_sub(r.credit);
+                give_back(&mut a.reclaimed, r.credit, "reclaimed");
                 unlock.push(r.h_body.clone());
                 log::warn!("{} sat of credit given back to {}", r.credit, &key[..16]);
             }
@@ -577,10 +592,10 @@ impl Vault {
             let a = self.ledger.accounts.get_mut(&key).expect("listed above");
             if is_draw {
                 let d = a.draws.remove(i);
-                a.released = a.released.saturating_sub(d.fee);
+                give_back(&mut a.released, d.fee, "released");
             } else {
                 let r = a.reclaims.remove(i);
-                a.reclaimed = a.reclaimed.saturating_sub(r.credit);
+                give_back(&mut a.reclaimed, r.credit, "reclaimed");
                 self.unlock(&r.h_body);
             }
         }
@@ -768,7 +783,7 @@ impl Vault {
                     .accounts
                     .get_mut(&key_hex)
                     .expect("just written");
-                a.released = a.released.saturating_sub(fee);
+                give_back(&mut a.released, fee, "released");
                 a.draws.pop();
                 self.ledger.save(&self.ledger_path)?;
                 Err(anyhow!("broadcast failed, nothing charged: {e:#}"))
@@ -891,7 +906,7 @@ impl Vault {
                     .accounts
                     .get_mut(&key_hex)
                     .expect("just written");
-                a.reclaimed = a.reclaimed.saturating_sub(cr.credit);
+                give_back(&mut a.reclaimed, cr.credit, "reclaimed");
                 a.reclaims.pop();
                 self.ledger.save(&self.ledger_path)?;
                 self.unlock(&h_body_hex);
