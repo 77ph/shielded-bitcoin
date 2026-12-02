@@ -2458,6 +2458,34 @@ impl ChainKeys {
     }
 }
 
+/// What one step alone attests from the genesis ([`ChainDecider::decide_latest`]):
+/// the state's digest and where it stands. `height` is the block in
+/// progress (the first whose root is not in the root tree) and `applied`
+/// how many of its statements the digest already has; between blocks
+/// `applied` is 0 and the digest is the state after block `height − 1`.
+/// A digest mid-block is the state after some of block `height`'s
+/// statements, of no complete block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Latest {
+    pub height: u32,
+    pub applied: u32,
+    pub digest: Fp,
+}
+
+impl Latest {
+    /// The last block all of whose statements the digest has applied:
+    /// the one before `height`; none at the first block.
+    pub fn complete_height(&self) -> Option<u32> {
+        self.height.checked_sub(1)
+    }
+
+    /// Whether the digest stands between blocks, i.e. is the state after
+    /// [`Self::complete_height`] and nothing of block `height`.
+    pub fn between_blocks(&self) -> bool {
+        self.applied == 0
+    }
+}
+
 /// The client's decider for the chain: from the keys alone.
 pub struct ChainDecider<'k> {
     pub keys: &'k ChainKeys,
@@ -2571,10 +2599,14 @@ impl ChainDecider<'_> {
     /// step attests the whole history from the genesis. Returns the
     /// block height and the state digest after it — the height from the
     /// opening, which `s_next` binds, not from the wire.
-    pub fn decide_latest(&self, step: &ProvenStep) -> Result<(u32, Fp), String> {
+    pub fn decide_latest(&self, step: &ProvenStep) -> Result<Latest, String> {
         self.verify(step)?;
         let (_, s_next) = self.public_values(step)?;
-        Ok((step.opening_after.height - 1, s_next))
+        Ok(Latest {
+            height: step.opening_after.height,
+            applied: step.opening_after.applied,
+            digest: s_next,
+        })
     }
 
     /// Both proofs verified with the claims and keys read out of the
@@ -2601,6 +2633,15 @@ impl ChainDecider<'_> {
 mod chain_tests {
     use super::*;
     use ff::Field;
+
+    /// What `decide_latest` reports for a step whose state is `o`.
+    fn latest(o: &sba_core::batch::StateOpening) -> Latest {
+        Latest {
+            height: o.height,
+            applied: o.applied,
+            digest: o.digest(),
+        }
+    }
 
     /// The wire's heights against the opening's, before any proof: the
     /// opening stands at the block after the step, the first block is not
@@ -2986,8 +3027,8 @@ mod chain_tests {
         s = decider.decide(&step2, 2, s).unwrap();
         assert_eq!(s, o1.digest());
         // the client of constant size: step 2 alone, from the genesis
-        assert_eq!(decider.decide_latest(&step2).unwrap(), (1001, o1.digest()));
-        assert_eq!(decider.decide_latest(&step1).unwrap(), (1000, o0.digest()));
+        assert_eq!(decider.decide_latest(&step2).unwrap(), latest(&o1));
+        assert_eq!(decider.decide_latest(&step1).unwrap(), latest(&o0));
         // a rogue prover restarting the chain at block 1001 (a base step over
         // the real T_p(1)): its g is block 1001's s_prev, not the genesis
         let mut rogue = ChainProver::resume(&keys, &restored).unwrap();
@@ -3054,7 +3095,7 @@ mod chain_tests {
         assert!(decider.decide(&step3, 1, o1.digest()).is_err());
         assert!(decider.decide(&step3, 3, genesis.digest()).is_err());
         let t = std::time::Instant::now();
-        assert_eq!(decider.decide_latest(&step3).unwrap(), (1002, o2.digest()));
+        assert_eq!(decider.decide_latest(&step3).unwrap(), latest(&o2));
         println!("decide_latest: {:.2} s", t.elapsed().as_secs_f64());
         let mut other = step3.clone();
         *other.instance_p.last_mut().unwrap() = o0.digest();
@@ -3197,7 +3238,7 @@ mod chain_tests {
         assert_eq!(step3b.slots.iter().filter(|s| s.is_some()).count(), 1);
         assert_eq!(
             decider.decide_latest(&step3b).unwrap(),
-            (1002, idx.state.opening(1003).digest())
+            latest(&idx.state.opening(1003))
         );
         assert!(
             decider.decide_latest(&step3).is_ok(),
@@ -3240,9 +3281,20 @@ mod chain_tests {
             "the second fragment opens from the first's state, not the block's"
         );
         // alone from the genesis: the first fragment attests block 1002 as
-        // the last complete block, the second block 1003
-        assert_eq!(decider.decide_latest(&steps[0]).unwrap(), (1002, s4));
-        assert_eq!(decider.decide_latest(&steps[1]).unwrap(), (1003, s5));
+        // the last complete block with part of block 1003 applied (its
+        // digest is of no complete block), the second block 1003 complete
+        let l0 = decider.decide_latest(&steps[0]).unwrap();
+        assert_eq!(
+            (l0.complete_height(), l0.height, l0.digest),
+            (Some(1002), 1003, s4)
+        );
+        assert!(l0.applied > 0 && !l0.between_blocks(), "{l0:?}");
+        let l1 = decider.decide_latest(&steps[1]).unwrap();
+        assert_eq!(
+            (l1.complete_height(), l1.height, l1.digest),
+            (Some(1003), 1004, s5)
+        );
+        assert!(l1.between_blocks(), "{l1:?}");
         let mut relabelled = steps[0].clone();
         relabelled.opening_after.applied = 0;
         relabelled.opening_after.height = 1004;
@@ -3351,10 +3403,7 @@ mod chain_tests {
             decider_b.decide(&step1_b, 1, genesis.digest()).unwrap(),
             o0.digest()
         );
-        assert_eq!(
-            decider_b.decide_latest(&step1_b).unwrap(),
-            (1000, o0.digest())
-        );
+        assert_eq!(decider_b.decide_latest(&step1_b).unwrap(), latest(&o0));
         let prev_b = prover_b.prev.clone();
         let caps: Vec<Capture<vesta::Affine>> = tr1
             .iter()

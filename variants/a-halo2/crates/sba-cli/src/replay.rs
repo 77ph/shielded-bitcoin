@@ -388,11 +388,20 @@ pub fn decide(ctx: &Ctx, sizes: Sizes, latest: bool) -> Result<()> {
             .map_err(|e| anyhow::anyhow!("{}: {e}", path.display()))?;
         let decider = ChainDecider { keys: &keys };
         let t = Instant::now();
-        let (h, s) = decider
+        let l = decider
             .decide_latest(&step)
             .map_err(|e| anyhow::anyhow!("step {index} (block {height}) refused: {e}"))?;
+        let s = l.digest;
+        let standing = match (l.complete_height(), l.between_blocks()) {
+            (Some(h), true) => format!("the state after block {h}"),
+            (Some(h), false) => format!(
+                "the state after block {h} and {} statement(s) of block {}",
+                l.applied, l.height
+            ),
+            (None, _) => format!("{} statement(s) of the first block {}", l.applied, l.height),
+        };
         println!(
-            "step {index} alone, from the genesis: block {h} accepted in {:.2} s, digest {}",
+            "step {index} alone, from the genesis: {standing}, accepted in {:.2} s, digest {}",
             t.elapsed().as_secs_f64(),
             hex::encode(fp_to_bytes(&s))
         );
