@@ -240,9 +240,11 @@ impl ConstraintSynthesizer<Fr> for SwapCircuit {
             let is_real = !(note.v.is_zero()?);
             root.conditional_enforce_equal(&r_anchor, &is_real)?;
 
-            // E2: flags
+            // E2: flags; an input the membership check skips (v = 0) is
+            // unlocked, since the locked nullifier is keyless
             let locked = !(h_aux.is_zero()?);
             (&refund & !locked.clone()).enforce_equal(&Boolean::FALSE)?;
+            (&locked & !is_real.clone()).enforce_equal(&Boolean::FALSE)?;
 
             // E3 / E5: unless refunding, the spender is the owner
             let pk_d_derived = g_d.scalar_mul_le(sk_view_bits.iter())?;

@@ -160,7 +160,8 @@ outputs, value conservation and the public-input bindings. For each input
   pk_owner_i)` as §5.2; `leaf_i = PH(T_LEAF, …, h_aux_i)`; the Merkle path
   from `leaf_i` at `pos_i` reaches `r_anchor` when `v_i ≠ 0`.
 * **E2 Flags.** `locked_i := (h_aux_i ≠ 0)`; `refund_i` is boolean;
-  `refund_i ⇒ locked_i`.
+  `refund_i ⇒ locked_i`; `v_i = 0 ⇒ ¬locked_i` (an input E1 does not prove
+  a member cannot take the locked path, whose nullifier is keyless).
 * **E3 Plain path (`¬locked_i`).** `pk_owner_i = [sk_view] G_d`: the
   spender is the owner. This is the base relation.
 * **E4 Lock opening (`locked_i`).** `h_aux_i = PH(T_AUX, H_lo_i, H_hi_i,

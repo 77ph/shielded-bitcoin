@@ -258,6 +258,32 @@ fn claim_and_refund_satisfy_the_relation() {
 }
 
 #[test]
+fn a_zero_value_input_must_be_unlocked() {
+    // E2: the membership check is skipped for a zero-value input, so such an
+    // input cannot take the locked branch, whose nullifier is keyless
+    let f = fixture();
+    let (_, x_addr) = f.x.ivk.find_address(0);
+    let (mut st, mut w) = refund_case(&f, T_REFUND);
+    let secret = Secret([9u8; 32]);
+    let opening = LockOpening {
+        hash: secret.hash(),
+        pk_refund: x_addr.pk_d,
+        t_refund: 0,
+    };
+    let pad = &mut w.inputs[1];
+    assert_eq!(pad.base.note.value, 0, "the second input is the zero pad");
+    pad.h_aux = opening.commitment();
+    pad.opening = opening;
+    pad.secret = secret;
+    pad.refund = false;
+    st.base.nullifiers[1] = nullifier_locked(&pad.base.note.rho(), pad.base.pos);
+    assert!(!satisfied(&st, &w), "a zero-value locked input is rejected");
+    // the same pad unlocked is the refund case, which passes
+    let (st, w) = refund_case(&f, T_REFUND);
+    assert!(satisfied(&st, &w));
+}
+
+#[test]
 fn every_block_rejects_its_violation() {
     let f = fixture();
     let (_, x_addr) = f.x.ivk.find_address(0);
