@@ -20,6 +20,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
 use bitcoin::consensus::encode::{deserialize_hex, serialize_hex};
+use bitcoin::hashes::Hash as _;
 use bitcoin::{OutPoint, Transaction, Txid};
 use clap::Subcommand;
 use serde::{Deserialize, Serialize};
@@ -232,6 +233,9 @@ pub struct Vault {
     pub k_min: u32,
     const_salt: [u8; 32],
     params: sb_circuit::TransferParams,
+    /// The tip at which pending entries were last resolved
+    /// ([`Self::resolve_pending`]), so a long `serve` does it once per block.
+    resolved_at: Option<u32>,
 }
 
 impl Vault {
@@ -251,6 +255,7 @@ impl Vault {
             k_min: deployment.k_min,
             const_salt: deployment.const_salt,
             params,
+            resolved_at: None,
         })
     }
 
@@ -268,12 +273,23 @@ impl Vault {
             &self.r.indexer.state.nullifiers,
         )?;
         self.settle()?;
+        // once per new block, not only before the first request: what is
+        // unsettled and not in the chain is re-broadcast, or reverted when
+        // the network refuses it
+        if self.resolved_at != Some(tip) {
+            self.resolve_pending()?;
+            self.resolved_at = Some(tip);
+        }
         Ok(tip)
     }
 
-    /// Mark draws and reclaims whose transfer replay has accepted and that
-    /// are `k_min` blocks deep (I3) settled. Shallower ones stay unsettled,
-    /// so a reorganisation within `k_min` still finds what to re-broadcast.
+    /// Mark draws and reclaims whose transfer replay has accepted **in the
+    /// vault's own carrier** and that are `k_min` blocks deep (I3) settled.
+    /// Shallower ones stay unsettled, so a reorganisation within `k_min`
+    /// still finds what to re-broadcast. A transfer `k_min` deep in another
+    /// carrier (the client published it itself after the vault's carrier
+    /// was dropped by a reorganisation) the vault did not pay for: the entry
+    /// is reverted and its charge given back.
     /// A settled entry whose transfer a deeper reorganisation removed goes
     /// back to unsettled and is re-broadcast from its kept raw transactions
     /// at once: its charge stands while the transfer can return, and it
@@ -285,27 +301,63 @@ impl Vault {
     fn settle(&mut self) -> Result<()> {
         let tip = self.r.indexer.state.last_height().unwrap_or(0);
         let k_min = self.k_min;
-        // h_body → settled (k_min deep) for every accepted transfer
-        let accepted: HashMap<String, bool> = self
+        // h_body → (its carrier, k_min deep) for every accepted transfer
+        let accepted: HashMap<String, (String, bool)> = self
             .r
             .indexer
             .state
             .events
             .iter()
-            .map(|e| (hex_fr(&e.h_body), e.height.saturating_add(k_min) <= tip))
+            .map(|e| {
+                (
+                    hex_fr(&e.h_body),
+                    (
+                        Txid::from_byte_array(e.txid).to_string(),
+                        e.height.saturating_add(k_min) <= tip,
+                    ),
+                )
+            })
             .collect();
         let mut changed = false;
-        for a in self.ledger.accounts.values_mut() {
-            for d in a.draws.iter_mut() {
-                if !d.settled && accepted.get(&d.h_body) == Some(&true) {
-                    d.settled = true;
-                    changed = true;
+        // entries whose transfer is k_min deep in a carrier not the vault's
+        let mut elsewhere: Vec<(String, bool, usize)> = Vec::new();
+        for (key, a) in self.ledger.accounts.iter_mut() {
+            for (i, d) in a.draws.iter_mut().enumerate() {
+                match accepted.get(&d.h_body) {
+                    Some((txid, true)) if *txid == d.txid => {
+                        if !d.settled {
+                            d.settled = true;
+                            changed = true;
+                        }
+                    }
+                    Some((txid, true)) => {
+                        log::warn!(
+                            "draw {} of {}: its transfer is in {txid}, not in the vault's carrier; reverting",
+                            d.txid,
+                            &key[..16]
+                        );
+                        elsewhere.push((key.clone(), true, i));
+                    }
+                    _ => {}
                 }
             }
-            for r in a.reclaims.iter_mut() {
-                if !r.settled && accepted.get(&r.h_body) == Some(&true) {
-                    r.settled = true;
-                    changed = true;
+            for (i, r) in a.reclaims.iter_mut().enumerate() {
+                match accepted.get(&r.h_body) {
+                    Some((txid, true)) if *txid == r.txid => {
+                        if !r.settled {
+                            r.settled = true;
+                            changed = true;
+                        }
+                    }
+                    Some((txid, true)) => {
+                        log::warn!(
+                            "reclaim {} of {}: its transfer is in {txid}, not in the vault's carrier; reverting",
+                            r.txid,
+                            &key[..16]
+                        );
+                        elsewhere.push((key.clone(), false, i));
+                    }
+                    _ => {}
                 }
             }
         }
@@ -328,8 +380,9 @@ impl Vault {
                     .map(|(i, _)| (key.clone(), false, i)),
             );
         }
-        // re-broadcast each; what the network refuses is reverted below
-        let mut revert: Vec<(String, bool, usize)> = Vec::new();
+        // re-broadcast each; what the network refuses is reverted below,
+        // with what another carrier holds
+        let mut revert: Vec<(String, bool, usize)> = elsewhere;
         let mut pending: Vec<Fr> = Vec::new();
         for (key, is_draw, i) in &departed {
             let a = &self.ledger.accounts[key];
@@ -852,7 +905,7 @@ impl Vault {
     /// or, after any request, `stop_file` exists: a graceful stop for an
     /// operator (and for tests, which must not kill a process whose ledger
     /// and wallet are mid-write). Pending ledger entries are resolved
-    /// before the first request (I3).
+    /// before the first request and at every new block (I3).
     pub fn serve(
         &mut self,
         listener: TcpListener,
@@ -861,7 +914,6 @@ impl Vault {
     ) -> Result<()> {
         self.refresh()?;
         self.check_i1()?;
-        self.resolve_pending()?;
         let stop = || {
             let s = stop_file.is_some_and(|f| f.exists());
             if s {

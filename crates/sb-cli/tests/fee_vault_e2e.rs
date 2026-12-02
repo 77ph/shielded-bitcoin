@@ -763,6 +763,68 @@ fn fee_vault_end_to_end() {
         balance(&cli.ok(&["scan", "--name", "alice"])),
         before + paid
     );
+
+    // 10. a draw whose carrier never confirms (dropped from the mempool, as
+    //     a reorganisation drops it) and whose transfer alice then publishes
+    //     herself: once that carrier is k_min deep the vault did not pay
+    //     for the transfer and gives the charge back; the credit is then
+    //     reclaimed so that the books close
+    let top = cli.ok(&[
+        "fee-vault",
+        "deposit",
+        "--name",
+        "alice",
+        "--vault",
+        &url,
+        "--amount",
+        "2000",
+        "--fee-rate",
+        "1",
+        "--index",
+        "0",
+    ]);
+    assert!(top.contains("key 0 ("), "{top}");
+    mine(2);
+    assert!(cli.ok(&["sync"]).contains("accepted: 1"));
+    let acc = cli.ok(&["fee-vault", "accounts", "--name", "alice", "--vault", &url]);
+    assert!(acc.contains("credit 2000"), "{acc}");
+    let sent = cli.ok(&[
+        "send",
+        "--name",
+        "alice",
+        "--to",
+        &bob_shielded,
+        "--amount",
+        "100",
+        "--fee-rate",
+        "1",
+        "--fee-vault",
+        &url,
+    ]);
+    assert!(sent.contains("published by the fee vault"), "{sent}");
+    let (fee3, left3) = charged(&sent);
+    assert_eq!(left3, 2000 - fee3, "{sent}");
+    let own_label = outbox_label(&sent);
+    shared.mempool.lock().unwrap().clear();
+    let own = cli.ok(&["publish", &own_label, "--name", "alice", "--fee-rate", "1"]);
+    assert!(!own.contains("fee vault"), "{own}");
+    assert_eq!(shared.mempool.lock().unwrap().len(), 1);
+    mine(2);
+    assert!(cli.ok(&["sync"]).contains("accepted: 1"));
+    let acc = cli.ok(&["fee-vault", "accounts", "--name", "alice", "--vault", &url]);
+    assert!(
+        acc.contains("credit 2000"),
+        "the charge for a transfer the vault did not carry is given back: {acc}"
+    );
+    let rc = cli.ok(&["fee-vault", "reclaim", "--name", "alice", "--vault", &url]);
+    assert!(
+        rc.contains(&format!("reclaimed {} sat", 2000 - est_transfer)),
+        "{rc}"
+    );
+    mine(2);
+    assert!(cli.ok(&["sync"]).contains("accepted: 1"));
+    let acc = cli.ok(&["fee-vault", "accounts", "--name", "alice", "--vault", &url]);
+    assert!(acc.contains("credit 0"), "{acc}");
     stop_vault(&vault_cli, server, &url);
     let status = vault_cli.ok(&["fee-vault", "status", "--name", "vault"]);
     assert!(
@@ -770,7 +832,7 @@ fn fee_vault_end_to_end() {
         "{status}"
     );
     assert!(
-        status.contains(&format!("earned: {} sat", fee1 + fee2 + est_transfer)),
-        "the reclaim's fee is earned once: {status}"
+        status.contains(&format!("earned: {} sat", fee1 + fee2 + 2 * est_transfer)),
+        "the reclaims' fees are earned once each, the reverted draw's not at all: {status}"
     );
 }
