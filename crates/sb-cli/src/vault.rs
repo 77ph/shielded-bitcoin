@@ -727,7 +727,7 @@ impl Vault {
         let sig = hex::decode(&req.sig).context("bad signature hex")?;
         let (net, to) =
             PaymentAddress::decode(&req.address).map_err(|e| anyhow!("bad address: {e}"))?;
-        if net != self.r.indexer.deployment.network {
+        if !net.shares_hrp(self.r.indexer.deployment.network) {
             bail!("address is for another network");
         }
         let tip = self.refresh()?;
@@ -1275,7 +1275,7 @@ pub fn run(ctx: &Ctx, cmd: FeeVaultCmd) -> Result<()> {
             let addr = deposit_address_of(&info)?;
             let (net, to) =
                 PaymentAddress::decode(&addr).map_err(|e| anyhow!("deposit address: {e}"))?;
-            if net != ctx.deployment.network {
+            if !net.shares_hrp(ctx.deployment.network) {
                 bail!("the vault's deposit address is for another network");
             }
             let (idx, _store) = ctx.indexer()?;

@@ -217,7 +217,7 @@ fn parse_pubkey(hex_pk: &str) -> Result<bitcoin::CompressedPublicKey> {
 
 fn shielded(ctx: &Ctx, s: &str) -> Result<PaymentAddress> {
     let (net, addr) = PaymentAddress::decode(s)?;
-    if net != ctx.deployment.network {
+    if !net.shares_hrp(ctx.deployment.network) {
         bail!(
             "address {s} is for {net:?}, the profile is {:?}",
             ctx.deployment.network

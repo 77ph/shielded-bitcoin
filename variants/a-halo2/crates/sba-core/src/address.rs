@@ -26,6 +26,14 @@ impl Network {
         }
     }
 
+    /// Do addresses of the two networks read the same? Testnet and Signet
+    /// share an HRP, so an address decodes as Signet whichever of the two
+    /// it was encoded for; a check that an address is a deployment's must
+    /// compare through this, not by equality.
+    pub fn shares_hrp(self, other: Network) -> bool {
+        self.hrp() == other.hrp()
+    }
+
     fn from_hrp(hrp: &str) -> Option<Self> {
         match hrp {
             "sba" => Some(Network::Mainnet),
@@ -156,5 +164,12 @@ mod tests {
             PaymentAddress::from_bytes(&raw),
             Err(AddressError::Point(_))
         ));
+        // Testnet and Signet share the HRP: an address encoded for Testnet
+        // decodes as Signet, and the two read the same by the rule
+        let for_testnet = a.encode(Network::Testnet);
+        let (net, back) = PaymentAddress::decode(&for_testnet).unwrap();
+        assert_eq!(back, a);
+        assert!(net.shares_hrp(Network::Testnet));
+        assert!(!Network::Testnet.shares_hrp(Network::Regtest));
     }
 }

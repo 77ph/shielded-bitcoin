@@ -560,7 +560,7 @@ impl Ctx {
         };
         // a wallet file is bound to the deployment that made it: its notes,
         // anchors and addresses mean nothing under another
-        if w.network != self.deployment.network || w.deployment != self.deployment.name {
+        if !w.network.shares_hrp(self.deployment.network) || w.deployment != self.deployment.name {
             bail!(
                 "wallet {name} was made for deployment {} on {:?}; this profile is {} on {:?}",
                 w.deployment,
@@ -1133,7 +1133,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
             relay,
         } => {
             let (net, to_addr) = PaymentAddress::decode(&to)?;
-            if net != ctx.deployment.network {
+            if !net.shares_hrp(ctx.deployment.network) {
                 bail!(
                     "address is for {:?}, profile is {:?}",
                     net,
@@ -1203,7 +1203,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
                 .operator_address
                 .ok_or_else(|| anyhow!("profile has no operator address"))?;
             let (net, op_addr) = PaymentAddress::decode(&op)?;
-            if net != ctx.deployment.network {
+            if !net.shares_hrp(ctx.deployment.network) {
                 bail!("operator address network mismatch");
             }
             if amount < funding::DUST_LIMIT {
