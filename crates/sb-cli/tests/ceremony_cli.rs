@@ -255,11 +255,29 @@ fn ceremony_commands_and_a_ceremony_profile() {
         ],
         "initial key digest",
     );
+    // over a phase 1 accumulator nobody contributed to, no key is exported
+    fails(
+        &[
+            "ceremony",
+            "export",
+            "--final",
+            &p("p2-final.bin"),
+            "--phase1",
+            &p("p1-0.bin"),
+            "--pk",
+            &p("x.pk"),
+            "--vk",
+            &p("x.vk"),
+        ],
+        "has no contribution",
+    );
     let exported = ok(&[
         "ceremony",
         "export",
         "--final",
         &p("p2-final.bin"),
+        "--phase1",
+        &p("p1-2.bin"),
         "--pk",
         &p("transfer.pk"),
         "--vk",

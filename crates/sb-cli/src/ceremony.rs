@@ -138,6 +138,9 @@ pub enum CeremonyCmd {
     Export {
         #[arg(long = "final")]
         final_: PathBuf,
+        /// The phase 1 accumulator the key was built over: refused without a contribution.
+        #[arg(long)]
+        phase1: Option<PathBuf>,
         #[arg(long)]
         pk: PathBuf,
         #[arg(long)]
@@ -356,10 +359,36 @@ pub fn run(cmd: CeremonyCmd) -> Result<()> {
             }
             println!("verifying key sha256 {}", hex::encode(vk_sha256(&q.pk.vk)));
         }
-        CeremonyCmd::Export { final_, pk, vk } => {
+        CeremonyCmd::Export {
+            final_,
+            phase1,
+            pk,
+            vk,
+        } => {
             let q = read_phase2(&final_)?;
             if q.contributions.is_empty() {
                 bail!("this key has no contributions: delta is 1 and anyone can forge proofs");
+            }
+            // each phase's secret must have been somebody's and destroyed:
+            // phase 1 without a contribution has the initial, public ones
+            match &phase1 {
+                Some(p) => {
+                    let (p1, _) = read_phase1(p)?;
+                    if p1.key.is_none() {
+                        bail!(
+                            "{}: the phase 1 accumulator has no contribution, its secrets are the initial ones known to all; no key is exported over it",
+                            p.display()
+                        );
+                    }
+                }
+                None => eprintln!(
+                    "warning: the phase 1 accumulator was not checked (--phase1); one without a contribution gives a key anyone can forge proofs for"
+                ),
+            }
+            if q.beacon.is_none() {
+                eprintln!(
+                    "warning: no beacon recorded: the last phase 2 contribution is a participant's, and the key is sound only if that participant destroyed their secret"
+                );
             }
             let params = TransferParams::from_pk(q.pk);
             std::fs::write(&pk, params.pk_to_bytes()?).with_context(|| pk.display().to_string())?;
