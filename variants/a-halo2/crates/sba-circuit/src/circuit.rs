@@ -322,8 +322,13 @@ impl Ctx<'_> {
         let t = self.constant(l, t_div())?;
         let x = self.hash(l, [t, d.clone()])?;
         let negate = self.negate_g_d;
+        // a diversifier whose hash is not a curve x: the native side returns
+        // `None` and the wallet never picks one, so this witness is wrong
+        // and the synthesis fails, as any other wrong witness does
+        x.value()
+            .error_if_known_and(|x| even_y_for_x(x).is_none())?;
         let p = x.value().map(|x| {
-            let y = even_y_for_x(x).expect("the wallet never uses an invalid diversifier");
+            let y = even_y_for_x(x).expect("checked just above");
             let y = if negate { -y } else { y };
             pallas::Affine::from_xy(*x, y).unwrap()
         });
