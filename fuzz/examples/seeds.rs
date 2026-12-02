@@ -126,7 +126,8 @@ fn main() {
         .x_only_public_key()
         .0
     };
-    let memo = sb_wallet::payout::build_payout_memo(1_000, &[0x00, 0x14, 0x11, 0x22, 0x33]);
+    let memo =
+        sb_wallet::payout::build_payout_memo(1_000, &[0x5au8; 32], &[0x00, 0x14, 0x11, 0x22, 0x33]);
     put(
         "carrier_script",
         "opreturn_s",

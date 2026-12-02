@@ -11,16 +11,28 @@ fuzz_target!(|data: &[u8]| {
     match sel % 4 {
         0 => {
             if let Some(r) = sb_wallet::payout::parse_payout_memo(b) {
-                assert_eq!(
-                    sb_wallet::payout::build_payout_memo(r.amount, &r.script_pubkey),
-                    b
-                );
+                // a bound (version 2) memo rebuilds with its nonce, an
+                // unbound (version 1) one without
+                let again = match r.nonce {
+                    Some(n) => sb_wallet::payout::build_payout_memo(r.amount, &n, &r.script_pubkey),
+                    None => {
+                        sb_wallet::payout::build_unbound_payout_memo(r.amount, &r.script_pubkey)
+                    }
+                };
+                assert_eq!(again, b);
             }
             if let Some(r) = sba_wallet::payout::parse_payout_memo(b) {
-                assert_eq!(
-                    sba_wallet::payout::build_payout_memo(r.amount, &r.script_pubkey),
-                    b
-                );
+                // a bound (version 2) memo rebuilds with its nonce, an
+                // unbound (version 1) one without
+                let again = match r.nonce {
+                    Some(n) => {
+                        sba_wallet::payout::build_payout_memo(r.amount, &n, &r.script_pubkey)
+                    }
+                    None => {
+                        sba_wallet::payout::build_unbound_payout_memo(r.amount, &r.script_pubkey)
+                    }
+                };
+                assert_eq!(again, b);
             }
         }
         1 => {

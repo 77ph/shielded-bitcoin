@@ -1868,7 +1868,9 @@ dependencies = [
  "sb-primitives",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "thiserror",
+ "zeroize",
 ]
 
 [[package]]
@@ -1972,7 +1974,9 @@ dependencies = [
  "sba-primitives",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "thiserror",
+ "zeroize",
 ]
 
 [[package]]
@@ -2827,6 +2831,7 @@ version = "1.9.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa"
 dependencies = [
+ "serde",
  "zeroize_derive",
 ]
 
