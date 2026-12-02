@@ -524,10 +524,10 @@ impl Vault {
             let a = self.ledger.accounts.get_mut(&key).expect("listed above");
             if is_draw {
                 let d = a.draws.remove(i);
-                a.released -= d.fee;
+                a.released = a.released.saturating_sub(d.fee);
             } else {
                 let r = a.reclaims.remove(i);
-                a.reclaimed -= r.credit;
+                a.reclaimed = a.reclaimed.saturating_sub(r.credit);
                 self.unlock(&r.h_body);
             }
         }
@@ -715,7 +715,7 @@ impl Vault {
                     .accounts
                     .get_mut(&key_hex)
                     .expect("just written");
-                a.released -= fee;
+                a.released = a.released.saturating_sub(fee);
                 a.draws.pop();
                 self.ledger.save(&self.ledger_path)?;
                 Err(anyhow!("broadcast failed, nothing charged: {e:#}"))
@@ -838,7 +838,7 @@ impl Vault {
                     .accounts
                     .get_mut(&key_hex)
                     .expect("just written");
-                a.reclaimed -= cr.credit;
+                a.reclaimed = a.reclaimed.saturating_sub(cr.credit);
                 a.reclaims.pop();
                 self.ledger.save(&self.ledger_path)?;
                 self.unlock(&h_body_hex);
