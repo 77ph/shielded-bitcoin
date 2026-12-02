@@ -173,10 +173,21 @@ impl Relayer {
             self.indexer
                 .sync_with(self.chain.as_ref(), Some(self.store.as_mut()))?;
             self.last_sync = Some(Instant::now());
-            // paid-for transfers that have been replayed no longer need tracking
-            let replayed = &self.indexer.state.nullifiers;
+            // paid-for transfers whose carrier is k_min deep no longer need
+            // tracking; shallower, a reorganisation can still drop the
+            // carrier, and the same envelope must not be paid for twice
+            // meanwhile
+            let state = &self.indexer.state;
+            let tip = state.last_height().unwrap_or(0);
+            let k_min = self.indexer.deployment.k_min;
+            let deep: HashSet<&Fr> = state
+                .events
+                .iter()
+                .filter(|e| e.height.saturating_add(k_min) <= tip)
+                .flat_map(|e| e.nullifiers.iter())
+                .collect();
             let before = self.pending.len();
-            self.pending.retain(|nf| !replayed.contains(nf));
+            self.pending.retain(|nf| !deep.contains(nf));
             if self.pending.len() != before {
                 self.save_ledger()?;
             }
