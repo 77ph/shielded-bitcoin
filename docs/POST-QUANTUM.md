@@ -1,6 +1,7 @@
-# The post-quantum thread: a study before any code (draft v0.1)
+# The post-quantum thread: a study before any code (draft v0.2)
 
-Status: a study, 30 October 2026. No code changes. It answers three
+Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
+§2.3, §5.4, §6, the changelog). No code changes. It answers three
 questions the owner asked after §22 was closed, and it fixes what "the
 post-quantum part" of this project would mean. Conventions as in
 `REMAINING.md`: **[cited]** with the source, **[measured]** on this
@@ -55,6 +56,57 @@ A post-quantum proof system closes the first row. The third and fourth
 rows are closed only by post-quantum key agreement in the envelope and
 post-quantum ownership in the key hierarchy, and they must be closed
 *before* a CRQC exists, because the chain is the archive.
+
+### 1.1 Variant A as built, the replay proof and the backing rule (v0.2)
+
+Since v0.1 the project has a second family, variant A
+(`VARIANT-A.md`, `PROFILE-A.md`), an accumulated replay proof that
+follows public signet (`REPLAY-PROOF-A.md`, `RUNS.md`), and, since
+3 December, a proven burn and a backing rule (`BOUNDARY.md`,
+"Supply"). The same surfaces, for those:
+
+| Surface | In variant A | A CRQC can | Post-quantum today? |
+|---|---|---|---|
+| Soundness of the transfer proof | Halo 2 with the inner-product argument over Pasta (discrete log on Vesta) | forge proofs: inflation, theft from the pool | no |
+| Zero knowledge of the transfer proof | Halo 2 with blinding | nothing retroactive | **yes** (as for Groth16, §1) |
+| Soundness of the replay proof (`T_q`, `T_p`, the accumulation) | discrete log on both Pasta curves; every step's accumulator is a Pasta commitment | forge one step: a light client accepts any state from the genesis digest | no |
+| Note encryption | ECDH on Pallas (`pk_eph = [sk_eph] G_d`), Poseidon-based symmetric part | decrypt the whole history, retroactively | no |
+| Spend authority and addresses | discrete log on Pallas (`sk_view` used as a Pallas scalar, diversified `G_d`) | as in §1 | no |
+| Note leaves, nullifiers, `h_body`, the trees, the replay state's digests | Poseidon over `Fp` (`P128Pow5T3`) | Grover only | yes (with the usual halving) |
+| The burn's binding of the payout script and amount | under `h_body` (Poseidon) and the transfer proof's balance `v_in = v_out + v_burn` | forge a burn by forging the proof | only as far as the proof is |
+| The backing rule `U ≥ S` | a replayer's rule over Bitcoin outputs (the vault's script, its spends) | nothing to the rule itself; but `S` moves with accepted burns, so a forged burn makes the operator pay it from the vault | the rule yes, its inputs no |
+
+Two consequences beyond §1.
+
+**The note leaves are Poseidon hashes; what they bind is open.** Zcash's ZIP 2005
+gives as its reason that "the note commitment algorithms used by the
+Sapling and Orchard shielded protocols are not post-quantum binding",
+so that even with a post-quantum proof system and a rebuilt tree "it
+would still be possible for a quantum … adversary to forge and spend
+notes that are not actually in the commitment tree" [cited: ZIP 2005,
+Motivation]. Both families of this project compute a note's leaf as a
+Poseidon hash, `leaf = PH(T_LEAF, const_salt, h_body, j, pk_eph.x,
+pk_eph.y, c_0, c_1, tag, h_aux)` (`PROFILE.md` §5.3, `PROFILE-A.md`
+§5.3), not as a Pedersen or Sinsemilla commitment, so the tree itself
+binds under Grover only. Whether that makes a note's *value and owner*
+post-quantum binding is a further question: the leaf binds the
+ciphertext and the ephemeral key, and the value is bound to them by the
+key-committing encryption under an ECDH secret (`PROFILE.md` §5.2), so
+the answer depends on whether a discrete-log adversary can open the
+same `pk_eph` and ciphertext to another key and value. If it cannot,
+Zcash's obstacle is absent here and a post-quantum successor could
+keep today's leaves; a recovery path would then still need a spend
+statement whose secret is a hash preimage rather than a discrete
+logarithm. Both questions are §6, item 8; this study does not answer
+them.
+
+**The replay proof does not change the picture, it concentrates it.**
+A light client that trusts one step trusts the accumulation's
+discrete-log soundness for the whole history; a full replayer that
+checks every transfer proof trusts the same assumption once per
+transfer. A CRQC breaks both; the step only makes the break cheaper to
+exploit against light clients. A post-quantum replay proof is
+therefore part of B, not a separate item.
 
 So the levels are:
 
@@ -129,6 +181,21 @@ At 1 sat/vB the witness-carried fee is the vB figure in satoshi; at
 The witness carrier stays standard up to the 400 000-WU transaction
 limit, so every row fits one transaction; the OP_RETURN carrier is
 out of the question above 100 KB.
+
+### 2.3 This project's own measured sizes (v0.2) [measured]
+
+| Object | Bytes | Carrier | Source |
+|---|---|---|---|
+| Variant A transfer proof, `k = 14` | 4 416 | — | `PROFILE-A.md` §1 |
+| Variant A transfer envelope | 4 924 | witness pair 1 509 vB (commit 153 + reveal 1 356), public signet, 3 December | `RUNS.md`, 3 December |
+| Variant A burn envelope | 4 967 | witness pair 1 520 vB (153 + 1 367) | same |
+| Variant A replay step (two proofs over four slots, `k = 18`) | 70 840 | none: off chain, decided by the client in 0.5 s on a laptop | same |
+
+The measured variant-A pair, 1 509 vB, sits where §2.2's Halo 2 row put
+it (1 647 vB for a 4 992-byte proof). A hash-based replay step would not
+be carried on chain either, so its size matters for the light client's
+download, not for fees: a few hundred kilobytes against today's
+70 840 bytes, if the §2.1 sizes carry over.
 
 ## 3. Question 1: variant A, Halo 2 as in Zcash and confidant
 
@@ -325,6 +392,15 @@ itself: quantum-recoverable wallets announced for June 2026, "full
 transition to post-quantum cryptography over the next 12 to 18 months",
 Tachyon removing in-band note delivery. [cited: §1]
 
+### 5.1a Bitcoin's proposals, as of 3 December 2026 (v0.2) [cited]
+
+BIP-360 is still a Draft at version 0.12.1, last edited on
+2 December 2026 (typographical fixes); BIP-361 is still a Draft. No
+post-quantum signature BIP has been merged and no activation mechanism
+is agreed. Nothing in §5.1 (i) has moved in a way that changes §5.3.
+[cited: `bitcoin/bips`, bip-0360.mediawiki and bip-0361.mediawiki
+headers and history]
+
 ### 5.2 What "a post-quantum Bitcoin with Zcash's properties" means here
 
 Nothing in (i)–(iii) has a shielded layer; the Zcash-like properties
@@ -374,6 +450,62 @@ boundary, and the chain's relay policy for carriers, measured. That is
 the only form of question 3 that produces evidence now; the "Zcash
 properties" part of it is B and C, whose numbers come from question 2.
 
+### 5.4 Zcash since 30 October (v0.2)
+
+Zcash shares this project's primitives (Halo 2 and Pasta in variant A;
+Groth16 and BLS12-381 in the paper's family, as Sapling), so its
+post-quantum steps are the reference. Primary sources first, then
+what is reported.
+
+**Specified and deployed** [cited: `zcash/zips`; Zebra releases]:
+
+* **ZIP 2005, "Ironwood Quantum Recoverability", Status: Final.** A
+  change to how notes are derived, "designed to improve Zcash's
+  long-term resilience" against quantum computers; it "does not by
+  itself make the protocol secure against quantum adversaries", but
+  lets a future Recovery Protocol, "expected to remain secure against
+  discrete-logarithm-breaking and quantum adversaries", recover funds
+  from the new Ironwood pool if the current protocols must be
+  disabled. "Recovery would not be possible for funds still in the
+  Sprout, Sapling, or Orchard pools"; such funds "should be migrated
+  to the Ironwood pool".
+* **ZIP 258, the NU6.3 network upgrade**, created the Ironwood pool;
+  mainnet activation height 3 428 143. "From that point onward, every
+  Ironwood-pool output note uses the quantum-recoverable note
+  plaintext format."
+* **NU7**'s mainnet activation height is 3 543 405 (Zebra 7.0.0,
+  22 October 2026). Its release notes describe no post-quantum change.
+
+**Reported, not yet specified** [cited: CoinDesk, 3 December 2026;
+crypto.news, 3 December 2026]:
+
+* Sean Bowe (Project Tachyon), 2 December 2026: "Given recent
+  breakthroughs, Zcash can't ship new non-quantum sound shielded pools.
+  The internal components of Tachyon that were not PQ-sound need to be
+  substituted with (ideally) hash-based schemes".
+* **Bonsai**, announced 3 December 2026 by Zakura (drawn from Project
+  Tachyon and Valar Group): hash-based signatures for Zcash's
+  transparent addresses; to ship "within weeks", no
+  activation date announced. crypto.news gives 7 812-byte signatures,
+  "a modified version of the SPHINCS hash-based signature system", and
+  23.96 s to sign at the 90th percentile on a hardware wallet; these
+  figures are the article's, not checked here.
+* An NSA advisory urging operators of national-security systems to
+  prioritise quantum-resistant digital signatures, dated 2 December
+  2026 by crypto.news; CoinDesk describes it as a call for a faster
+  switch.
+
+**What this means here.** Zcash's order is recoverability first (a
+recovery path for existing notes), then post-quantum signatures for
+the transparent side, then post-quantum internals for the next pool.
+For this project the first step may cost less (§1.1: the leaves are
+Poseidon hashes, though what they bind against a discrete-log adversary
+is still open), the second is Bitcoin's (§5.1, the boundary),
+and the third is B and C. Zcash's December position, no new shielded
+pool that is not post-quantum sound, agrees with §4's answer: if this
+project's proof system changes at all, the change worth making is a
+post-quantum one.
+
 ## 6. Recommendation of the study
 
 1. **A: no**, unless the owner wants the ceremony-free property or a
@@ -398,6 +530,27 @@ properties" part of it is B and C, whose numbers come from question 2.
    until a post-quantum output type exists on Bitcoin's own signet.
 5. **Not now**: anything that waits on BIP-360/361 activation, on a PQ
    signature BIP, or on PIPEs over post-quantum keys.
+
+Added in v0.2 (3 December 2026):
+
+6. **The current families stay as they are.** Variant A and the
+   paper's family are pre-quantum and say so; nothing here changes
+   their code. A post-quantum backend, if the owner chooses B, is a new
+   family behind the existing family boundary (the shared
+   `sb-common` layer, the profile's `family`), added beside the others
+   and reviewed before use.
+7. **Measure B on the replay proof too.** The experiment of item 2
+   should include one step of a hash-based replay proof, because the
+   light client is where a forged proof does the most damage (§1.1).
+8. **A recovery-path analysis, on paper.** For each family, does the
+   key hierarchy give a note's owner a hash-preimage secret it could
+   prove knowledge of in a post-quantum statement, so that today's
+   notes stay recoverable as Ironwood's are? If yes, say so in the
+   profiles; if no, say what change to note derivation would give one,
+   as ZIP 2005 does for Orchard. The first half of the question is
+   §1.1's: whether the leaf, through the key-committing encryption,
+   binds a note's value and owner against a discrete-log adversary.
+   A study item, not code.
 
 ## 7. Sources
 
@@ -431,8 +584,22 @@ properties" part of it is B and C, whose numbers come from question 2.
   (cost recomputed to $67).
 * NIST FIPS 203 (ML-KEM), 204 (ML-DSA), 205 (SLH-DSA) for key,
   ciphertext and signature sizes.
+* v0.2: `zcash/zips`, ZIP 2005 (Final) and ZIP 258 (Final);
+  `ZcashFoundation/zebra` release v7.0.0 (22 October 2026); CoinDesk,
+  "Zcash moves closer to quantum-safe transactions with new upgrade
+  targeted in weeks", 3 December 2026; crypto.news, "Zcash developers
+  target quantum-resistant upgrade within weeks as Bonsai cuts wallet
+  signing time to 24 seconds", 3 December 2026; `bitcoin/bips`
+  history of bip-0360.mediawiki.
 
 ## 8. Changelog
+
+* **v0.2** (3 December 2026) — §1.1: the surfaces of variant A, the
+  replay proof and the backing rule, and the question of what the
+  Poseidon note leaves bind against a discrete-log adversary; §2.3: the
+  project's own measured sizes; §5.1a: Bitcoin's proposals unchanged;
+  §5.4: Zcash's steps since 30 October, primary sources separated from
+  reports; §6: items 6–8. Nothing in §1–§5 of v0.1 is withdrawn.
 
 * **v0.1, status note** (1 November 2026) — §6.1 records the owner's
   decision on A and where it lives; nothing else changed.
