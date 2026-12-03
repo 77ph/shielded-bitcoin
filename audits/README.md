@@ -14,7 +14,7 @@ project runs on test networks and holds no real funds (the
 
 | Audit | Covers | Findings | State |
 |---|---|---|---|
-| [`audit1`](audit1/README.md), 2026-12-02 | `472edd72784f44abca07780a661b35e738bc7d8c`: both families, the recursive replay proof of variant A, the chain sources, the services | 2 High, 6 Medium, about 15 Low, about 9 notes, one carried obligation (the peg's backing) | every finding fixed in source, #1 to #10; the obligation built as code in #9 |
+| [`audit1`](audit1/README.md), 2026-12-02 | `472edd72784f44abca07780a661b35e738bc7d8c`: both families, the recursive replay proof of variant A, the chain sources, the services | 2 High, 6 Medium, about 15 Low, about 9 notes, one carried obligation (the peg's backing) | every finding fixed and its issue closed (#1 to #10); the obligation built as code in #9 |
 
 Earlier internal reviews, kept where they were written: the
 [`docs/REVIEW-*.md`](../docs/) files, the security reviewer's firsthand

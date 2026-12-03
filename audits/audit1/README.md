@@ -70,7 +70,7 @@ marks the peg as a development boundary: never hold real value with it.
 | SBTC-2026-12-02-L* | Low ×~15 | parsing panics, out-of-memory prefills, Testnet/Signet address prefixes, ledger consistency, unbound swap fields, ceremony hygiene, fee-vault linkability by design | see below | #10 | 24 commits referencing #10, 2 December | every item ticked in #10 |
 | SBTC-2026-12-02-I* | Info ×~9 | visibility, zeroisation, a non-saturating subtraction, a rate limit, routing notes | see below | #10 | as above | as above |
 
-The issues are open until the authors close them; the fixes are on `main`.
+The fixes are on `main`; each issue was closed on 2026-12-03 with a comment naming its fix.
 
 ## Scope
 
