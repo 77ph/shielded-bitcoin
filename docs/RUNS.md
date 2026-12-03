@@ -1101,3 +1101,193 @@ tenth — decided in 1.94 s, **70 648 bytes** on the wire: 96 more than
 the 70 552 of the second chain, as the chain test's 70 136 against
 70 040. The catch-up of the third chain was under way as this was
 written; its figures follow in this log as they come.
+
+## Public signet, 3 December 2026: the burn statement and the backing rule under the chain test, a third deployment from the genesis (deployment `signet-a-3`, activation 333570)
+
+**What changed** (issue #9 of the public tracker, commits 8f573b9,
+3b683ba and 3b5ca17; `BOUNDARY.md` "Supply"). The transfer statement
+carries the value leaving the pool as its eighteenth public input,
+`v_burn`: the circuits of both families enforce `v_in = v_out + v_burn`
+with a 64-bit range check on it, a swap forces it to zero, and a burn
+is a transfer envelope of a new kind (`0x04`) naming the value and the
+destination script under its proof — a redeem is a proven burn, not a
+memo. Replay keeps a ledger of the development vault — every output on
+its script and every spend of one, scanned from full blocks — and
+enforces the backing rule: the vault's unspent value covers the pool
+(`U ≥ S`), the operator's payouts are the only spends it accounts for,
+each bound to a proven burn by `h_body` and due within 144 blocks, and
+any other spend is a breach that halts payouts and mints until the
+deployment is remade. The operator's `payouts` reserves what it has
+broadcast but not yet seen confirmed, records before it broadcasts and
+holds a lock across runs; and no fee payment of any wallet touches the
+vault's coins — the plain payment, the witness carrier's commit, the
+relayer's carrier and the fee vault's pricing all list the fee wallet's
+coins without them (the review's one finding on the commit, F-9-1,
+fixed in 3b683ba; the one Low, a test of the proof client's refusal of
+a transfer slot with a public value, in 3b5ca17). A new transfer
+statement is a new transfer key — profile a-0.5, identifier
+`48f00aedb62e2590488f2a47c8153e7707826e2542d08d770b9af33c5bc8df2f` —
+and a deployment profile pins its transfer key, so the chain of
+`signet-a-2` (profile a-0.3, `a187598…`) cannot carry the new circuits:
+a third deployment, `signet-a-3`, starts from its own genesis with a
+fresh vault. The third chain of `signet-a-2` stopped at step 188
+(blocks 332107–332115) and stays in its directory with its two
+predecessors as the record.
+
+**The chain test under the new statement** (3b5ca17; the server
+container, the repo brought to `main`, the binary and the test built
+beside the live follower, which was stopped at 11:17 UTC right after
+step 187 — blocks 332098–332106, eight without events, no slots,
+439.3 s beside the build — and started again as it was when the test
+had passed, 50 minutes later). The test passed in **50 min 0 s** of
+wall clock at **22.71 GB** resident at the peak (22.77 on 2 December):
+keys generated in **733.5 s** (763.6 s on 2 December, both at a host
+load of about 8); `T_p` **226 138 rows** at k = 18 — 302 more than the
+225 836 of 2 December, the eighteenth input of each slot's statement
+through the relation and the slot binding (of 262 144); the field
+sides **3 376**, **3 194** twice and **4 331** (3 192 twice before: two
+rows for the input); the relation **5 210** small rows at three slots
+(5 198: four a slot); step 1 (two mints, the base) 249.6 s and
+**70 296 bytes** on the wire — 160 more than 2 December's 70 136, the
+new input in each slot's exposed statement and the burn value on the
+wire; the base step over a dummy step 0 carrying another hash of
+`T_q`'s key 252.5 s, refused by both deciders; the saved chain state
+92 901 bytes (92 837); the keys written, **1 104 482 969 bytes** — the
+same count as 2 December, the files sized by `k` and the columns — in
+1.6 s and read back by the prover's read in 132.5 s (the parameters and
+key files 102.1 s, the transfer key and padding 22.2 s, the shapes
+6.2 s, step 0 2.1 s) and by the decider's read in **15.4 s** (8.5 + 0.5
++ 6.4); step 2 (two transfers, a mint) 243.9 s; the rogue base step at
+block 1001 249.3 s, refused; step 3 (one transfer, padded) 250.9 s; the
+nine negatives refused without a panic; step 3 again after a
+reorganisation (a mint) 254.2 s; block 1003 as two fragments 507.2 s.
+
+**The third deployment** (`deployments/signet-a-3.json`, made on the
+laptop by `profile-new --family a-halo2` of 3b5ca17 at 11:08 UTC, the
+tip at 333556): profile a-0.5, activation **333570**, `const_salt`
+derived from the name (`005d540b…`), window 100, `k_min` 1, anchor depth
+3, the witness carrier, and the development vault the funding script of
+a fresh operator wallet (`00143d7b569f…`; three wallets made under the
+profile, operator, alice and bob). Its funding came from the second
+deployment's wallets — not from their notes, which stay where they are,
+but from alice's transparent fee coins (42 403 sat): 25 000 to the new
+alice, 5 000 to the new bob and 10 000 to the new vault, three plain
+payments confirmed in block 333563 (`29b26f9d…`, `e5af72af…`,
+`805c454f…`; a second payment broadcast six seconds after the first
+spent the same coin, the wallet not yet seeing the first in the
+explorer's mempool, and the network refused it as an underpaid
+replacement — the retry a minute later went through). The old vault's
+one coin, alice's 3 000 of block 330511, is left where it is: the
+second deployment's history under the new rule reads *backed*, `U = S
+= 3 000`, no unaccounted spend — the operator's own carrier of 17
+November was paid by a larger coin of the same wallet, which is the
+luck F-9-1 removes. One thing the ledger will never see: the vault's
+10 000 of block 333563 lies *before* the activation, and the ledger
+scans from the activation — the coin is the operator wallet's, outside
+the accounted reserve, and `U` does not count it (the safe direction:
+what the ledger cannot see it cannot spend against the pool). The
+scan's floor is the activation by construction — the indexer enumerates
+blocks from it and a rollback goes to a proven height — so the coin
+cannot be scanned into `U` later; the accounted reserve is what
+arrives at the vault from the activation on — the mint's own backing
+payment and the top-up below. The laptop's explorer for the day was
+blockstream.info's: mempool.space answered the old deployment's 2 300
+blocks of catch-up with `429`s and then refused the laptop's
+connections for the afternoon, while the server, which uses it, was
+never refused.
+
+**The restart from the genesis** (12:15:49 UTC, the server container:
+`/work/sb-v6`, built from 3b5ca17 in the container, sha256
+`90fe9b35…`; the profile above; the same chain source and arguments as
+the second deployment's follower, `--proofs 2 --slots 4 --empty 8 --k-q
+18 --k-p 18 --poll 60 --settle 1800 --confirm 3`; the old follower
+stopped between steps a moment before, after step 188). The follower
+loaded the profile (`status`: *vault: 0 sat in 0 unspent output(s)
+against the pool's 0 sat: backed*), generated its key set in **1 184 s**
+at a host load of about 25 (the test's 733.5 s at about 8 an hour
+earlier; 759 s on 2 December at about 7) — id
+`18c39daaf4f30019d9dce7fcfe444ce4de7ee3b53b877927fc9897793c7aa4a2`,
+written in 3 s, **1 104 482 969 bytes** in the same nine files and
+sizes as 2 December's (`t_p.pk` 647 203 928, `t_q.pk` 420 382 752, the
+parameters 16 777 284 each, `t_p.vk` 1 280 480, `t_q.vk` 951 936, the
+transfer key's 1 048 644 and 60 608, `meta` 53) — and waited for the
+activation from the genesis digest `2663293c8a6551d23100e43553eb5580e8
+ead1f5f3f1b4727a3fef4fda5b0f21`, 11.6 GB resident while it waited.
+Block 333570 came at 13:02 UTC and alice's mint of 3 000 (the pair
+`a27d5a62…`/`7fb53611…`, 153 + 171 = 324 vB, an 89-byte envelope) was
+published against it within twenty seconds; it confirmed in 333571,
+where the follower accepted it (`height 333571 tx 75: accepted Mint,
+leaves at 0`). **Step 1** is blocks 333570–333571 — one without events,
+the mint's one slot — **70 840 bytes** on the wire, proved in
+**496.1 s** after the 600 s of the three confirmations, decided in
+2.42 s, the saved chain state 92 901 bytes: 192 bytes more than the
+second deployment's 70 648 for the same shape — the burn value in each
+of the four slots' statements on the wire (17 elements a slot now, 16
+before: 2 176 bytes of slots, 128 more), four more values in `T_q`'s
+instance (1 036, 33 156 bytes: the transfer statements' eighteenth
+input, one a slot) and two fewer in `T_p`'s (663, 21 220 bytes); the
+proofs 5 828 and 8 324 bytes as before — and the first step of a chain
+that carries a burn statement and the backing rule from its genesis.
+**Step 2** (blocks 333572–333574, no slots; the ledger's top-up in
+333572 counts as the block's event) proved in **276.7 s** after the
+1 800 s settle, decided in 1.95 s; **step 3** (block 333575 alone, the
+transfer's slot) **273.8 s**, decided in 2.05 s — the second chain's
+median at the tip, 271.8 s, to within five seconds at a host load of
+7–10, which puts step 1's 496.1 s down to the load of its hour, as the
+catch-up's eight-block steps at loads 7–19 were 362–382 s; every step
+70 840 bytes.
+
+**The light client, on the laptop, under the new keys** (13:33 UTC;
+load 3–6). A fresh directory with the decider's part of the key set
+copied from the server — seven files, **36 896 289 bytes** with the
+53-byte `meta` — and the one step file of 70 840 bytes. `sb
+replay-decide --latest` three times from a cold start: the keys read in
+**8.3, 8.3 and 8.6 s**, step 1 accepted alone from the genesis digest in
+**0.51, 0.52 and 0.70 s**, 12.8–13.4 s of wall clock and **242 MB**
+resident each time — the figures of 25 November (8.2–8.3 s, 0.50–0.52 s,
+243 MB) under the third key set and a step 288 bytes larger.
+
+**The first events, and the first burn paid** (the laptop's wallets
+against blockstream.info, each event once its predecessor was confirmed
+and the anchor depth reached; UTC). The mint's reveal paid the vault its
+3 000 in block 333571, and alice's plain payment of **11 000** to the vault
+(`6049c54b…`, 141 vB) confirmed in 333572 — so the ledger's `U` reads
+**14 000 in two outputs**, the mint's backing and the top-up, and never
+the 10 000 of block 333563. At 13:20, with the mint three deep, alice
+sent bob **1 200**: a 4 924-byte envelope, the pair `d984937c…`
+(153 vB) / `ec5ca851…` (1 356 vB), 1 509 vB, confirmed in 333575 (tx 151,
+leaves 1..3). At 14:08, with the transfer three deep, bob asked to
+withdraw 500 and the client refused before proving — *withdraw amount
+500 is below the dust limit (546 sat); the operator could not pay it* —
+the guard of #9 that keeps a burn from naming a payout no transaction
+can carry. Bob's **withdraw of 600** then: *proving burn of 600 sat to
+tb1q5kdddff… (anchor 333576)* — a **4 967-byte** envelope of kind
+`0x04`, 43 more than the transfer's: the 8-byte value, a length byte and
+the destination script zero-padded to 34, all under the proof — the
+pair `38c95edb…` (153 vB) / `d8bcbc16…` (1 367 vB), 1 520 vB, confirmed
+in **333579**, where replay accepted it
+as a *Burn* (tx 190, leaves 3..5): *supply: minted 3 000, burned 600, in
+the pool 2 400; vault: 14 000 in 2 unspent outputs against the pool's
+2 400: backed*. Bob's scan shows the burn's two outputs as his — the
+600 of change and a zero note — and his 1 200 spent; alice holds her
+1 800 of change. One block later, at 14:37, the operator's `payouts`
+read *vault 14 000 sat (0 in flight), pool 2 400 sat, 0 breach(es), 0
+overdue; 1 pending payout: 600 sat to tb1q5kdddff… (burn in
+`d8bcbc16…`)* and paid it in **`69e273cf…`** (140.5 vB, fee 141): the
+input is the 11 000 top-up of block 333572 — the ledger's largest coin,
+which is why the top-up was sized above the invisible 10 000 — and the
+outputs 600 to bob's address and 10 259 of change back to the vault's
+script, *741 sat from the vault with the fee*. The payout was recorded
+before it was broadcast, and confirmed in block **333581**; the ledger
+after it (14:41, replayed to 333581): *vault: 13 259 sat in 2 unspent
+outputs against the pool's 2 400 sat: backed* — the mint's 3 000 and the
+10 259 of change — *0 sat in flight, 0 breach(es), 0 overdue, 0 pending
+payout(s)*. Every spend the vault has seen is a payout the ledger
+accounts for; the 10 000 of block 333563 stays where it is, outside the
+ledger and outside the reserve. The follower closed the burn's block in
+**step 4** (blocks 333576–333579, three without events, the burn's slot:
+*height 333579 tx 190: accepted Burn, leaves at 3*), proved in
+**268.7 s** after 1 020 s of waiting for the depth, decided in 1.86 s,
+70 840 bytes, at a host load of about 6 — the first step of any chain
+whose slot carries a burn statement, and the same size and time as the
+steps before it.

@@ -1,0 +1,18 @@
+{
+  "profile": "a-0.5",
+  "family": "a-halo2",
+  "name": "signet-a-3",
+  "network": "signet",
+  "activation_height": 333570,
+  "const_salt": "005d540b898ce3c4c8fd704ff7562e9b4de66d6245309862680c7e8e9920747a",
+  "transfer_k": 14,
+  "transfer_vk_id": "48f00aedb62e2590488f2a47c8153e7707826e2542d08d770b9af33c5bc8df2f",
+  "window_w": 100,
+  "k_min": 1,
+  "anchor_depth": 3,
+  "boundary": {
+    "vault_script_hex": "00143d7b569f7cfaf9d7066714b93fc1f94a05e36282",
+    "operator_address": "tsba1f7h606qsqd6ucsxc8h3y5446k7tkhjngy4dphmar6jzw65znn4z8s5pu3ppejqmnf2wrunl7j9v"
+  },
+  "carrier": "witness"
+}
