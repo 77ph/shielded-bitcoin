@@ -345,6 +345,24 @@ fn light_client_syncs_from_proofs() {
     let edited = original.replacen("\"empty\":false", "\"empty\":true", 1);
     std::fs::write(&path, &edited).unwrap();
     fresh.fails(&["sync"], "not ours");
+    // a transfer slot with a public value is refused by its kind, before
+    // its proof is looked at (`v_pub` is the slot's last element, little
+    // endian)
+    {
+        use sb_indexer::proof::ProvenBlockJson;
+        let mut block: ProvenBlockJson = serde_json::from_str(&original).unwrap();
+        let slot = block
+            .fragments
+            .iter_mut()
+            .flat_map(|f| f.slots.iter_mut().flatten())
+            .find(|s| s.kind == "transfer")
+            .unwrap();
+        let v_pub = slot.elements.last_mut().unwrap();
+        assert_eq!(*v_pub, "0".repeat(64));
+        *v_pub = format!("01{}", "0".repeat(62));
+        std::fs::write(&path, serde_json::to_string(&block).unwrap()).unwrap();
+        fresh.fails(&["sync"], "a transfer with a public value");
+    }
     std::fs::write(&path, &original).unwrap();
     let synced = fresh.ok(&["sync"]);
     assert!(synced.contains("accepted: 4"), "{synced}");
