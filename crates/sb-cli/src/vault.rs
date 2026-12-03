@@ -811,10 +811,7 @@ impl Vault {
             bail!("nothing to reclaim");
         }
         // the fee, from the coins the carrier will use
-        let (coins, st) = self
-            .r
-            .funding
-            .coins(self.r.publisher.as_ref(), self.r.funding_state())?;
+        let (coins, st) = self.r.fee_coins()?;
         let probe = self
             .r
             .build_carrier_from(&coins, st, &vec![0u8; ENVELOPE_LEN], None)?;

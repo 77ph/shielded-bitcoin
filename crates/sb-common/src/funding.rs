@@ -180,6 +180,31 @@ impl FundingWallet {
         Ok((coins, next))
     }
 
+    /// [`Self::coins`] without the coins on `excluded` — the vault script of
+    /// a development boundary (`docs/BOUNDARY.md`, "Supply"): the vault's
+    /// coins are the operator's payouts' alone, and any other payment from
+    /// them, with its change to a fresh address, would read as a breach of
+    /// the backing rule.
+    pub fn coins_except(
+        &self,
+        publisher: &dyn Publisher,
+        st: FundingState,
+        excluded: Option<&ScriptBuf>,
+    ) -> Result<(Vec<Coin>, FundingState)> {
+        let (coins, st) = self.coins(publisher, st)?;
+        let Some(excluded) = excluded else {
+            return Ok((coins, st));
+        };
+        let coins = coins
+            .into_iter()
+            .filter(|c| {
+                self.key(c.chain, c.index)
+                    .is_ok_and(|k| k.address.script_pubkey() != *excluded)
+            })
+            .collect();
+        Ok((coins, st))
+    }
+
     /// Build and sign a transaction paying `outputs`; the fee comes from the
     /// coins (`fee_rate` in sat/vB) and the change goes to a fresh change
     /// address. Returns the transaction and the counters advanced past the

@@ -750,21 +750,12 @@ impl Ctx {
     ) -> Result<bitcoin::Transaction> {
         let publisher = self.publisher()?;
         let funding = self.funding(wallet)?;
-        let (coins, st) = funding.coins(publisher.as_ref(), Self::funding_state(wallet))?;
-        // the vault's coins are `payouts`' alone (docs/BOUNDARY.md, "Supply"):
-        // spent here, with the change to a fresh address, they would read as
-        // a breach of the backing rule
-        let coins: Vec<funding::Coin> = match self.vault_script()? {
-            Some(vault) => coins
-                .into_iter()
-                .filter(|c| {
-                    funding
-                        .key(c.chain, c.index)
-                        .is_ok_and(|k| k.address.script_pubkey() != vault)
-                })
-                .collect(),
-            None => coins,
-        };
+        // the vault's coins are `payouts`' alone (docs/BOUNDARY.md, "Supply")
+        let (coins, st) = funding.coins_except(
+            publisher.as_ref(),
+            Self::funding_state(wallet),
+            self.vault_script()?.as_ref(),
+        )?;
         let (tx, next) = funding.build_tx(&coins, st, outputs, fee_rate)?;
         // counters first: a crash after the broadcast must not reuse the
         // change address (an unused index is the harmless outcome)
@@ -995,7 +986,13 @@ impl Ctx {
         let publisher = self.publisher()?;
         let fw = self.funding(wallet)?;
         let key = fw.key(funding::Chain::Receive, 0)?;
-        let (coins, st) = fw.coins(publisher.as_ref(), Self::funding_state(wallet))?;
+        // the commit's inputs: the fee wallet's coins but the vault's, which
+        // are `payouts`' alone (docs/BOUNDARY.md, "Supply")
+        let (coins, st) = fw.coins_except(
+            publisher.as_ref(),
+            Self::funding_state(wallet),
+            self.vault_script()?.as_ref(),
+        )?;
         let memo = entry.memo_bytes()?;
         let p = witness::build_pair(
             &fw,

@@ -295,6 +295,56 @@ fn witness_deployment_end_to_end() {
             .any(|(_, v, _)| *v == 1000)
     );
 
+    // the operator's own self-funded mint under the witness carrier pays its
+    // fee from the fee wallet's other coins, never the vault's
+    // (docs/BOUNDARY.md, "Supply"): the chain shows a funding and no breach,
+    // and the vault stays backed
+    let op_fees = field(
+        &cli.ok(&["address", "--name", "operator", "--new"]),
+        "funding address:",
+    )
+    .to_string();
+    shared.fund(&script_of(&op_fees), 50_000);
+    shared.mine(1);
+    cli.ok(&["sync"]);
+    let vault_before: Vec<bitcoin::OutPoint> = shared
+        .utxos(&script_of(&op_funding))
+        .into_iter()
+        .map(|(op, _, _)| op)
+        .collect();
+    assert!(!vault_before.is_empty());
+    let minted = cli.ok(&[
+        "mint",
+        "--name",
+        "operator",
+        "--amount",
+        "1000",
+        "--fee-rate",
+        "1",
+    ]);
+    assert!(minted.contains("reveal "), "{minted}");
+    // the cause, not only the consequence: neither the commit nor the reveal
+    // spends a vault outpoint
+    {
+        let pair = shared.mempool.lock().unwrap();
+        assert_eq!(pair.len(), 2, "commit and reveal");
+        assert!(
+            pair.iter().all(|tx| tx
+                .input
+                .iter()
+                .all(|i| !vault_before.contains(&i.previous_output))),
+            "the operator's own carrier spent the vault"
+        );
+    }
+    shared.mine(2);
+    cli.ok(&["sync"]);
+    assert_eq!(balance(&cli.ok(&["scan", "--name", "operator"])), 1000);
+    let status = cli.ok(&["status"]);
+    assert!(
+        status.contains(": backed") && !status.contains("breach"),
+        "{status}"
+    );
+
     // external funding: alice writes the entry, bob funds the commit
     // address, alice reveals
     shared.mine(11);
@@ -370,17 +420,23 @@ fn witness_deployment_end_to_end() {
         "for witness-carrier",
     );
 
-    // a relayer in witness mode publishes pairs from its own coins
+    // a relayer in witness mode publishes pairs from its own coins — here
+    // from a copy of the operator's wallet, whose funding address 0 is the
+    // vault: the relayer's commit takes its fee from the wallet's other
+    // coins, never from the vault (docs/BOUNDARY.md, "Supply")
     let relay_dir = dir.join("relay");
-    std::fs::create_dir_all(&relay_dir).unwrap();
-    std::fs::write(relay_dir.join("pass"), "rp\n").unwrap();
+    std::fs::create_dir_all(relay_dir.join("wallets")).unwrap();
+    std::fs::copy(dir.join("pass"), relay_dir.join("pass")).unwrap();
+    std::fs::copy(
+        dir.join("wallets").join("operator.json"),
+        relay_dir.join("wallets").join("operator.json"),
+    )
+    .unwrap();
     let relay_cli = Cli {
         data: relay_dir.clone(),
         profile: dir.join("profile.json"),
         chain: cli.chain.clone(),
     };
-    let rw = relay_cli.ok(&["wallet-new", "--name", "relay"]);
-    shared.fund(&script_of(field(&rw, "funding address:")), 100_000);
     shared.mine(15);
     let server = Command::new(env!("CARGO_BIN_EXE_sb"))
         .arg("--profile")
@@ -394,7 +450,7 @@ fn witness_deployment_end_to_end() {
         .args([
             "relay-serve",
             "--name",
-            "relay",
+            "operator",
             "--listen",
             "127.0.0.1:0",
             "--fee-rate",
@@ -418,6 +474,12 @@ fn witness_deployment_end_to_end() {
     shared.mine(17);
     shared.mine(18);
     cli.ok(&["sync"]);
+    let vault_before: Vec<bitcoin::OutPoint> = shared
+        .utxos(&script_of(&op_funding))
+        .into_iter()
+        .map(|(op, _, _)| op)
+        .collect();
+    assert!(!vault_before.is_empty());
     let relayed = cli.ok(&[
         "send",
         "--name",
@@ -431,12 +493,24 @@ fn witness_deployment_end_to_end() {
     ]);
     assert!(relayed.contains("relayed by"), "{relayed}");
     assert!(server.0.wait().unwrap().success());
-    assert_eq!(
-        shared.mempool.lock().unwrap().len(),
-        2,
-        "commit and reveal from the relayer"
-    );
+    {
+        let pair = shared.mempool.lock().unwrap();
+        assert_eq!(pair.len(), 2, "commit and reveal from the relayer");
+        assert!(
+            pair.iter().all(|tx| tx
+                .input
+                .iter()
+                .all(|i| !vault_before.contains(&i.previous_output))),
+            "the relayer's carrier spent the vault"
+        );
+    }
     shared.mine(16);
     cli.ok(&["sync"]);
     assert_eq!(balance(&cli.ok(&["scan", "--name", "bob"])), 1800);
+    // the relayer's pair was a funding of the vault at most, never a spend
+    let status = cli.ok(&["status"]);
+    assert!(
+        status.contains(": backed") && !status.contains("breach"),
+        "{status}"
+    );
 }

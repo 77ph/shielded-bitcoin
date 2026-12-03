@@ -186,12 +186,26 @@ impl Relayer {
         Ok(check)
     }
 
+    /// The fee wallet's coins but the vault's, which are the operator's
+    /// payouts' alone (`docs/BOUNDARY.md`, "Supply").
+    fn fee_coins(&self) -> Result<(Vec<Coin>, FundingState)> {
+        let vault = match &self.indexer.deployment.boundary {
+            Some(b) => Some(bitcoin::ScriptBuf::from_bytes(hex::decode(
+                &b.vault_script_hex,
+            )?)),
+            None => None,
+        };
+        self.funding.coins_except(
+            self.publisher.as_ref(),
+            self.funding_state(),
+            vault.as_ref(),
+        )
+    }
+
     /// Build the carrier from the fee wallet's coins at this service's fee
     /// rate, without broadcasting it.
     fn build_carrier(&self, envelope: &[u8], memo: Option<&[u8]>) -> Result<Carrier> {
-        let (coins, st) = self
-            .funding
-            .coins(self.publisher.as_ref(), self.funding_state())?;
+        let (coins, st) = self.fee_coins()?;
         self.build_carrier_from(&coins, st, envelope, memo)
     }
 
