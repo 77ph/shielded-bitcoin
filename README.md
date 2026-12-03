@@ -14,7 +14,8 @@ nullifier set, per-block roots) by deterministic replay of accepted envelopes
 in block order. **No change to Bitcoin consensus is required** — this is not a
 soft fork or a hard fork.
 
-> **Status: pre-alpha.** Nothing here has been audited, the paper-family
+> **Status: pre-alpha.** Nothing here has had an external audit (the
+> internal ones are in [`audits/`](audits/README.md)), the paper-family
 > deployments shipped here use a trusted setup from a published seed
 > (anyone can forge proofs), the variant-A deployment has no setup but is
 > development-grade code, and the only peg is a custodial development
@@ -60,6 +61,7 @@ verify 4 ms, envelope 700 bytes, carrier ≈ 830 vB.
 | `docs/` | — | `PROFILE.md` (normative profile), `SWAP.md` (swap extension profile), `WITNESS-CARRIER.md` (witness carrier profile), `FEE-VAULT.md` (fee vault), `PUBLICATION.md` (publication privacy and wallet policy), `REPLAY-PROOF.md` (replay proofs), `REMAINING.md` (what remains of §22 and why), `POST-QUANTUM.md` (the post-quantum study), `VARIANT-A.md` (variant A: no trusted setup, study and plan), `PROFILE-A.md` (variant A profile, delta to `PROFILE.md`), `TEST_VECTORS-A.md` (variant A vectors), `REPLAY-PROOF-A.md` (the accumulated replay proof of variant A: study and the crate as built), `ROADMAP.md`, `BOUNDARY.md` (dev peg, fee funding), `CEREMONY.md` (parameter ceremony), `TEST_VECTORS.md`, `RUNS.md` |
 | `deployments/` | profile §9, `PROFILE-A.md` §9 | deployment profiles of both families; a variant-A profile names its family (`signet-a-3.json`, `"family": "a-halo2"`) |
 | `experiments/` | — | the measurements behind the documents' numbers (`experiments/README.md`): the 2-chain and MNT-cycle runs of `REMAINING.md`, the Halo 2 measurements of `VARIANT-A.md` and `REPLAY-PROOF-A.md`; two of them are workspace members `sba-replay` builds on, `halo2_proofs-patched` (the vendored prover with the accumulation step's openings and keys on disk) and `vesta-ecc` (the ECC chip over Vesta) |
+| `audits/` | — | the internal audits: each report with the commit it read, its findings, and each finding's issue and fix |
 | `scripts/` | — | the private signet, the drills (ceremony, swap, fee vault, replay chain) and the independent Poseidon-constant checks CI runs |
 
 ## Quick start (signet)
@@ -278,7 +280,8 @@ built, run on signet and reviewed; the three items that could not be
 implemented are closed with numbers in `docs/REMAINING.md`; and, beyond
 the paper, variant A without a trusted setup, whose accumulated replay
 proof now follows public signet live. The security reviewer's firsthand
-reviews are the `docs/REVIEW-*.md` files.
+reviews are the `docs/REVIEW-*.md` files; the internal audits, each
+finding with its issue and its fix, are in [`audits/`](audits/README.md).
 
 Rust 1.85+ (edition 2024).
 
