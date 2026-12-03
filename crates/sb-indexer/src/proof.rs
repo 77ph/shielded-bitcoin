@@ -41,7 +41,9 @@ use crate::store::StateStore;
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SlotJson {
     pub elements: Vec<String>,
-    /// `transfer`, `mint` or `swap`: which verifying key the proof is under.
+    /// `transfer`, `mint`, `swap` or `burn`: which verifying key the proof
+    /// is under (a burn's is the transfer key, over a statement whose
+    /// `v_burn` is the slot's `v_pub`).
     pub kind: String,
     pub txid: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -396,7 +398,12 @@ fn apply_fragments<R: RngCore + CryptoRng>(
             }
             let st = SlotStatement::from_elements(&e)
                 .ok_or_else(|| bad(&format!("fragment {fi} slot {si}: not a statement")))?;
-            // the envelope's own proof, by kind
+            // the envelope's own proof, by kind. The slot's `v_pub` is the
+            // statement's `v_burn`: a transfer slot must carry none, a
+            // burn slot's proof is verified over its value — this check is
+            // what binds the public value a client reads to the proof, as
+            // the relation's link constraints do in family A; a client
+            // that skipped it would accept a slot the prover never proved
             let base = TransferStatement {
                 const_salt: salt,
                 r_anchor: st.r_anchor,
@@ -404,15 +411,31 @@ fn apply_fragments<R: RngCore + CryptoRng>(
                 pk_eph: st.pk_eph,
                 ct_note: st.ct,
                 h_body: st.h_body,
+                v_burn: st.v_pub,
             };
             match (s.kind.as_str(), st.mint, st.swap) {
                 ("mint", true, false) => {}
                 ("transfer", false, false) => {
+                    if st.v_pub != 0 {
+                        return Err(bad(&format!(
+                            "fragment {fi} slot {si}: a transfer with a public value"
+                        )));
+                    }
                     let p = s
                         .proof
                         .as_deref()
                         .ok_or_else(|| bad("transfer without a proof"))?;
                     transfers.push((base.to_field_elements(), bytes(p, "transfer proof")?));
+                }
+                ("burn", false, false) => {
+                    if st.v_pub == 0 {
+                        return Err(bad(&format!("fragment {fi} slot {si}: a burn of nothing")));
+                    }
+                    let p = s
+                        .proof
+                        .as_deref()
+                        .ok_or_else(|| bad("burn without a proof"))?;
+                    transfers.push((base.to_field_elements(), bytes(p, "burn proof")?));
                 }
                 ("swap", false, true) => {
                     let p = s
@@ -488,6 +511,8 @@ fn apply_fragments<R: RngCore + CryptoRng>(
                 EventKind::Mint
             } else if st.swap {
                 EventKind::Swap
+            } else if st.v_pub != 0 {
+                EventKind::Burn
             } else {
                 EventKind::Transfer
             };
@@ -513,6 +538,9 @@ fn apply_fragments<R: RngCore + CryptoRng>(
                 leaves,
                 h_aux: st.h_aux[..n_out].to_vec(),
                 memo: None,
+                v_pub: st.v_pub,
+                // the script is under h_body, which the client does not open
+                burn_script: None,
             });
             tx_index += 1;
             count += 1;

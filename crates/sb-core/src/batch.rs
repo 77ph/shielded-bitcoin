@@ -52,9 +52,11 @@ impl StateOpening {
 
 /// One accepted envelope as the batch sees it: the public inputs of its
 /// proof without the constants (`const_salt`, arity), plus the anchor
-/// height, the `h_aux` slots and its kind (0 a transfer, 1 a mint, 2 a
-/// swap: the one kind whose outputs carry a slot, which its proof binds).
-/// 18 field elements. A **mint**
+/// height, the `h_aux` slots, its kind (0 a transfer, 1 a mint, 2 a
+/// swap: the one kind whose outputs carry a slot, which its proof binds)
+/// and its public value `v_pub`: a mint's minted value, a burn's burned
+/// value (the proof's public `v_burn`, kind 0), zero otherwise.
+/// 19 field elements. A **mint**
 /// (the development boundary, `BOUNDARY.md`) has no anchor, no
 /// nullifiers and one output: its validity is the carrier's vault
 /// payment, which is enumeration-class trust (`REPLAY-PROOF.md` §3), and
@@ -70,9 +72,15 @@ pub struct SlotStatement {
     pub h_aux: [Fr; N_OUT],
     pub mint: bool,
     pub swap: bool,
+    /// A mint's value, a burn's `v_burn`, zero for a transfer or a swap.
+    /// Under `D`: a step attests what left the pool and carries what
+    /// entered it (`docs/BOUNDARY.md`, "Supply").
+    pub v_pub: u64,
 }
 
-pub const SLOT_ELEMENTS: usize = 1 + 1 + N_IN + N_OUT * 5 + 1 + N_OUT + 1;
+pub const SLOT_ELEMENTS: usize = 1 + 1 + N_IN + N_OUT * 5 + 1 + N_OUT + 1 + 1;
+/// Index of `v_pub` among a slot's elements.
+pub const SLOT_V_PUB: usize = SLOT_ELEMENTS - 1;
 
 impl SlotStatement {
     pub fn to_elements(&self) -> [Fr; SLOT_ELEMENTS] {
@@ -88,13 +96,15 @@ impl SlotStatement {
         v.push(self.h_body);
         v.extend_from_slice(&self.h_aux);
         v.push(Fr::from(self.mint as u64 + 2 * self.swap as u64));
+        v.push(Fr::from(self.v_pub));
         v.try_into().expect("SLOT_ELEMENTS")
     }
 
     /// The inverse of [`Self::to_elements`], `None` if the elements are
     /// not a statement: a height above `u32`, a point off the curve or
     /// outside the prime-order subgroup, an identity ephemeral key outside
-    /// a mint's padding, a kind other than 0, 1 or 2.
+    /// a mint's padding, a kind other than 0, 1 or 2, a `v_pub` above
+    /// `u64` or a non-zero one on a swap.
     pub fn from_elements(e: &[Fr]) -> Option<Self> {
         use ark_ff::{BigInteger, PrimeField};
         if e.len() != SLOT_ELEMENTS {
@@ -106,6 +116,13 @@ impl SlotStatement {
                 return None;
             }
             Some(u32::from_le_bytes(b[..4].try_into().ok()?))
+        };
+        let u64_of = |f: &Fr| -> Option<u64> {
+            let b = f.into_bigint().to_bytes_le();
+            if b[8..].iter().any(|x| *x != 0) {
+                return None;
+            }
+            Some(u64::from_le_bytes(b[..8].try_into().ok()?))
         };
         let h_anchor = u32_of(&e[0])?;
         let mut pk_eph = [JubjubAffine::default(); N_OUT];
@@ -133,6 +150,10 @@ impl SlotStatement {
             2 => (false, true),
             _ => return None,
         };
+        let v_pub = u64_of(&e[SLOT_V_PUB])?;
+        if swap && v_pub != 0 {
+            return None;
+        }
         // an ephemeral key is never the identity, except the padding
         // output of a mint, which is the zero statement part
         for (j, p) in pk_eph.iter().enumerate() {
@@ -150,6 +171,7 @@ impl SlotStatement {
             h_aux: [e[15], e[16]],
             mint,
             swap,
+            v_pub,
         })
     }
 }
@@ -266,9 +288,32 @@ mod tests {
             h_aux: [Fr::from(0u64); N_OUT],
             mint: false,
             swap: false,
+            v_pub: 0,
         };
         assert_eq!(st.to_elements().len(), SLOT_ELEMENTS);
-        assert_eq!(SLOT_ELEMENTS, 18);
+        assert_eq!(SLOT_ELEMENTS, 19);
+        let mut burn = st;
+        burn.v_pub = 5_000;
+        assert_ne!(
+            batch_digest(&[Some(burn)]),
+            batch_digest(&[Some(st)]),
+            "the public value is committed"
+        );
+        assert_eq!(burn.to_elements()[SLOT_V_PUB], Fr::from(5_000u64));
+        assert_eq!(
+            SlotStatement::from_elements(&burn.to_elements()),
+            Some(burn)
+        );
+        let mut bad = burn.to_elements();
+        bad[SLOT_V_PUB] = Fr::from(1u128 << 64);
+        assert_eq!(SlotStatement::from_elements(&bad), None, "v_pub above u64");
+        let mut swap_burn = burn;
+        swap_burn.swap = true;
+        assert_eq!(
+            SlotStatement::from_elements(&swap_burn.to_elements()),
+            None,
+            "a swap burns nothing"
+        );
         let mut m = st;
         m.mint = true;
         assert_ne!(

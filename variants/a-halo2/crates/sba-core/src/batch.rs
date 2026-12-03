@@ -53,9 +53,16 @@ impl StateOpening {
 
 /// One accepted envelope as the batch sees it: the public inputs of its
 /// proof without the constants (`const_salt`, arities), plus the anchor
-/// height and its kind. A **mint** (the development boundary) has no
-/// anchor, no nullifiers and one output: its validity is the carrier's
-/// vault payment, and the relation only appends its leaf.
+/// height, its public value and its kind. A **mint** (the development
+/// boundary) has no anchor, no nullifiers and one output: its validity is
+/// the carrier's vault payment, and the relation only appends its leaf. A
+/// **burn** (`docs/BOUNDARY.md`, "Redeem") is a transfer whose `v_pub` is
+/// the value leaving the pool: the relation binds it to its proof's public
+/// `v_burn` with the other statement elements (`sba-replay`'s
+/// `SLOT_FROM_STATEMENT`), so a client summing the slots' values reads
+/// what was proved. A plain transfer's `v_pub` is zero (its proof says
+/// so); a mint's is its minted value, which the relation takes as
+/// published, like the mint itself.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct SlotStatement {
     pub h_anchor: u32,
@@ -66,6 +73,8 @@ pub struct SlotStatement {
     pub pk_eph: [(Fp, Fp); N_OUT],
     pub ct: [NoteCiphertext; N_OUT],
     pub h_body: Fp,
+    /// A mint's minted value, a burn's `v_burn`, zero for a transfer.
+    pub v_pub: u64,
     pub mint: bool,
 }
 
@@ -76,11 +85,14 @@ pub const NO_CT: NoteCiphertext = NoteCiphertext {
     tag: Fp::ZERO,
 };
 
-/// `h_anchor, r_anchor, nullifiers, (x, y, c0, c1, tag) per output, h_body, kind`.
-pub const SLOT_ELEMENTS: usize = 1 + 1 + N_IN + N_OUT * 5 + 1 + 1;
+/// `h_anchor, r_anchor, nullifiers, (x, y, c0, c1, tag) per output, h_body,
+/// v_pub, kind`.
+pub const SLOT_ELEMENTS: usize = 1 + 1 + N_IN + N_OUT * 5 + 1 + 1 + 1;
 
 /// Index of `h_body` among a slot's elements.
 pub const SLOT_H_BODY: usize = 2 + N_IN + N_OUT * 5;
+/// Index of `v_pub`; the kind is the last element.
+pub const SLOT_V_PUB: usize = SLOT_H_BODY + 1;
 
 fn u32_of(f: &Fp) -> Option<u32> {
     let b = f.to_repr();
@@ -88,6 +100,14 @@ fn u32_of(f: &Fp) -> Option<u32> {
         return None;
     }
     Some(u32::from_le_bytes(b[..4].try_into().ok()?))
+}
+
+fn u64_of(f: &Fp) -> Option<u64> {
+    let b = f.to_repr();
+    if b[8..].iter().any(|x| *x != 0) {
+        return None;
+    }
+    Some(u64::from_le_bytes(b[..8].try_into().ok()?))
 }
 
 impl SlotStatement {
@@ -108,13 +128,14 @@ impl SlotStatement {
             v.extend_from_slice(&self.ct[j].elements());
         }
         v.push(self.h_body);
+        v.push(Fp::from(self.v_pub));
         v.push(Fp::from(self.mint as u64));
         v.try_into().expect("SLOT_ELEMENTS")
     }
 
     /// The inverse of [`Self::to_elements`], `None` if the elements are
     /// not a statement: a height above `u32`, a used output's key off the
-    /// curve, a kind other than 0 or 1.
+    /// curve, a public value above `u64`, a kind other than 0 or 1.
     pub fn from_elements(e: &[Fp]) -> Option<Self> {
         use pasta_curves::arithmetic::CurveAffine;
         if e.len() != SLOT_ELEMENTS {
@@ -150,6 +171,7 @@ impl SlotStatement {
             pk_eph,
             ct,
             h_body: e[SLOT_H_BODY],
+            v_pub: u64_of(&e[SLOT_V_PUB])?,
             mint,
         })
     }
@@ -158,11 +180,11 @@ impl SlotStatement {
 /// Elements per chunk of the batch digest's chain.
 pub const DIGEST_CHUNK: usize = 8;
 
-/// `D` over the `16 n` elements of `n` slots (an empty slot all zeros), in
+/// `D` over the `17 n` elements of `n` slots (an empty slot all zeros), in
 /// the order replay applied them: `PH_A` is defined up to 10 inputs, so
 /// `D` is the chain `acc ← PH_A(T_BATCH, acc, e_1 … e_8)` over the elements
-/// in chunks of 8 (zero-padded), from `acc = n` — the slot count first,
-/// so that padding and empty slots are told apart.
+/// in chunks of 8 (the last one zero-padded), from `acc = n` — the slot
+/// count first, so that padding and empty slots are told apart.
 pub fn batch_digest(slots: &[Option<SlotStatement>]) -> Fp {
     let mut v = Vec::with_capacity(slots.len() * SLOT_ELEMENTS);
     for s in slots {
@@ -443,18 +465,28 @@ mod tests {
                 tag: Fp::from(13u64),
             }; N_OUT],
             h_body: Fp::from(14u64),
+            v_pub: 0,
             mint: false,
         };
         assert_eq!(st.to_elements().len(), SLOT_ELEMENTS);
-        assert_eq!(SLOT_ELEMENTS, 16);
+        assert_eq!(SLOT_ELEMENTS, 17);
         assert_eq!(st.to_elements()[SLOT_H_BODY], st.h_body);
+        assert_eq!(st.to_elements()[SLOT_V_PUB], Fp::ZERO);
         let mut m = st;
         m.mint = true;
         assert_ne!(batch_digest(&[Some(m)]), batch_digest(&[Some(st)]));
+        let mut b = st;
+        b.v_pub = 250;
+        assert_ne!(batch_digest(&[Some(b)]), batch_digest(&[Some(st)]));
+        assert_eq!(b.to_elements()[SLOT_V_PUB], Fp::from(250u64));
+        assert_eq!(SlotStatement::from_elements(&b.to_elements()), Some(b));
         assert_eq!(SlotStatement::from_elements(&st.to_elements()), Some(st));
         let mut bad = st.to_elements();
         bad[SLOT_ELEMENTS - 1] = Fp::from(2u64);
         assert_eq!(SlotStatement::from_elements(&bad), None, "kind");
+        let mut bad = st.to_elements();
+        bad[SLOT_V_PUB] = Fp::from_u128(1u128 << 64);
+        assert_eq!(SlotStatement::from_elements(&bad), None, "value");
         let mut bad = st.to_elements();
         bad[4] += Fp::ONE;
         assert_eq!(SlotStatement::from_elements(&bad), None, "point");
@@ -470,6 +502,11 @@ mod tests {
             batch_digest(&[None, None]),
             "empty slots are not padding"
         );
-        assert_eq!(SLOT_ELEMENTS * 2 % DIGEST_CHUNK, 0);
+        // the chain pads its last chunk: a slot count need not align
+        assert_eq!(
+            digest_chain(1, &[Fp::ONE]),
+            digest_chain(1, &[Fp::ONE, Fp::ZERO])
+        );
+        assert_ne!(digest_chain(1, &[Fp::ONE]), digest_chain(2, &[Fp::ONE]));
     }
 }

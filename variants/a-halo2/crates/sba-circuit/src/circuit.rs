@@ -43,8 +43,9 @@ use crate::fixed::Bases;
 
 /// Rows of the circuit: `2^K` (PROFILE-A.md §1).
 pub const K: u32 = 14;
-/// Number of public inputs (PROFILE-A.md §8.1).
-pub const NUM_PUBLIC_INPUTS: usize = 1 + 1 + 2 + N_IN + 2 * N_OUT + 3 * N_OUT + 1;
+/// Number of public inputs (PROFILE-A.md §8.1): the base statement's 17
+/// and `v_burn`.
+pub const NUM_PUBLIC_INPUTS: usize = 1 + 1 + 2 + N_IN + 2 * N_OUT + 3 * N_OUT + 1 + 1;
 
 type Cell = AssignedCell<Fp, Fp>;
 type Ecc = EccChip<Bases, PallasLookupRangeCheckConfig>;
@@ -102,6 +103,10 @@ pub struct TransferStatement {
     pub pk_eph: [Affine; N_OUT],
     pub ct_note: [NoteCiphertext; N_OUT],
     pub h_body: Fp,
+    /// Satoshis leaving the pool (`docs/BOUNDARY.md`, "Redeem"): zero for a
+    /// transfer, the body's `v_burn` for a burn. Replay derives it from
+    /// the envelope's kind and body, never from the prover.
+    pub v_burn: u64,
 }
 
 impl TransferStatement {
@@ -122,6 +127,7 @@ impl TransferStatement {
             v.extend_from_slice(&c.elements());
         }
         v.push(self.h_body);
+        v.push(Fp::from(self.v_burn));
         debug_assert_eq!(v.len(), NUM_PUBLIC_INPUTS);
         v
     }
@@ -153,6 +159,12 @@ pub struct TransferCircuit {
     /// one. The parity rule must refuse it; nothing else sets this.
     #[doc(hidden)]
     pub negate_g_d: bool,
+    /// Test hook: the public `v_burn` as a raw field element in place of
+    /// the statement's amount (the instance must carry the same). The
+    /// 64-bit bound must refuse one at or above `2^64`; nothing else sets
+    /// this.
+    #[doc(hidden)]
+    pub v_burn_raw: Option<Fp>,
 }
 
 /// `2^253` as a field element.
@@ -524,7 +536,8 @@ impl Circuit<Fp> for TransferCircuit {
             let b = m.query_advice(advices[1], Rotation::cur());
             let c = m.query_advice(advices[2], Rotation::cur());
             let d = m.query_advice(advices[3], Rotation::cur());
-            Constraints::with_selector(q, [("v_in = v_out", a + b - c - d)])
+            let e = m.query_advice(advices[4], Rotation::cur());
+            Constraints::with_selector(q, [("v_in = v_out + v_burn", a + b - c - d - e)])
         });
 
         Config {
@@ -574,7 +587,13 @@ impl Circuit<Fp> for TransferCircuit {
                 None => Value::unknown(),
             }
         };
-        let st = self.statement.as_ref().map(|s| s.to_field_elements());
+        let st = self.statement.as_ref().map(|s| {
+            let mut v = s.to_field_elements();
+            if let Some(raw) = self.v_burn_raw {
+                v[NUM_PUBLIC_INPUTS - 1] = raw;
+            }
+            v
+        });
         let sv = |i: usize| -> Value<Fp> {
             match &st {
                 Some(s) => Value::known(s[i]),
@@ -721,7 +740,12 @@ impl Circuit<Fp> for TransferCircuit {
             v_out.push(v);
         }
 
-        // value conservation (blocks 6, 7); h_body is bound by the instance (block 8)
+        // value conservation (blocks 6, 7): what is spent is what is created
+        // plus what leaves the pool; h_body is bound by the instance (block 8).
+        // v_burn is a 64-bit amount: without the bound a value near the
+        // modulus would wrap the sum and create notes from nothing
+        let v_burn = pub_cells[NUM_PUBLIC_INPUTS - 1].clone();
+        ctx.range(l, &v_burn, 6, 4)?;
         l.assign_region(
             || "sum",
             |mut r| {
@@ -730,6 +754,7 @@ impl Circuit<Fp> for TransferCircuit {
                 v_in[1].copy_advice(|| "b", &mut r, cfg.advices[1], 0)?;
                 v_out[0].copy_advice(|| "c", &mut r, cfg.advices[2], 0)?;
                 v_out[1].copy_advice(|| "d", &mut r, cfg.advices[3], 0)?;
+                v_burn.copy_advice(|| "e", &mut r, cfg.advices[4], 0)?;
                 Ok(())
             },
         )?;

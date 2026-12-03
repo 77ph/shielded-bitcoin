@@ -144,6 +144,7 @@ impl ConstraintSynthesizer<Fr> for SwapCircuit {
             ct_pub.push([c0, c1, tag]);
         }
         let h_body = input(&|s| s.base.h_body)?;
+        let v_burn = input(&|s| Fr::from(s.base.v_burn))?;
         let h_anchor = input(&|s| Fr::from(s.h_anchor as u64))?;
         let mut h_aux_out = Vec::with_capacity(N_OUT);
         for j in 0..N_OUT {
@@ -154,6 +155,9 @@ impl ConstraintSynthesizer<Fr> for SwapCircuit {
         m.enforce_equal(&Var::Constant(Fr::from(N_OUT as u64)))?;
         let _ = h_body.square()?;
         let _ = r_anchor.square()?;
+        // a swap burns nothing: only the plain kind 0x04 does
+        // (`docs/BOUNDARY.md`, "Redeem")
+        v_burn.enforce_equal(&Var::zero())?;
         // the output slots are bound by being public inputs the key
         // touches; a value in no constraint would not be
         for h in &h_aux_out {

@@ -23,8 +23,9 @@ use crate::gadgets::{
     merkle_root_var, nullifier_var, output_channel,
 };
 
-/// Number of public inputs (profile §8.1).
-pub const NUM_PUBLIC_INPUTS: usize = 1 + 1 + 2 + N_IN + 2 * N_OUT + 3 * N_OUT + 1;
+/// Number of public inputs (profile §8.1): the base statement's 17 and
+/// `v_burn`.
+pub const NUM_PUBLIC_INPUTS: usize = 1 + 1 + 2 + N_IN + 2 * N_OUT + 3 * N_OUT + 1 + 1;
 
 /// Private data for one spent note (profile §8.2).
 #[derive(Clone, Debug)]
@@ -78,6 +79,10 @@ pub struct TransferStatement {
     pub pk_eph: [JubjubAffine; N_OUT],
     pub ct_note: [NoteCiphertext; N_OUT],
     pub h_body: Fr,
+    /// Satoshis leaving the pool (`docs/BOUNDARY.md`, "Redeem"): zero for a
+    /// transfer or a swap, the body's `v_burn` for a burn. Replay derives it
+    /// from the envelope's kind and body, never from the prover.
+    pub v_burn: u64,
 }
 
 impl TransferStatement {
@@ -97,6 +102,7 @@ impl TransferStatement {
             v.extend_from_slice(&c.elements());
         }
         v.push(self.h_body);
+        v.push(Fr::from(self.v_burn));
         debug_assert_eq!(v.len(), NUM_PUBLIC_INPUTS);
         v
     }
@@ -113,6 +119,11 @@ pub fn pk_d_root(pk_d: &JubjubAffine) -> JubjubAffine {
 pub struct TransferCircuit {
     pub statement: Option<TransferStatement>,
     pub witness: Option<TransferWitness>,
+    /// Test hook: the public `v_burn` as a raw field element in place of
+    /// the statement's amount. The 64-bit bound must refuse one at or
+    /// above `2^64`; nothing else sets this.
+    #[doc(hidden)]
+    pub v_burn_raw: Option<Fr>,
 }
 
 fn missing<T>(v: Option<T>) -> Result<T, SynthesisError> {
@@ -149,6 +160,8 @@ impl ConstraintSynthesizer<Fr> for TransferCircuit {
             ct_pub.push([c0, c1, tag]);
         }
         let h_body = input(&|s| s.h_body)?;
+        let raw = self.v_burn_raw;
+        let v_burn = input(&|s| raw.unwrap_or_else(|| Fr::from(s.v_burn)))?;
 
         // Arity is fixed; h_body and r_anchor get one constraint each so that
         // no public input is ever left unconstrained in the R1CS (block 8).
@@ -156,6 +169,10 @@ impl ConstraintSynthesizer<Fr> for TransferCircuit {
         m.enforce_equal(&Var::Constant(Fr::from(N_OUT as u64)))?;
         let _ = h_body.square()?;
         let _ = r_anchor.square()?;
+        // v_burn is a 64-bit amount: without the bound a value near the
+        // modulus would wrap the balance equation below and create notes
+        // from nothing (it enters a sum of range-checked note values)
+        let _ = v_burn.to_bits_le_with_top_bits_zero(64)?;
 
         // ---- spend authority (blocks 3, 4) ----
         let w = self.witness.as_ref();
@@ -217,8 +234,9 @@ impl ConstraintSynthesizer<Fr> for TransferCircuit {
             v_out += &note.v;
         }
 
-        // ---- value conservation (blocks 6, 7) ----
-        v_in.enforce_equal(&v_out)?;
+        // ---- value conservation (blocks 6, 7): what is spent is what is
+        // created plus what leaves the pool ----
+        v_in.enforce_equal(&(&v_out + &v_burn))?;
         Ok(())
     }
 }

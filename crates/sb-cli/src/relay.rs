@@ -222,8 +222,8 @@ impl Relayer {
 
     /// The envelope as the indexer would see it at `tip + 1` (profile §11),
     /// plus the publication rules every paying service shares: transfers
-    /// only (a mint pays the vault), and a memo must be a payout memo that
-    /// fits a standard OP_RETURN.
+    /// and burns only (a mint pays the vault), and a memo must carry the
+    /// `sbx` magic and fit a standard OP_RETURN.
     pub(crate) fn check(&mut self, envelope: &[u8], memo: Option<&[u8]>) -> Result<TransferCheck> {
         let tip = self.refresh()?;
         let check = self

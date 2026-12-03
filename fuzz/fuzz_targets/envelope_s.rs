@@ -4,8 +4,8 @@
 #![no_main]
 use libfuzzer_sys::fuzz_target;
 use sb_core::envelope::{
-    BODY_LEN, Envelope, MintEnvelope, SWAP_BODY_LEN, SwapBody, SwapEnvelope, TransferBody,
-    TransferEnvelope, is_candidate, parse_envelope,
+    BODY_LEN, BURN_BODY_LEN, BurnBody, BurnEnvelope, Envelope, MintEnvelope, SWAP_BODY_LEN,
+    SwapBody, SwapEnvelope, TransferBody, TransferEnvelope, is_candidate, parse_envelope,
 };
 
 fuzz_target!(|data: &[u8]| {
@@ -26,6 +26,15 @@ fuzz_target!(|data: &[u8]| {
                 );
                 s.to_bytes()
             }
+            Envelope::Burn(b) => {
+                let _ = b.body.h_body(&salt);
+                assert_eq!(
+                    BurnBody::parse(&data[..BURN_BODY_LEN]).as_ref(),
+                    Ok(&b.body)
+                );
+                assert!((1..=34).contains(&b.body.script_pubkey.len()));
+                b.to_bytes()
+            }
             Envelope::Mint(m) => {
                 let _ = m.h_body(&salt);
                 let _ = m.derive();
@@ -42,5 +51,7 @@ fuzz_target!(|data: &[u8]| {
     let _ = TransferBody::parse(data);
     let _ = SwapEnvelope::parse(data);
     let _ = SwapBody::parse(data);
+    let _ = BurnEnvelope::parse(data);
+    let _ = BurnBody::parse(data);
     let _ = MintEnvelope::parse(data);
 });

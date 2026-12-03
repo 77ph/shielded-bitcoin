@@ -5,7 +5,7 @@
 
 use crate::Fr;
 use crate::JubjubAffine;
-use crate::envelope::{MintEnvelope, SwapEnvelope, TransferEnvelope};
+use crate::envelope::{BurnEnvelope, MintEnvelope, SwapEnvelope, TransferEnvelope};
 use crate::note::NoteCiphertext;
 use crate::recovery::CT_OUT_LEN;
 
@@ -22,6 +22,9 @@ pub enum EventKind {
     Mint,
     /// Swap extension envelope (`docs/SWAP.md`).
     Swap,
+    /// Burn envelope (`docs/BOUNDARY.md`, "Redeem"): a transfer whose
+    /// public `v_burn` leaves the pool, to be released by the vault.
+    Burn,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,6 +52,12 @@ pub struct AcceptedEvent {
     /// Opaque memo published next to the envelope (not covered by the proof;
     /// deployment extensions only, see docs/BOUNDARY.md).
     pub memo: Option<Vec<u8>>,
+    /// The event's public value: a mint's minted value (the carrier's vault
+    /// payment), a burn's `v_burn` (the proof's public input), zero for a
+    /// transfer or a swap. The slot statement's `v_pub`.
+    pub v_pub: u64,
+    /// A burn's release scriptPubKey (under its `h_body`); `None` otherwise.
+    pub burn_script: Option<Vec<u8>>,
 }
 
 impl AcceptedEvent {
@@ -78,6 +87,41 @@ impl AcceptedEvent {
             h_aux: vec![Fr::from(0u64); leaves.len()],
             leaves,
             memo: None,
+            v_pub: 0,
+            burn_script: None,
+        }
+    }
+
+    /// A burn envelope: a transfer whose statement also names the value
+    /// leaving the pool and, under `h_body`, the script it is released to.
+    pub fn from_burn(
+        height: u32,
+        tx_index: u32,
+        txid: [u8; 32],
+        env: &BurnEnvelope,
+        h_body: Fr,
+        first_position: u64,
+        leaves: Vec<Fr>,
+    ) -> Self {
+        let b = &env.body.base;
+        AcceptedEvent {
+            kind: EventKind::Burn,
+            height,
+            tx_index,
+            txid,
+            raw: env.to_bytes(),
+            h_body,
+            nullifiers: b.nullifiers.to_vec(),
+            outputs: (0..b.pk_eph.len())
+                .map(|j| (b.pk_eph[j], b.ct_note[j]))
+                .collect(),
+            ct_out: Some(b.ct_out),
+            first_position,
+            h_aux: vec![Fr::from(0u64); leaves.len()],
+            leaves,
+            memo: None,
+            v_pub: env.body.v_burn,
+            burn_script: Some(env.body.script_pubkey.clone()),
         }
     }
 
@@ -108,6 +152,8 @@ impl AcceptedEvent {
             h_aux: env.body.h_aux.to_vec(),
             leaves,
             memo: None,
+            v_pub: 0,
+            burn_script: None,
         }
     }
 
@@ -137,6 +183,8 @@ impl AcceptedEvent {
             h_aux: vec![Fr::from(0u64)],
             leaves: vec![leaf],
             memo: None,
+            v_pub: env.note.value,
+            burn_script: None,
         }
     }
 }

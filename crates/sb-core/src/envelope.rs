@@ -16,6 +16,9 @@ pub const VERSION: u8 = 1;
 pub const KIND_TRANSFER: u8 = 0x01;
 /// Swap extension envelope (`docs/SWAP.md` §4).
 pub const KIND_SWAP: u8 = 0x03;
+/// Burn envelope (`docs/BOUNDARY.md`, "Redeem"): a transfer whose public
+/// `v_burn` leaves the pool, with the release script under `h_body`.
+pub const KIND_BURN: u8 = 0x04;
 pub const HEADER_LEN: usize = 6;
 /// Inputs per transfer (profile §7).
 pub const N_IN: usize = 2;
@@ -26,6 +29,12 @@ pub const ENVELOPE_LEN: usize = BODY_LEN + PROOF_LEN;
 /// Swap body: the base body plus one `h_aux` per output.
 pub const SWAP_BODY_LEN: usize = BODY_LEN + N_OUT * 32;
 pub const SWAP_ENVELOPE_LEN: usize = SWAP_BODY_LEN + PROOF_LEN;
+/// The longest scriptPubKey a burn may name: P2WSH and P2TR are 34 bytes.
+pub const BURN_SCRIPT_MAX: usize = 34;
+/// Burn body: the base body ‖ `v_burn` (u64 LE) ‖ script length (1) ‖ the
+/// script, zero-padded to [`BURN_SCRIPT_MAX`].
+pub const BURN_BODY_LEN: usize = BODY_LEN + 8 + 1 + BURN_SCRIPT_MAX;
+pub const BURN_ENVELOPE_LEN: usize = BURN_BODY_LEN + PROOF_LEN;
 
 /// Prefix every candidate payload must start with.
 pub const CANDIDATE_PREFIX: [u8; 4] = [b'b', b't', b'c', VERSION];
@@ -50,6 +59,8 @@ pub enum ParseError {
     Field(&'static str, DecodeError),
     #[error("re-serialisation differs from the published bytes")]
     NonCanonical,
+    #[error("burn: release script of {0} bytes (1..=34 allowed)")]
+    BurnScript(usize),
 }
 
 /// The proof-excluded body (paper Table 3, fields 0–7).
@@ -505,6 +516,120 @@ mod tests {
 }
 
 // ---------------------------------------------------------------------------
+// Burn (kind 0x04, `docs/BOUNDARY.md` "Redeem"): the base body followed by
+// the value leaving the pool and the scriptPubKey it is to be released to.
+// Both are under `h_body`, so the proof binds them; the value is also the
+// statement's public `v_burn`, which the circuit's balance equation
+// `v_in = v_out + v_burn` consumes. Replay builds the statement from the
+// body, so the instance is the body's: a transfer or a swap is verified with
+// `v_burn = 0`, a burn with `body.v_burn`.
+// ---------------------------------------------------------------------------
+
+/// The body of a burn envelope.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct BurnBody {
+    pub base: TransferBody,
+    /// Satoshis leaving the pool: the proof's `v_in − v_out`.
+    pub v_burn: u64,
+    /// The scriptPubKey the vault releases `v_burn` to (1..=34 bytes).
+    pub script_pubkey: Vec<u8>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct BurnEnvelope {
+    pub body: BurnBody,
+    pub proof: [u8; PROOF_LEN],
+}
+
+impl BurnBody {
+    /// The body bytes; the script is length-prefixed and zero-padded to
+    /// [`BURN_SCRIPT_MAX`] so that the body has one length. A script
+    /// outside `1..=BURN_SCRIPT_MAX` is a caller's error (the builder
+    /// refuses it before this is reached).
+    pub fn to_bytes(&self) -> Vec<u8> {
+        debug_assert!((1..=BURN_SCRIPT_MAX).contains(&self.script_pubkey.len()));
+        let mut out = self.base.to_bytes_with_kind(KIND_BURN);
+        out.extend_from_slice(&self.v_burn.to_le_bytes());
+        out.push(self.script_pubkey.len() as u8);
+        out.extend_from_slice(&self.script_pubkey);
+        out.resize(BURN_BODY_LEN, 0);
+        out
+    }
+
+    /// Strict parse of exactly one body: the base fields under kind
+    /// `0x04`, the value, a script of 1..=34 bytes and zero padding.
+    pub fn parse(bytes: &[u8]) -> Result<Self, ParseError> {
+        let mut r = Reader { b: bytes, pos: 0 };
+        let base = TransferBody::parse_prefix_kind(&mut r, KIND_BURN)?;
+        let v_burn = u64::from_le_bytes(r.take(8)?.try_into().unwrap());
+        let len = r.u8()? as usize;
+        if len == 0 || len > BURN_SCRIPT_MAX {
+            return Err(ParseError::BurnScript(len));
+        }
+        let script_pubkey = r.take(len)?.to_vec();
+        if r.take(BURN_SCRIPT_MAX - len)?.iter().any(|b| *b != 0) {
+            return Err(ParseError::NonCanonical);
+        }
+        if r.pos != bytes.len() {
+            return Err(ParseError::Length {
+                got: bytes.len(),
+                expected: r.pos,
+            });
+        }
+        Ok(BurnBody {
+            base,
+            v_burn,
+            script_pubkey,
+        })
+    }
+
+    /// `h_body` over the whole body: the value and the script are bound.
+    pub fn h_body(&self, const_salt: &[u8; 32]) -> Fr {
+        h_body(const_salt, &self.to_bytes())
+    }
+}
+
+impl BurnEnvelope {
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = self.body.to_bytes();
+        out.extend_from_slice(&self.proof);
+        out
+    }
+
+    /// Strict parse: exact length and byte-for-byte re-serialisation.
+    pub fn parse(bytes: &[u8]) -> Result<Self, ParseError> {
+        if bytes.len() != BURN_ENVELOPE_LEN {
+            if bytes.len() >= HEADER_LEN {
+                let mut r = Reader {
+                    b: &bytes[..HEADER_LEN],
+                    pos: 0,
+                };
+                let _ =
+                    TransferBody::parse_prefix_kind(&mut r, KIND_BURN).map_err(|e| match e {
+                        ParseError::Length { .. } => ParseError::Length {
+                            got: bytes.len(),
+                            expected: BURN_ENVELOPE_LEN,
+                        },
+                        other => other,
+                    })?;
+            }
+            return Err(ParseError::Length {
+                got: bytes.len(),
+                expected: BURN_ENVELOPE_LEN,
+            });
+        }
+        let body = BurnBody::parse(&bytes[..BURN_BODY_LEN])?;
+        let mut proof = [0u8; PROOF_LEN];
+        proof.copy_from_slice(&bytes[BURN_BODY_LEN..]);
+        let env = BurnEnvelope { body, proof };
+        if env.to_bytes() != bytes {
+            return Err(ParseError::NonCanonical);
+        }
+        Ok(env)
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Development boundary: mint envelope (kind 0x02). NOT part of the paper's
 // transfer layer (§22.3): a deployment extension that lets value enter a
 // test deployment through a custodial vault. See docs/BOUNDARY.md.
@@ -592,6 +717,7 @@ pub enum Envelope {
     Transfer(TransferEnvelope),
     Mint(MintEnvelope),
     Swap(SwapEnvelope),
+    Burn(BurnEnvelope),
 }
 
 /// Dispatch on the kind byte (index 4) after the magic and version.
@@ -612,6 +738,7 @@ pub fn parse_envelope(bytes: &[u8]) -> Result<Envelope, ParseError> {
         KIND_TRANSFER => Ok(Envelope::Transfer(TransferEnvelope::parse(bytes)?)),
         KIND_MINT => Ok(Envelope::Mint(MintEnvelope::parse(bytes)?)),
         KIND_SWAP => Ok(Envelope::Swap(SwapEnvelope::parse(bytes)?)),
+        KIND_BURN => Ok(Envelope::Burn(BurnEnvelope::parse(bytes)?)),
         k => Err(ParseError::Kind(k)),
     }
 }

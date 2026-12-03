@@ -99,8 +99,13 @@ fn chain_with_history(
     chain
 }
 
+/// The state as JSON without the vault ledger: a light source hands over
+/// the carriers alone, so a light state's ledger is partial and empty where
+/// a full replay's holds the vault's outputs.
 fn state_json(idx: &Indexer) -> String {
-    idx.state.to_json()
+    let mut v: serde_json::Value = serde_json::from_str(&idx.state.to_json()).unwrap();
+    v.as_object_mut().unwrap().remove("vault");
+    v.to_string()
 }
 
 #[test]
@@ -133,6 +138,12 @@ fn light_replay_equals_full_replay_and_every_check_fires() {
         let r = idx.sync(&light).unwrap();
         assert_eq!((r.accepted, r.rejected), (2, 1));
         assert_eq!(state_json(&idx), state_json(&full));
+        assert!(idx.state.vault.partial && idx.state.vault.outputs.is_empty());
+        assert!(!full.state.vault.partial && full.state.vault.unspent() == 5000);
+        assert!(
+            idx.state.backing(14).halt().is_some(),
+            "a light state backs nothing"
+        );
         // the fake claims no roots, so nothing to compare
         assert_eq!(
             light

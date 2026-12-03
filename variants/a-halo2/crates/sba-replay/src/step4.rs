@@ -375,6 +375,7 @@ pub(crate) mod tests_support {
                 pk_eph: t.body.pk_eph,
                 ct_note: t.body.ct_note,
                 h_body: t.body.h_body(&w.deployment.const_salt),
+                v_burn: 0,
             };
             caps.push(capture(&halo_params, &vk, &st.to_field_elements(), &t.proof, &[]).unwrap());
             transfers.push((st, t.proof.clone()));

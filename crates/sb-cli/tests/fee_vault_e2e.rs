@@ -531,8 +531,8 @@ fn fee_vault_end_to_end() {
     ]);
     assert!(wd.contains("published by the fee vault"), "{wd}");
     let (fee2, left2) = charged(&wd);
-    // the estimate assumes a 46-byte memo (a P2TR payout script); bob's
-    // P2WPKH memo is 12 bytes shorter
+    // a burn envelope is 43 bytes longer than a transfer's; the estimate is
+    // for exactly that carrier
     assert!(fee2 > fee1 && fee2 <= est_withdraw, "{wd}");
     assert_eq!(left2, left1 - fee2);
     let wd_label = outbox_label(&wd);

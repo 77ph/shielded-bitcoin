@@ -177,7 +177,7 @@ estimates below stand as what was expected of them:
    the family: the indexed nullifier tree and the root tree with
    `PH_A`, the statement digest, the slot rules. Rows [estimate from
    `REPLAY-PROOF.md` §6: ≈ 217 000 R1CS constraints per slot, almost
-   all Poseidon, and the transfer circuit's ratio of 84 362 constraints
+   all Poseidon, and the transfer circuit's ratio of 84 427 constraints
    to 2^14 rows]: ≈ 40 000 rows per slot, k = 19 for 16 slots; proving
    time on the laptop of the order of a minute per fragment, memory of
    the order of 10 GB [estimate: the k = 14 transfer takes 2 s and
@@ -325,7 +325,12 @@ recomputed from the statement's 17 values as the native verifier does
 17 more multiplications by pinned constants, so the statement itself is
 a public input and not an opaque point. Public inputs (221): the
 statement, the proof's scalars and the challenges in transcript order,
-the 93 multiplication scalars, and `G`. What it proves: these proof
+the 93 multiplication scalars, and `G`. [Since a-0.5, 3 December 2026,
+the statement has 18 values (`v_burn`, `PROFILE-A.md` §8.1): the
+instance commitment takes 18 multiplications and `T_q` exposes 222
+public inputs, 289 with the key's commitments and the base bit
+(`verifier.rs`, `keys_as_inputs_and_the_base_bit`). The counts below
+are the a-0.3 measurements, one less each.] What it proves: these proof
 bytes and this statement bind these challenges, and with these scalars
 the group equation holds; the field side (that the scalars are the
 right functions of the challenges and evaluations) is the `Fp`
@@ -639,7 +644,8 @@ their instance commitments and, through the step, by `D`).
 
 **A proven step** (the wire format the light client reads; built,
 `variants/a-halo2/crates/sba-replay/src/wire.rs`, 10 November): the height,
-the slots in replay order (16 elements each, an empty slot all zeros),
+the slots in replay order (17 elements each since 3 December 2026, 16
+before: the public value `v_pub` was added; an empty slot all zeros),
 the state opening after, `T_q`'s public inputs and proof, `T_p`'s
 first-column public inputs and proof — a versioned byte string, read
 back and decided. The transfer proofs' claims are not shipped: each
@@ -892,9 +898,11 @@ for the light client's own copy of the statements.
   the CLI reads; the trees are what the proof opens), and the
   checkpoints extended so that a reorganisation rolls the trees back
   as it rolls the set back.
-* **Slot.** The paper's 18 elements become the family's 16: `h_anchor`,
+* **Slot.** The paper's 19 elements become the family's 17: `h_anchor`,
   `r_anchor`, 2 nullifiers, 2 × (`pk_eph` as two coordinates, `ct_note`
-  as its 3 elements), `h_body`, the kind — with no `h_aux` (the
+  as its 3 elements), `h_body`, the public value `v_pub` (a mint's value,
+  a burn's `v_burn`, zero for a transfer; since 3 December 2026), the
+  kind — with no `h_aux` (the
   family's leaf is `note_leaf(const_salt, h_body, j, pk_eph, ct)`,
   `sba-core/src/note.rs`, which the circuit recomputes with the
   Poseidon chip). The transfer statement's `const_salt` and arities are
@@ -941,10 +949,12 @@ for the light client's own copy of the statements.
   Then into the step (`step3.rs`, **done the same day** [measured]):
   `T_p` = the `p` group side of `T_q`, the field side of the block's
   transfer proof, and the relation over the block's batch witness with
-  each transfer slot's `r_anchor`, nullifiers, keys, ciphertexts and
-  `h_body` bound to the statement `T_q` exposed for its proof
-  (`h_anchor` and the kind are the slot's own, the kind fixed to a
-  transfer for a linked slot; a mint has no proof and no link). The
+  each transfer slot's `r_anchor`, nullifiers, keys, ciphertexts,
+  `h_body` and (since 3 December 2026) `v_pub`, bound to the statement's
+  `v_burn`, bound to the statement `T_q` exposed for its proof — 15
+  pairs (`h_anchor` and the kind are the slot's own, the kind fixed to a
+  transfer for a linked slot, which a burn is; a mint has no proof and
+  no link, its `v_pub` taken as published like the mint itself). The
   block is the indexer's own: its test world (now `sba_indexer::testing`)
   replays a mint, then a transfer and a mint, and the second block's
   witness and transfer proof go in. 646 public inputs, **k = 17** still
@@ -1505,6 +1515,14 @@ as it was; this section and its implementation go to the next batch.
 
 ## 6. Changelog
 
+* **v0.15** (3 December 2026) — the slot's public value (17 elements;
+  §3.4, §3.7, §3.8): a transfer slot's `v_pub` is the fifteenth pair of
+  the link, bound to the proof's `v_burn`; a mint's is its value; the
+  digest chain pads its last chunk (17 n is not a multiple of 8). The
+  burn's statement and gate: `PROFILE-A.md` v0.5. The transfer statement's
+  18 values make `T_q`'s instance 222 (289 with the keys and the base
+  bit; §3.3); the measured counts in the text stay those of a-0.3. A new
+  key set.
 * **v0.14** (24 November 2026) — the chain's circuits carry the keys:
   each hashes the key points it verifies the other's proof under and
   ends its instance with the hash and the other circuit's, copied,

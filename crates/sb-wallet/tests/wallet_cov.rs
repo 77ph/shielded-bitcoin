@@ -1,5 +1,5 @@
 //! Wallet, scan and payout branches that the chain flows do not reach:
-//! file corruption, rescans, external spends, input selection, memo cases.
+//! file corruption, rescans, external spends, input selection.
 
 use rand::SeedableRng;
 use rand_chacha::ChaCha20Rng;
@@ -7,15 +7,12 @@ use rand_chacha::ChaCha20Rng;
 use ark_ff::UniformRand;
 use sb_core::address::{Network, PaymentAddress};
 use sb_core::envelope::{TransferBody, TransferEnvelope, bytes_to_fr_253};
-use sb_core::event::{AcceptedEvent, txid_hex};
+use sb_core::event::AcceptedEvent;
 use sb_core::keys::{Seed, WalletKeys};
 use sb_core::note::{NotePlaintext, encrypt_note, note_leaf, nullifier};
 use sb_core::recovery::{RecoveryEntry, binding_digest, encrypt_recovery};
 use sb_primitives::Fr;
-use sb_wallet::{
-    NoteRecord, Wallet, WalletError, build_payout_memo, build_unbound_payout_memo, payout_rseed,
-    scan_incoming, scan_outgoing,
-};
+use sb_wallet::{NoteRecord, Wallet, WalletError, scan_incoming, scan_outgoing};
 
 const SALT: [u8; 32] = [9u8; 32];
 
@@ -329,119 +326,4 @@ fn input_selection_branches() {
         })
     ));
     assert!(format!("{}", WalletError::NeedsConsolidation).contains("consolidate"));
-}
-
-#[test]
-fn pending_payout_branches() {
-    let mut rng = ChaCha20Rng::from_seed([3u8; 32]);
-    let op = WalletKeys::from_seed(&Seed([8u8; 32]));
-    let (_, o) = op.ivk.find_address(0);
-    let payer = WalletKeys::from_seed(&Seed([9u8; 32]));
-    let (_, p) = payer.ivk.find_address(0);
-    let salt_fe = bytes_to_fr_253(&SALT);
-    let mut w = Wallet::from_seed(Seed([8u8; 32]), Network::Regtest, "cov");
-    let nonce = [5u8; 32];
-    let good = build_payout_memo(5, &nonce, &[0x51]);
-    let big = build_payout_memo(11, &nonce, &[0x51]);
-    let zero = build_payout_memo(0, &nonce, &[0x51]);
-    // the destination rewritten after the note was built for `good`
-    let rewritten = build_payout_memo(5, &nonce, &[0x52]);
-    let v1 = build_unbound_payout_memo(5, &[0x51]);
-    let bound = |m: &[u8]| [Some(payout_rseed(m)), None];
-    let outs = [(o, 10), (p, 1)];
-    let events = vec![
-        transfer_event_seeded(
-            &payer,
-            outs,
-            bound(&good),
-            [Fr::from(1u64), Fr::from(2u64)],
-            1,
-            0,
-            Some(good.clone()),
-            &mut rng,
-        ),
-        transfer_event(
-            &payer,
-            outs,
-            [Fr::from(3u64), Fr::from(4u64)],
-            2,
-            2,
-            None,
-            &mut rng,
-        ),
-        transfer_event(
-            &payer,
-            outs,
-            [Fr::from(5u64), Fr::from(6u64)],
-            3,
-            4,
-            Some(b"garbage".to_vec()),
-            &mut rng,
-        ),
-        transfer_event_seeded(
-            &payer,
-            outs,
-            bound(&big),
-            [Fr::from(7u64), Fr::from(8u64)],
-            4,
-            6,
-            Some(big),
-            &mut rng,
-        ),
-        transfer_event_seeded(
-            &payer,
-            outs,
-            bound(&zero),
-            [Fr::from(9u64), Fr::from(10u64)],
-            5,
-            8,
-            Some(zero),
-            &mut rng,
-        ),
-        transfer_event_seeded(
-            &payer,
-            outs,
-            bound(&good),
-            [Fr::from(11u64), Fr::from(12u64)],
-            6,
-            10,
-            Some(rewritten),
-            &mut rng,
-        ),
-        transfer_event(
-            &payer,
-            outs,
-            [Fr::from(13u64), Fr::from(14u64)],
-            7,
-            12,
-            Some(v1),
-            &mut rng,
-        ),
-    ];
-    w.scan(&salt_fe, &events, &Default::default()).unwrap();
-    assert_eq!(w.notes.len(), 7);
-    // only the first request is payable: no memo, bad memo, too large, zero,
-    // rewritten and unbound are skipped
-    let pending = w.pending_payouts(&events, 1_000, 1);
-    assert_eq!(pending.len(), 1);
-    assert_eq!(pending[0].request.amount, 5);
-    assert_eq!(pending[0].request.script_pubkey, [0x51]);
-    // the four that ask wrongly are shown as refused, the others not at all
-    let refused = w.refused_payouts(&events);
-    assert_eq!(refused.len(), 4);
-    assert!(refused.iter().any(|r| r.reason.contains("more than")));
-    assert!(refused.iter().any(|r| r.reason.contains("nothing")));
-    assert!(refused.iter().any(|r| r.reason.contains("rewritten")));
-    assert!(refused.iter().any(|r| r.reason.contains("version 1")));
-    // not before the note is k_min blocks below the tip
-    let h = pending[0].note.height;
-    assert!(w.pending_payouts(&events, h, 1).is_empty());
-    assert!(w.pending_payouts(&events, h + 5, 6).is_empty());
-    assert_eq!(w.pending_payouts(&events, h + 1, 1).len(), 1);
-    assert_eq!(w.pending_payouts(&events, h + 6, 6).len(), 1);
-    // a note whose creating event is unknown is skipped too
-    w.notes.push(record(99, 7, &txid_hex(&[0xaa; 32])));
-    assert_eq!(w.pending_payouts(&events, 1_000, 1).len(), 1);
-    w.record_payout(&pending[0].note, &pending[0].request, None);
-    assert!(w.pending_payouts(&events, 1_000, 1).is_empty());
 }

@@ -174,6 +174,8 @@ mod tests {
             first_position: 100,
             leaves,
             memo: None,
+            v_pub: 0,
+            burn_script: None,
         };
         assert_eq!(scan_incoming(&keys.ivk, &salt, &event).len(), 2);
         assert_eq!(scan_outgoing(&keys.ovk, &salt, &event).unwrap().len(), 2);

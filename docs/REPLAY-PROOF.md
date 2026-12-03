@@ -171,17 +171,24 @@ but `sb ceremony` builds keys for the base and swap circuits only; a
 deployment's `batch` section accepts a ceremony's key files, and today
 `profile-new --batch-insecure <n>` pins an insecure setup). Public
 inputs: `digest(S_prev)`, `digest(S_next)`, and `D = PH(T_BATCH, st_1 …
-st_n)` over the `n` statements (a statement is 18 field elements:
+st_n)` over the `n` statements (a statement is 19 field elements:
 `h_anchor`, `r_anchor`, the two nullifiers, per output `pk_eph` and the
-ciphertext, `h_body`, the two `h_aux`, and a kind element that is 0 for
-a transfer, 1 for a mint and 2 for a swap; a slot left empty is the
-all-zero statement, which the circuit enforces and skips). The kind is
-enforced, not only committed: a mint's statement has no nullifiers, one
-output and the second output's fields zero; only a swap's outputs may
-carry a non-zero `h_aux`; and the indexer's slot kinds come from the
-envelope kinds it replayed, so a block's slots cannot be relabelled
-(a transfer presented as a mint would skip its nullifier insertions, a
-swap as a transfer would hide its locks). Witness: the state opening, the statements
+ciphertext, `h_body`, the two `h_aux`, a kind element that is 0 for
+a transfer, 1 for a mint and 2 for a swap, and the slot's **public
+value** `v_pub`: a mint's value, a burn's `v_burn`, zero otherwise; a
+slot left empty is the all-zero statement, which the circuit enforces
+and skips). The kind is enforced, not only committed: a mint's
+statement has no nullifiers, one output and the second output's fields
+zero; only a swap's outputs may carry a non-zero `h_aux` and a swap's
+`v_pub` is zero; and the indexer's slot kinds come from the envelope
+kinds it replayed, so a block's slots cannot be relabelled (a transfer
+presented as a mint would skip its nullifier insertions, a swap as a
+transfer would hide its locks). The public value binds the supply: a
+proof-carrying slot's `v_pub` is the `v_burn` its transfer proof is
+verified under (the client verifies a `transfer` slot with `v_burn = 0`
+and a `burn` slot, `v_pub ≠ 0`, with `v_burn = v_pub`), and a mint's is
+its minted value, so a client that applies the statements knows
+`M − B` of `BOUNDARY.md` ("Supply") as a full replayer does. Witness: the state opening, the statements
 and every path. Constraints per slot (`crates/sb-circuit/src/batch.rs`,
 **measured**):
 
@@ -279,7 +286,7 @@ replace Groth16 for `T` and leave the transfer proofs on a different
 curve, verified non-natively again.
 
 **Measured** (`experiments/twochain`, arkworks' pairing gadgets):
-verifying one BLS12-377 Groth16 proof with 17 public inputs inside a
+verifying one BLS12-377 Groth16 proof with 18 public inputs inside a
 BW6-761 circuit costs **154 649 constraints**, 75 003 of them the
 verifier itself (pairings and the input combination), the rest the
 allocation of the key, the proof and the inputs as witnesses (a key
@@ -324,8 +331,9 @@ indexer (`sb prove-batches`) rebuilds the trees as they were before each
 replayed block from its history, builds the fragments, proves them and
 writes, per block, a **proven block**: the block hash, the opening of
 the state after it, and per fragment the three public inputs, the `T`
-proof, the opening it ends in and the slots: each a statement (18
-elements), its kind, the carrier txid, the envelope's own proof (none for
+proof, the opening it ends in and the slots: each a statement (19
+elements), its kind (`transfer`, `mint`, `swap` or `burn`), the carrier
+txid, the envelope's own proof (none for
 a mint) and `ct_out` (for the sender's recovery, not bound by the
 batch). A block without carriers is written without a proof. `sb serve`
 publishes them at `GET /batches/<height>`.
@@ -385,7 +393,10 @@ replay, with no envelope bytes kept.
 * Q2 (§3): the list's completeness, trusted to the indexer or checked
   against full blocks; and, sharper, the **backing of every mint** in
   the list (§3), which only a full replayer verifies: a proof client
-  takes the creation of value on the indexer's word.
+  takes the creation of value on the indexer's word. The other side of
+  the supply it does not: a burn's `v_burn` is the slot's public value
+  under the transfer proof (§4.2), so the client's `M − B` is exact for
+  the mints it was given.
 * Batch boundaries and the batch size are the indexer's; a client that
   wants a proof for an arbitrary height needs the indexer to close a
   batch there.
@@ -414,7 +425,7 @@ replay, with no envelope bytes kept.
    end-to-end test; a signet run.
 4. Appendix experiment (done, `experiments/twochain`): the constraint
    count of one in-circuit Groth16 verification of a BLS12-377 proof
-   with 17 public inputs inside a BW6-761 circuit, with arkworks'
+   with 18 public inputs inside a BW6-761 circuit, with arkworks'
    pairing gadgets, to measure the one native recursion level of §4.4.
 5. (If the numbers call for it) SnarkPack aggregation.
 
@@ -430,7 +441,7 @@ replay, with no envelope bytes kept.
   progress, a leaf at the wrong position and a block closed without its
   root append each leave the constraints unsatisfied.
 * **Two-chain** (`experiments/twochain`): 154 649 BW6-761 constraints to
-  verify one BLS12-377 Groth16 proof with 17 public inputs in-circuit
+  verify one BLS12-377 Groth16 proof with 18 public inputs in-circuit
   (75 003 for the verifier gadget), satisfied; outer setup 8.8 s, proof
   10.7 s, verification 12.6 ms, 2.2 GB peak. The same for BLS12-381
   inside BW6-767: 169 580 constraints (74 741), satisfied, and no
@@ -467,6 +478,10 @@ replay, with no envelope bytes kept.
 
 ## 7. Changelog
 
+* **v0.8** (3 December 2026) — the slot's public value `v_pub` (19
+  elements): a mint's value, a burn's `v_burn` bound to the transfer
+  proof's 18th input, zero for a transfer and enforced zero for a swap;
+  the `burn` slot kind on the client (§4.2, §4.5, §4.6).
 * **v0.7** — reorganisations on the proof client's side exercised end
   to end: the prover re-proves from the first block whose hash
   changed and removes files above the tip, the server serves a proven

@@ -317,6 +317,7 @@ mod split_tests {
             statement: Some(st.clone()),
             witness: Some(w),
             negate_g_d: false,
+            v_burn_raw: None,
         };
         let instance = st.to_field_elements();
         let mut tr = SplitWrite::init(vec![]);

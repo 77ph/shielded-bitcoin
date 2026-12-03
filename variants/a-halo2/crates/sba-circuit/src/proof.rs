@@ -85,6 +85,7 @@ impl TransferParams {
             statement: Some(statement.clone()),
             witness: Some(witness.clone()),
             negate_g_d: false,
+            v_burn_raw: None,
         };
         let instance = statement.to_field_elements();
         let mut transcript = PoseidonWrite::init(vec![]);

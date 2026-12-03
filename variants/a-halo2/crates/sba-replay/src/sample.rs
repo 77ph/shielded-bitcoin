@@ -100,6 +100,7 @@ pub fn sample() -> (TransferStatement, TransferWitness) {
         pk_eph: [e0, e1],
         ct_note: [c0, c1],
         h_body: body.h_body(&salt_bytes),
+        v_burn: 0,
     };
     let w = TransferWitness {
         sk_spend: alice.sk_spend,

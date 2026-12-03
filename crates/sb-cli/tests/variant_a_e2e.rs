@@ -281,8 +281,9 @@ fn cycle(carrier: &str, tag: &str, full: bool) {
     let status = cli.ok(&["status"]);
     assert!(status.contains("accepted 3, rejected 0"), "{status}");
     // the development boundary's exit: bob withdraws 600 to alice's funding
-    // address (dust and a foreign-network address refused first); the
-    // operator finds the request next to the envelope and pays it
+    // address (dust and a foreign-network address refused first): a burn,
+    // whose value and script the operator reads from the replay state and
+    // pays; nothing reaches the operator's notes
     cli.fails(
         &[
             "withdraw",
@@ -317,6 +318,9 @@ fn cycle(carrier: &str, tag: &str, full: bool) {
         &alice_funding,
     ]);
     assert!(w.contains("operator pays"), "{w}");
+    // the payout's fee comes out of the vault: the operator funds it beyond
+    // the pool's value (docs/BOUNDARY.md, "Supply")
+    shared.fund(&script_of(&op_funding), 100_000);
     mine(3);
     cli.ok(&["sync"]);
     assert_eq!(balance(&cli.ok(&["scan", "--name", "bob"])), 900);
@@ -335,7 +339,15 @@ fn cycle(carrier: &str, tag: &str, full: bool) {
         cli.ok(&["payouts", "--name", "operator"])
             .contains("0 pending")
     );
-    assert_eq!(balance(&cli.ok(&["scan", "--name", "operator"])), 1100);
+    assert_eq!(balance(&cli.ok(&["scan", "--name", "operator"])), 500);
+    // replay saw the release and the change back to the vault: still backed
+    cli.ok(&["sync"]);
+    let status = cli.ok(&["status"]);
+    assert!(status.contains(": backed"), "{status}");
+    assert!(
+        status.contains("supply: minted 5000 sat, burned 600 sat, in the pool 4400 sat"),
+        "{status}"
+    );
     if !full {
         return;
     }
@@ -368,7 +380,7 @@ fn cycle(carrier: &str, tag: &str, full: bool) {
     mine(3);
     cli.ok(&["sync"]);
     assert_eq!(balance(&cli.ok(&["scan", "--name", "bob"])), 800);
-    assert_eq!(balance(&cli.ok(&["scan", "--name", "operator"])), 1200);
+    assert_eq!(balance(&cli.ok(&["scan", "--name", "operator"])), 600);
     // an unpublished transfer leaves a lock that unlock releases
     let out = cli.ok(&[
         "send",
@@ -567,14 +579,35 @@ fn cycle(carrier: &str, tag: &str, full: bool) {
             assert!(synced.contains("bare light sync"), "{synced}");
         }
         let a = light.ok(&["status"]);
+        // the vault ledger is a full replay's alone: a light source hands over
+        // the carriers, and the light state says so
+        let but_vault = |s: &str| -> Vec<String> {
+            s.lines()
+                .skip(1)
+                .filter(|l| !l.starts_with("vault:"))
+                .map(str::to_string)
+                .collect()
+        };
+        assert!(a.contains("vault: 0 sat") && a.contains("partial"), "{a}");
         assert_eq!(
-            a.lines().skip(1).collect::<Vec<_>>(),
-            full_status.lines().skip(1).collect::<Vec<_>>(),
+            but_vault(&a),
+            but_vault(&full_status),
             "light replay differs from full replay for {spec}"
         );
+        // the state files agree but for the vault ledger: the light one is
+        // marked partial, the full one holds the vault's outputs
         let state_full = std::fs::read_to_string(dir.join("state-a-e2e.json")).unwrap();
         let state_light = std::fs::read_to_string(light_dir.join("state-a-e2e.json")).unwrap();
-        assert_eq!(state_full, state_light);
+        let without_vault = |s: &str| -> (serde_json::Value, serde_json::Value) {
+            let mut v: serde_json::Value = serde_json::from_str(s).unwrap();
+            let vault = v.as_object_mut().unwrap().remove("vault").unwrap();
+            (v, vault)
+        };
+        let (full, full_vault) = without_vault(&state_full);
+        let (light, light_vault) = without_vault(&state_light);
+        assert_eq!(full, light);
+        assert_eq!(light_vault["partial"], serde_json::Value::Bool(true));
+        assert!(!full_vault["outputs"].as_array().unwrap().is_empty());
     }
     let tip: serde_json::Value = ureq::get(&format!("{api_url}/tip"))
         .call()

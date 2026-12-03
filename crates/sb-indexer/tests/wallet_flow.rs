@@ -1,6 +1,8 @@
 //! Mint → private payment → change, through the stateful wallet, with
 //! persistence and a reorganisation-triggered rescan.
 
+use std::collections::HashSet;
+
 use ark_ff::UniformRand;
 use bitcoin::ScriptBuf;
 use rand::SeedableRng;
@@ -9,13 +11,14 @@ use rand_chacha::ChaCha20Rng;
 use sb_circuit::{TransferParams, TransferVerifier, vk_sha256};
 use sb_core::address::Network;
 use sb_core::envelope::MintEnvelope;
+use sb_core::event::EventKind;
 use sb_core::keys::Seed;
 use sb_core::note::NotePlaintext;
-use sb_indexer::chain::mock::{MockChain, carrier_tx, carrier_tx_with_memo, mint_tx};
+use sb_indexer::chain::mock::{MockChain, carrier_tx, mint_tx};
 use sb_indexer::deployment::DevBoundary;
 use sb_indexer::{Deployment, Indexer, ReplayState, Setup};
 use sb_primitives::Fr;
-use sb_wallet::{K_WALLET, Wallet, WalletError, anchor_for, new_payout_memo};
+use sb_wallet::{K_WALLET, PaidPayout, Wallet, WalletError, anchor_for};
 
 const ACTIVATION: u32 = 1000;
 
@@ -52,7 +55,6 @@ fn mint_pay_change_persist_reorg() {
     let mut alice = Wallet::from_seed(Seed([1u8; 32]), Network::Regtest, "mock-boundary");
     let mut bob = Wallet::from_seed(Seed([2u8; 32]), Network::Regtest, "mock-boundary");
     let mut operator = Wallet::from_seed(Seed([9u8; 32]), Network::Regtest, "mock-boundary");
-    let operator_addr = operator.default_address();
     let alice_addr = alice.default_address();
     let (_, bob_addr) = bob.new_address();
 
@@ -267,7 +269,7 @@ fn mint_pay_change_persist_reorg() {
     assert_eq!((alice.balance(), bob.balance()), (1000, 0));
     assert_eq!(idx.state.tree.size(), 5);
 
-    // Withdraw: Alice pays 250 to the operator with a payout memo naming a script.
+    // Redeem: Alice burns 250 to a script; the operator pays it from the vault.
     for _ in 0..2 {
         chain.push_block(vec![]);
     }
@@ -275,72 +277,209 @@ fn mint_pay_change_persist_reorg() {
     let tip = idx.state.last_height().unwrap();
     let h_anchor = anchor_for(tip, K_WALLET);
     let size = idx.state.size_at(h_anchor).unwrap();
-    let (memo, rseed) = new_payout_memo(
-        250,
-        &[
-            0x00, 0x14, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7,
-        ],
-        &mut rng,
-    );
+    let script = [
+        0x00, 0x14, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7,
+    ];
     let wd = alice
-        .build_send_seeded(
+        .build_withdraw(
             &params,
             &deployment.const_salt,
             &idx.state.tree,
             h_anchor,
             size,
-            operator_addr,
             250,
-            Some(rseed),
+            &script,
             &mut rng,
         )
         .unwrap();
-    chain.push_block(vec![carrier_tx_with_memo(
-        &wd.envelope.to_bytes(),
-        &memo,
-        6,
-    )]);
+    assert_eq!(wd.statement.v_burn, 250);
+    // the body is under the proof: a zero burn is refused before the proof
+    // is looked at, and a redirected script or a changed value is another
+    // statement, which the proof does not satisfy
+    let mut zero = wd.envelope.clone();
+    zero.body.v_burn = 0;
+    let mut redirected = wd.envelope.clone();
+    redirected.body.script_pubkey[2] ^= 1;
+    let mut more = wd.envelope.clone();
+    more.body.v_burn += 1;
+    chain.push_block(vec![
+        carrier_tx(&zero.to_bytes(), 10),
+        carrier_tx(&redirected.to_bytes(), 11),
+        carrier_tx(&more.to_bytes(), 12),
+        carrier_tx(&wd.envelope.to_bytes(), 6),
+    ]);
     let r = idx.sync(&chain).unwrap();
     assert_eq!(
         (r.accepted, r.rejected),
-        (1, 0),
+        (1, 3),
         "{:?}",
         idx.state.rejections
     );
-    assert_eq!(
-        idx.state.events.last().unwrap().memo.as_deref(),
-        Some(&memo[..])
+    let reasons: Vec<&str> = idx
+        .state
+        .rejections
+        .iter()
+        .rev()
+        .take(3)
+        .rev()
+        .map(|r| r.reason.as_str())
+        .collect();
+    assert!(
+        reasons[0].contains("nothing leaves the pool"),
+        "{reasons:?}"
     );
+    assert!(reasons[1].contains("proof does not verify"), "{reasons:?}");
+    assert!(reasons[2].contains("proof does not verify"), "{reasons:?}");
+    let burn = idx.state.events.last().unwrap();
+    assert_eq!(burn.kind, EventKind::Burn);
+    assert_eq!(
+        (burn.v_pub, burn.burn_script.as_deref()),
+        (250, Some(&script[..]))
+    );
+    let supply = idx.state.supply();
+    assert_eq!(
+        (supply.minted, supply.burned, supply.net()),
+        (1000, 250, 750)
+    );
+    let burn_h_body = burn.h_body;
     operator
         .scan(&salt, &idx.state.events, &idx.state.nullifiers)
         .unwrap();
-    assert_eq!(operator.balance(), 250);
-    // not before the carrier's block is k_min deep
+    assert_eq!(operator.balance(), 0, "a burn pays the operator no note");
+    // the vault ledger (docs/BOUNDARY.md, "Supply"): both mint carriers paid
+    // the vault (the refused mint's payment is a funding like any other),
+    // nothing spent; the pool is backed
     let tip = idx.state.last_height().unwrap();
+    let backing = idx.state.backing(tip);
+    assert_eq!(
+        (
+            backing.vault,
+            backing.supply,
+            backing.breaches,
+            backing.overdue,
+            backing.partial
+        ),
+        (1499, 750, 0, 0, false)
+    );
+    assert!(backing.backed() && backing.halt().is_none());
+    assert_eq!(idx.state.vault.unspent_count(), 2);
+    assert_eq!(idx.state.pending_burns().len(), 1);
+    // not before the carrier's block is k_min deep
+    let none = HashSet::new();
     assert!(
         operator
-            .pending_payouts(&idx.state.events, tip, 1)
+            .pending_payouts(&idx.state.events, &none, tip, 1)
             .is_empty()
     );
-    let pending = operator.pending_payouts(&idx.state.events, tip + 1, 1);
+    let pending = operator.pending_payouts(&idx.state.events, &none, tip + 1, 1);
     assert_eq!(pending.len(), 1);
-    assert_eq!(pending[0].request.amount, 250);
-    assert_eq!(pending[0].request.script_pubkey[1], 0x14);
-    operator.record_payout(
-        &pending[0].note,
-        &pending[0].request,
-        Some("deadbeef".into()),
+    assert_eq!(
+        (pending[0].amount, pending[0].script_pubkey[1]),
+        (250, 0x14)
     );
+    // the operator pays from the vault: the mint's 1000-sat output, 250 to
+    // the burn's script, 700 back to the vault, 50 to the miner — a release
+    let mint_txid = mint_tx(&mint.to_bytes(), &vault, 1000, 1).compute_txid();
+    let release = spend(
+        vec![(mint_txid, 0)],
+        vec![
+            (ScriptBuf::from_bytes(script.to_vec()), 250),
+            (vault.clone(), 700),
+        ],
+    );
+    let release_txid = release.compute_txid();
+    chain.push_block(vec![release]);
+    idx.sync(&chain).unwrap();
+    let tip = idx.state.last_height().unwrap();
+    let sp = idx.state.vault.spends.last().unwrap();
+    assert_eq!(
+        (
+            sp.taken,
+            sp.returned,
+            sp.unaccounted,
+            sp.fee(),
+            sp.released.len()
+        ),
+        (1000, 700, 0, 50, 1)
+    );
+    assert_eq!(sp.released[0].h_body, burn_h_body);
+    let backing = idx.state.backing(tip);
+    assert_eq!((backing.vault, backing.supply), (1199, 750));
+    assert!(backing.halt().is_none());
+    assert!(idx.state.pending_burns().is_empty());
+    // released on the chain: not pending for the operator, whatever its file says
     assert!(
         operator
-            .pending_payouts(&idx.state.events, tip + 1, 1)
+            .pending_payouts(&idx.state.events, &idx.state.vault.released(), tip + 1, 1)
             .is_empty()
     );
-    // the memo survives state persistence
+    // the operator's own record is in flight until the chain shows the spend
+    operator.record_payout(
+        &pending[0],
+        Some(PaidPayout {
+            txid: release_txid.to_string(),
+            outflow: 300,
+            tx_hex: String::new(),
+        }),
+    );
+    assert_eq!(operator.in_flight(&idx.state.vault.confirmed_spends()), 0);
+    assert_eq!(operator.in_flight(&HashSet::new()), 300);
+    // a breach: the refused mint's 499-sat output spent to a script no burn
+    // called for; minting and payouts halt
+    let bad_txid = mint_tx(&bad.to_bytes(), &vault, 499, 2).compute_txid();
+    let breach = spend(
+        vec![(bad_txid, 0)],
+        vec![(ScriptBuf::from_bytes(vec![0x52]), 400)],
+    );
+    chain.push_block(vec![breach]);
+    idx.sync(&chain).unwrap();
+    let tip = idx.state.last_height().unwrap();
+    let backing = idx.state.backing(tip);
+    assert_eq!((backing.vault, backing.breaches), (700, 1));
+    assert!(backing.halt().is_some() && !backing.covers(0, 0));
+    assert_eq!(idx.state.vault.breaches().next().unwrap().unaccounted, 400);
+    // the ledger survives state persistence
     let reloaded = ReplayState::from_json(&idx.state.to_json()).unwrap();
     assert_eq!(reloaded, idx.state);
+    assert_eq!(reloaded.vault, idx.state.vault);
+    // a reorganisation that drops the breach's block restores the output
+    chain.reorg_to(tip - 1);
+    chain.push_block_salted(vec![], 9);
+    idx.sync(&chain).unwrap();
+    let backing = idx.state.backing(idx.state.last_height().unwrap());
+    assert_eq!((backing.vault, backing.breaches), (1199, 0));
+    assert!(idx.state.vault.is_released(&burn_h_body));
+    assert!(backing.halt().is_none());
     alice
         .scan(&salt, &idx.state.events, &idx.state.nullifiers)
         .unwrap();
     assert_eq!(alice.balance(), 750);
+}
+
+/// A transaction spending `inputs` into `outputs` (the mock chain checks no
+/// signature).
+fn spend(
+    inputs: Vec<(bitcoin::Txid, u32)>,
+    outputs: Vec<(ScriptBuf, u64)>,
+) -> bitcoin::Transaction {
+    bitcoin::Transaction {
+        version: bitcoin::transaction::Version::TWO,
+        lock_time: bitcoin::absolute::LockTime::ZERO,
+        input: inputs
+            .into_iter()
+            .map(|(txid, vout)| bitcoin::TxIn {
+                previous_output: bitcoin::OutPoint::new(txid, vout),
+                script_sig: ScriptBuf::new(),
+                sequence: bitcoin::Sequence::MAX,
+                witness: bitcoin::Witness::new(),
+            })
+            .collect(),
+        output: outputs
+            .into_iter()
+            .map(|(script_pubkey, v)| bitcoin::TxOut {
+                value: bitcoin::Amount::from_sat(v),
+                script_pubkey,
+            })
+            .collect(),
+    }
 }

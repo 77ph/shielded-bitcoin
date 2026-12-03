@@ -25,6 +25,19 @@ struct Fixture {
 
 /// Alice owns two notes (600 and 400); she pays Bob 700 and keeps 300.
 fn fixture() -> Fixture {
+    fixture_with(0)
+}
+
+/// The same, with `v_burn` of Alice's change leaving the pool: the second
+/// output is `300 − v_burn` and the statement names `v_burn`.
+fn fixture_with(v_burn: u64) -> Fixture {
+    fixture_values(300 - v_burn, v_burn)
+}
+
+/// Alice's change output of `change` (whatever the inputs hold) and the
+/// statement naming `v_burn`: unbalanced unless `700 + change + v_burn`
+/// is the inputs' 1000.
+fn fixture_values(change: u64, v_burn: u64) -> Fixture {
     let mut rng = StdRng::seed_from_u64(42);
     let alice = WalletKeys::from_seed(&Seed([1u8; 32]));
     let bob = WalletKeys::from_seed(&Seed([2u8; 32]));
@@ -77,7 +90,7 @@ fn fixture() -> Fixture {
         },
         OutputWitness {
             note: NotePlaintext {
-                value: 300,
+                value: change,
                 d: alice_addr.d,
                 rseed: Fr::rand(&mut rng),
             },
@@ -125,6 +138,7 @@ fn fixture() -> Fixture {
         pk_eph,
         ct_note,
         h_body,
+        v_burn,
     };
     let witness = TransferWitness {
         sk_spend: alice.sk_spend,
@@ -146,6 +160,7 @@ fn satisfied(statement: &TransferStatement, witness: &TransferWitness) -> bool {
     let circuit = TransferCircuit {
         statement: Some(statement.clone()),
         witness: Some(witness.clone()),
+        v_burn_raw: None,
     };
     match circuit.generate_constraints(cs.clone()) {
         Ok(()) => cs.is_satisfied().unwrap(),
@@ -160,6 +175,7 @@ fn honest_transfer_satisfies_the_relation() {
     let circuit = TransferCircuit {
         statement: Some(f.statement.clone()),
         witness: Some(f.witness.clone()),
+        v_burn_raw: None,
     };
     circuit.generate_constraints(cs.clone()).unwrap();
     println!("constraints: {}", cs.num_constraints());
@@ -171,6 +187,61 @@ fn honest_transfer_satisfies_the_relation() {
         "unsatisfied at {:?}",
         cs.which_is_unsatisfied().unwrap()
     );
+}
+
+#[test]
+fn a_burn_balances_inputs_against_outputs_and_the_public_value() {
+    let f = fixture_with(100);
+    assert!(satisfied(&f.statement, &f.witness));
+    assert_eq!(
+        f.statement.to_field_elements()[NUM_PUBLIC_INPUTS - 1],
+        Fr::from(100u64),
+        "v_burn is the last public input"
+    );
+    // the value leaving the pool is exactly what the outputs lack
+    for wrong in [0u64, 99, 101, 1_000] {
+        let mut st = f.statement.clone();
+        st.v_burn = wrong;
+        assert!(!satisfied(&st, &f.witness), "v_burn {wrong} accepted");
+    }
+    // a plain transfer's statement names no burn
+    let g = fixture();
+    let mut claimed = g.statement.clone();
+    claimed.v_burn = 1;
+    assert!(!satisfied(&claimed, &g.witness));
+}
+
+#[test]
+fn the_burn_value_is_range_checked() {
+    // the outputs sum to one satoshi more than the inputs; a "burn" of −1
+    // (p − 1) balances the sum in the field, and only the 64-bit bound on
+    // v_burn refuses it: without the bound a note is made from nothing
+    let f = fixture_values(301, 0);
+    assert!(
+        !satisfied(&f.statement, &f.witness),
+        "the outputs exceed the inputs"
+    );
+    let wrapped = Fr::from(0u64) - Fr::from(1u64);
+    assert_eq!(
+        Fr::from(1000u64),
+        Fr::from(1001u64) + wrapped,
+        "balanced in the field"
+    );
+    let with_raw = |f: &Fixture, raw: Fr| -> bool {
+        let cs = ConstraintSystem::<Fr>::new_ref();
+        let circuit = TransferCircuit {
+            statement: Some(f.statement.clone()),
+            witness: Some(f.witness.clone()),
+            v_burn_raw: Some(raw),
+        };
+        match circuit.generate_constraints(cs.clone()) {
+            Ok(()) => cs.is_satisfied().unwrap(),
+            Err(_) => false,
+        }
+    };
+    assert!(!with_raw(&f, wrapped), "a wrapped v_burn accepted");
+    // the same hook with the amount in range is the honest relation
+    assert!(with_raw(&fixture_with(100), Fr::from(100u64)));
 }
 
 #[test]
@@ -293,6 +364,7 @@ fn groth16_prove_verify_and_public_input_binding() {
             14 => s.ct_note[1].c1 += bump,
             15 => s.ct_note[1].tag += bump,
             16 => s.h_body += bump,
+            17 => s.v_burn += 1,
             _ => unreachable!(),
         }
         assert!(

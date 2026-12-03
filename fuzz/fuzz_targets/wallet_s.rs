@@ -275,6 +275,8 @@ fn event(
         leaves,
         h_aux,
         memo: None,
+        v_pub: 0,
+        burn_script: None,
     };
     (ev, expect, expect_sent)
 }

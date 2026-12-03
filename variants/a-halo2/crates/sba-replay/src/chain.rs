@@ -1932,7 +1932,9 @@ impl<'k> ChainProver<'k> {
 }
 
 /// The transfer statements and proofs of block `height` as the indexer
-/// accepted them, the statement rebuilt as its verifier saw it.
+/// accepted them, the statement rebuilt as its verifier saw it: a burn's
+/// is the transfer statement with the body's `v_burn` and the burn body's
+/// `h_body` (the slot's `v_pub` is bound to it by the step's link).
 pub fn transfers_of(
     idx: &Indexer,
     height: u32,
@@ -1943,24 +1945,35 @@ pub fn transfers_of(
     idx.state
         .events
         .iter()
-        .filter(|e| e.kind == EventKind::Transfer && e.height == height)
+        .filter(|e| matches!(e.kind, EventKind::Transfer | EventKind::Burn) && e.height == height)
         .map(|ev| {
-            let Envelope::Transfer(t) = parse_envelope(&ev.raw).map_err(err)? else {
-                return Err("a transfer event carrying another envelope".into());
+            let (body, h_body, v_burn, proof) = match parse_envelope(&ev.raw).map_err(err)? {
+                Envelope::Transfer(t) => {
+                    let h = t.body.h_body(&d.const_salt);
+                    (t.body, h, 0, t.proof)
+                }
+                Envelope::Burn(b) => {
+                    let h = b.body.h_body(&d.const_salt);
+                    (b.body.base, h, b.body.v_burn, b.proof)
+                }
+                Envelope::Mint(_) => {
+                    return Err("a transfer event carrying a mint envelope".into());
+                }
             };
             let r_anchor = idx
-                .root_at(t.body.h_anchor)
+                .root_at(body.h_anchor)
                 .ok_or("the anchor's root is not replayed")?;
             Ok((
                 TransferStatement {
                     const_salt: d.const_salt_fp(),
                     r_anchor,
-                    nullifiers: t.body.nullifiers,
-                    pk_eph: t.body.pk_eph,
-                    ct_note: t.body.ct_note,
-                    h_body: t.body.h_body(&d.const_salt),
+                    nullifiers: body.nullifiers,
+                    pk_eph: body.pk_eph,
+                    ct_note: body.ct_note,
+                    h_body,
+                    v_burn,
                 },
-                t.proof.clone(),
+                proof,
             ))
         })
         .collect()

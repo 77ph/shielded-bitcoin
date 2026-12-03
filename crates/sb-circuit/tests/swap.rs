@@ -144,6 +144,7 @@ fn statement(
             pk_eph: [chans[0].0, chans[1].0],
             ct_note: [chans[0].1, chans[1].1],
             h_body: Fr::from(4242u64),
+            v_burn: 0,
         },
         h_anchor,
         h_aux: [f.h_aux, Fr::from(0u64)],
@@ -255,6 +256,17 @@ fn claim_and_refund_satisfy_the_relation() {
         claim_case(&f, 50).0.base.nullifiers[0],
         st.base.nullifiers[0]
     );
+}
+
+#[test]
+fn a_swap_burns_nothing() {
+    // the swap statement carries v_burn only to share the base layout: the
+    // circuit forces it to zero, and a claim "burning" a satoshi is refused
+    let f = fixture();
+    let (mut st, w) = claim_case(&f, 50);
+    assert!(satisfied(&st, &w));
+    st.base.v_burn = 1;
+    assert!(!satisfied(&st, &w));
 }
 
 #[test]

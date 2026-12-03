@@ -175,6 +175,10 @@ impl ConstraintSynthesizer<Fr> for BatchCircuit {
             for h in &h_aux {
                 h.conditional_enforce_equal(&Var::zero(), &!is_swap.clone())?;
             }
+            // the public value: a mint's minted or a burn's burned value; a
+            // swap carries none (its proof fixes v_burn = 0)
+            let v_pub = &elems[18];
+            v_pub.conditional_enforce_equal(&Var::zero(), &is_swap)?;
             // a mint's statement is fixed outside its one output: no
             // anchor, no nullifiers, and the second output's key is the
             // identity (0, 1) with an all-zero ciphertext

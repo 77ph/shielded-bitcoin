@@ -201,8 +201,9 @@ fn op_return_payload(script: &ScriptBuf) -> Result<Option<Vec<u8>>, CarrierError
     Ok(Some(payload))
 }
 
-/// Prefix of the non-normative payout memo (docs/BOUNDARY.md), carried in a
-/// second OP_RETURN that the carrier rule ignores.
+/// Prefix of the non-normative carrier memo (opaque data the indexer records
+/// next to the event), carried in a second OP_RETURN that the carrier rule
+/// ignores.
 pub const MEMO_MAGIC: [u8; 3] = *b"sbx";
 
 /// A located envelope plus the optional memo next to it.

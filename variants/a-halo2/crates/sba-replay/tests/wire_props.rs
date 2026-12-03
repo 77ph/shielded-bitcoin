@@ -50,9 +50,10 @@ fn slot() -> impl Strategy<Value = SlotStatement> {
         (pallas_point(), pallas_point()),
         (ct(), ct()),
         fp(),
+        any::<u64>(),
         any::<bool>(),
     )
-        .prop_map(|(h_anchor, r_anchor, nf, pk, ct, h_body, mint)| {
+        .prop_map(|(h_anchor, r_anchor, nf, pk, ct, h_body, v_pub, mint)| {
             // a mint has one output; the indexer leaves the other empty
             let second = if mint { (Fp::ZERO, Fp::ZERO) } else { xy(pk.1) };
             let ct1 = if mint { NO_CT } else { ct.1 };
@@ -63,6 +64,7 @@ fn slot() -> impl Strategy<Value = SlotStatement> {
                 pk_eph: [xy(pk.0), second],
                 ct: [ct.0, ct1],
                 h_body,
+                v_pub,
                 mint,
             }
         })

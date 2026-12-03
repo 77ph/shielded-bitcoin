@@ -310,6 +310,7 @@ mod tests {
                 tag: Fp::from(3u64),
             }; 2],
             h_body: Fp::from(14u64),
+            v_pub: 0,
             mint: false,
         };
         let step = ProvenStep {

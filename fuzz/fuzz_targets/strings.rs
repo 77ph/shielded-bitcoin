@@ -1,6 +1,7 @@
-//! The small variable-length parsers: the payout memo of both wallets, the
-//! proxy URL, an outpoint, and both families' deployment files. Never
-//! panic; a memo that parses rebuilds to its bytes.
+//! The small parsers: the burn body of both families (a variable-length
+//! script in a fixed-length body), the proxy URL, an outpoint, and both
+//! families' deployment files. Never panic; a body that parses rebuilds to
+//! its bytes.
 #![no_main]
 use libfuzzer_sys::fuzz_target;
 
@@ -10,29 +11,15 @@ fuzz_target!(|data: &[u8]| {
     };
     match sel % 4 {
         0 => {
-            if let Some(r) = sb_wallet::payout::parse_payout_memo(b) {
-                // a bound (version 2) memo rebuilds with its nonce, an
-                // unbound (version 1) one without
-                let again = match r.nonce {
-                    Some(n) => sb_wallet::payout::build_payout_memo(r.amount, &n, &r.script_pubkey),
-                    None => {
-                        sb_wallet::payout::build_unbound_payout_memo(r.amount, &r.script_pubkey)
-                    }
-                };
-                assert_eq!(again, b);
+            // a burn body that parses is canonical: it rebuilds to its bytes
+            // (the fixed-length body with its padded release script)
+            if let Ok(body) = sb_core::envelope::BurnBody::parse(b) {
+                assert_eq!(body.to_bytes(), b);
+                assert!((1..=34).contains(&body.script_pubkey.len()));
             }
-            if let Some(r) = sba_wallet::payout::parse_payout_memo(b) {
-                // a bound (version 2) memo rebuilds with its nonce, an
-                // unbound (version 1) one without
-                let again = match r.nonce {
-                    Some(n) => {
-                        sba_wallet::payout::build_payout_memo(r.amount, &n, &r.script_pubkey)
-                    }
-                    None => {
-                        sba_wallet::payout::build_unbound_payout_memo(r.amount, &r.script_pubkey)
-                    }
-                };
-                assert_eq!(again, b);
+            if let Ok(body) = sba_core::envelope::BurnBody::parse(b) {
+                assert_eq!(body.to_bytes(), b);
+                assert!((1..=34).contains(&body.script_pubkey.len()));
             }
         }
         1 => {

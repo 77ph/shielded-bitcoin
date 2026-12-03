@@ -105,7 +105,7 @@ This project's 2-in-2-out transfer corresponds to a two-action bundle.
 [measured, `orchard` 0.15.5, `FixedPostNu6_2`, release; 2 272 bytes per
 further action, matching zebra-chain's `expected_proof_size`.] For
 comparison, this profile's Groth16 transfer: 192 bytes, prove 1.5 s,
-verify 4 ms, setup 1.5 s, 84 362 R1CS constraints [measured, `README.md`].
+verify 4 ms, setup 1.5 s, 84 427 R1CS constraints [measured, `README.md`].
 
 ### 4.1 From Orchard's relation to this one
 
@@ -138,8 +138,8 @@ coordinate and the curve check; the diversified-address check
 `ss = [sk_eph] pk_d`, KDF, stream, MAC) proven in circuit for every
 input and output; the leaf; a depth-32 Poseidon Merkle path skipped for
 a zero-value dummy by `(root − anchor) · v = 0`; 64- and 88-bit range
-checks by 10-bit lookups; value conservation; the 17 public inputs in
-the profile's order. Variable-base scalar multiplications use the
+checks by 10-bit lookups; value conservation (with the burn's `v_burn`
+since 3 December 2026); the 18 public inputs in the profile's order. Variable-base scalar multiplications use the
 gadget's base-field-element scalars, as Orchard does for `[ivk] g_d`.
 Two differences are forced by the curve: Pallas has prime order, so the
 cofactor clearings (`[8]·`) of Jubjub disappear, and the even-coordinate
@@ -334,8 +334,8 @@ implementation of the paper? Rules this repository adopts:
   mock-chain replay with every rejection class and a reorganisation, a
   wallet flow, and `sb` end to end on the fake node on both carriers
   (`crates/sb-cli/tests/variant_a_e2e.rs`). The transfer and, since 3
-  November, the development boundary's `withdraw` and `payouts` (the
-  payout memo next to the envelope, as `BOUNDARY.md`), `publish` from the
+  November, the development boundary's `withdraw` and `payouts` (since 3
+  December a proven burn, as `BOUNDARY.md` "Redeem"), `publish` from the
   outbox (third-party funding; since 17 November also `--reveal` for a
   commit whose reveal was refused, and the anchor-window check before a
   carrier is paid for, `WITNESS-CARRIER.md` §5) and the sponsored relayer (`relay-serve`,

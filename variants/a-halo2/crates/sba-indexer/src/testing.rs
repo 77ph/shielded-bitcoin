@@ -13,7 +13,7 @@ use sba_circuit::{
     InputWitness, OutputWitness, TransferParams, TransferStatement, TransferWitness,
 };
 use sba_core::address::Network;
-use sba_core::envelope::{MintEnvelope, TransferBody, TransferEnvelope};
+use sba_core::envelope::{BurnBody, BurnEnvelope, MintEnvelope, TransferBody, TransferEnvelope};
 use sba_core::keys::{Seed, WalletKeys};
 use sba_core::note::{NotePlaintext, encrypt_note, nullifier};
 use sba_core::recovery::{RecoveryEntry, binding_digest, encrypt_recovery};
@@ -150,6 +150,45 @@ impl World {
         input: Option<(NotePlaintext, Fp, u64, u64)>,
         outputs: [(sba_core::address::PaymentAddress, u64); 2],
     ) -> (TransferEnvelope, TransferStatement, TransferWitness) {
+        let (body, st, w, proof) = self.prove_body(idx, h_anchor, input, outputs, 0, None);
+        (TransferEnvelope { body, proof }, st, w)
+    }
+
+    /// Alice burns `v_burn` to `script` out of `input`, the rest to
+    /// `outputs` (`docs/BOUNDARY.md`, "Redeem").
+    pub fn burn(
+        &mut self,
+        idx: &Indexer,
+        h_anchor: u32,
+        input: Option<(NotePlaintext, Fp, u64, u64)>,
+        outputs: [(sba_core::address::PaymentAddress, u64); 2],
+        v_burn: u64,
+        script: &[u8],
+    ) -> BurnEnvelope {
+        let (base, _, _, proof) =
+            self.prove_body(idx, h_anchor, input, outputs, v_burn, Some(script));
+        BurnEnvelope {
+            body: BurnBody {
+                base,
+                v_burn,
+                script_pubkey: script.to_vec(),
+            },
+            proof,
+        }
+    }
+
+    /// The body, statement, witness and proof of a transfer or (with a
+    /// script) a burn of `v_burn`: `h_body` is over the envelope's own body.
+    #[allow(clippy::type_complexity)]
+    fn prove_body(
+        &mut self,
+        idx: &Indexer,
+        h_anchor: u32,
+        input: Option<(NotePlaintext, Fp, u64, u64)>,
+        outputs: [(sba_core::address::PaymentAddress, u64); 2],
+        v_burn: u64,
+        script: Option<&[u8]>,
+    ) -> (TransferBody, TransferStatement, TransferWitness, Vec<u8>) {
         let size = idx.state.size_at(h_anchor).expect("anchor replayed");
         let r_anchor = idx.root_at(h_anchor).unwrap();
         let (_, a_dummy) = self.alice.ivk.find_address(5);
@@ -203,13 +242,23 @@ impl World {
             ct_note: [c0, c1],
             ct_out,
         };
+        let h_body = match script {
+            None => body.h_body(&self.deployment.const_salt),
+            Some(script) => BurnBody {
+                base: body.clone(),
+                v_burn,
+                script_pubkey: script.to_vec(),
+            }
+            .h_body(&self.deployment.const_salt),
+        };
         let st = TransferStatement {
             const_salt: self.deployment.const_salt_fp(),
             r_anchor,
             nullifiers,
             pk_eph: [e0, e1],
             ct_note: [c0, c1],
-            h_body: body.h_body(&self.deployment.const_salt),
+            h_body,
+            v_burn,
         };
         let w = TransferWitness {
             sk_spend: self.alice.sk_spend,
@@ -217,6 +266,6 @@ impl World {
             outputs: outs,
         };
         let proof = self.params.prove(&st, &w, &mut self.rng).unwrap();
-        (TransferEnvelope { body, proof }, st, w)
+        (body, st, w, proof)
     }
 }

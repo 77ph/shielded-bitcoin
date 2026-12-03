@@ -17,13 +17,15 @@ use crate::field::fp::{FieldChip, FieldConfig};
 use crate::fieldside::fp::FieldSideCircuit;
 use crate::step2::bind;
 use crate::verifier::p;
-use sba_core::batch::{SLOT_ELEMENTS, SLOT_H_BODY};
+use sba_core::batch::{SLOT_ELEMENTS, SLOT_H_BODY, SLOT_V_PUB};
 use sba_primitives::Fp;
 
 /// The slot elements a transfer statement fixes, as (slot index, index in
 /// `TransferStatement::to_field_elements`): `r_anchor`, the nullifiers,
-/// the keys and ciphertexts in the slot's per-output order, `h_body`.
-pub const SLOT_FROM_STATEMENT: [(usize, usize); 14] = [
+/// the keys and ciphertexts in the slot's per-output order, `h_body`, and
+/// the slot's public value, which is the proof's `v_burn` (zero for a
+/// transfer, the value leaving the pool for a burn, `docs/BOUNDARY.md`).
+pub const SLOT_FROM_STATEMENT: [(usize, usize); 15] = [
     (1, 1),
     (2, 4),
     (3, 5),
@@ -38,6 +40,7 @@ pub const SLOT_FROM_STATEMENT: [(usize, usize); 14] = [
     (12, 14),
     (13, 15),
     (SLOT_H_BODY, 16),
+    (SLOT_V_PUB, 17),
 ];
 
 #[derive(Clone)]
@@ -224,6 +227,7 @@ mod tests {
             pk_eph: t.body.pk_eph,
             ct_note: t.body.ct_note,
             h_body: t.body.h_body(&w.deployment.const_salt),
+            v_burn: 0,
         };
         assert_eq!(st.h_body, ev.h_body);
         let halo_params: Params<vesta::Affine> = Params::new(K);

@@ -1,477 +1,254 @@
-//! Development withdraw path (docs/BOUNDARY.md): a transfer to the operator's
-//! shielded address plus a payout memo in a second OP_RETURN.
+//! The operator's release path (`docs/BOUNDARY.md`, "Redeem"): a burn
+//! names, under its proof, the value that leaves the pool and the script
+//! that receives it; the operator pays every settled burn once, from the
+//! vault.
 //!
-//! Memo (version 2): `"sbx" ‖ 0x02 ‖ amount (u64 LE) ‖ nonce (32) ‖ scriptPubKey`.
-//!
-//! The memo is carrier data, outside the proof; what binds it to the
-//! transfer is the operator's output note. The withdrawing wallet derives
-//! that note's `rseed` from the memo ([`payout_rseed`]); the proof covers
-//! `ct_note`, so the `rseed` the operator decrypts is the one the prover
-//! chose, and the operator pays only a memo that derives it. A memo
-//! rewritten in transit (a relayer redirecting the payout) derives another
-//! `rseed` and is refused. Version 1 memos (`"sbx" ‖ 0x01 ‖ amount ‖
-//! scriptPubKey`) bound nothing: they parse, are shown as refused, and are
-//! never paid.
+//! What binds the request to the proof is the envelope itself: `v_burn` is
+//! a public input of the transfer relation and the release script is under
+//! `h_body`, so neither can be rewritten in transit — a relayer that
+//! changed either would publish an envelope whose proof no longer verifies.
+//! Replay refuses a burn of nothing, so every accepted burn is a request to
+//! pay.
 
-use rand::{CryptoRng, RngCore};
-use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 
-use sb_core::envelope::bytes_to_fr_253;
-use sb_core::event::{AcceptedEvent, txid_hex};
+use sb_core::event::{AcceptedEvent, EventKind, txid_hex};
 use sb_primitives::Fr;
 
-use crate::wallet::{NoteRecord, Wallet, fr_hex};
+use crate::wallet::{PayoutRecord, Wallet, hex_fr};
 
-pub const MEMO_MAGIC: [u8; 3] = *b"sbx";
-/// The unbound memo of the first deployments: parsed, never paid.
-pub const MEMO_VERSION_UNBOUND: u8 = 1;
-pub const MEMO_VERSION: u8 = 2;
-pub const MEMO_NONCE_LEN: usize = 32;
-/// Domain of the note `rseed` a memo derives.
-const RSEED_DOMAIN: &[u8] = b"sb/v1/payout-rseed";
-/// Magic, version, amount.
-const HEAD_LEN: usize = 12;
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PayoutRequest {
-    pub amount: u64,
-    pub script_pubkey: Vec<u8>,
-    /// The memo's nonce; `None` for a version 1 memo, which binds nothing.
-    pub nonce: Option<[u8; MEMO_NONCE_LEN]>,
-}
-
-/// A fresh request for `amount` to `script_pubkey`: the memo to publish
-/// and the `rseed` the operator's output note must carry.
-pub fn new_payout_memo<R: RngCore + CryptoRng>(
-    amount: u64,
-    script_pubkey: &[u8],
-    rng: &mut R,
-) -> (Vec<u8>, Fr) {
-    let mut nonce = [0u8; MEMO_NONCE_LEN];
-    rng.fill_bytes(&mut nonce);
-    let memo = build_payout_memo(amount, &nonce, script_pubkey);
-    let rseed = payout_rseed(&memo);
-    (memo, rseed)
-}
-
-pub fn build_payout_memo(
-    amount: u64,
-    nonce: &[u8; MEMO_NONCE_LEN],
-    script_pubkey: &[u8],
-) -> Vec<u8> {
-    let mut m = Vec::with_capacity(HEAD_LEN + MEMO_NONCE_LEN + script_pubkey.len());
-    m.extend_from_slice(&MEMO_MAGIC);
-    m.push(MEMO_VERSION);
-    m.extend_from_slice(&amount.to_le_bytes());
-    m.extend_from_slice(nonce);
-    m.extend_from_slice(script_pubkey);
-    m
-}
-
-/// The version 1 memo, which binds nothing; kept so that its refusal is
-/// tested.
-pub fn build_unbound_payout_memo(amount: u64, script_pubkey: &[u8]) -> Vec<u8> {
-    let mut m = Vec::with_capacity(HEAD_LEN + script_pubkey.len());
-    m.extend_from_slice(&MEMO_MAGIC);
-    m.push(MEMO_VERSION_UNBOUND);
-    m.extend_from_slice(&amount.to_le_bytes());
-    m.extend_from_slice(script_pubkey);
-    m
-}
-
-/// The `rseed` of the operator's note a memo binds:
-/// `bytes_to_fr_253(SHA-256("sb/v1/payout-rseed" ‖ memo))`. The 32-byte
-/// nonce gives it the randomness of a drawn `rseed`.
-pub fn payout_rseed(memo: &[u8]) -> Fr {
-    let d: [u8; 32] = Sha256::new()
-        .chain_update(RSEED_DOMAIN)
-        .chain_update(memo)
-        .finalize()
-        .into();
-    bytes_to_fr_253(&d)
-}
-
-pub fn parse_payout_memo(memo: &[u8]) -> Option<PayoutRequest> {
-    if memo.len() < HEAD_LEN || memo[..3] != MEMO_MAGIC {
-        return None;
-    }
-    let amount = u64::from_le_bytes(memo[4..12].try_into().unwrap());
-    let (nonce, script_pubkey) = match memo[3] {
-        MEMO_VERSION_UNBOUND => (None, &memo[HEAD_LEN..]),
-        MEMO_VERSION => {
-            if memo.len() < HEAD_LEN + MEMO_NONCE_LEN {
-                return None;
-            }
-            let nonce: [u8; MEMO_NONCE_LEN] = memo[HEAD_LEN..HEAD_LEN + MEMO_NONCE_LEN]
-                .try_into()
-                .unwrap();
-            (Some(nonce), &memo[HEAD_LEN + MEMO_NONCE_LEN..])
-        }
-        _ => return None,
-    };
-    if script_pubkey.is_empty() || script_pubkey.len() > 83 {
-        return None;
-    }
-    Some(PayoutRequest {
-        amount,
-        script_pubkey: script_pubkey.to_vec(),
-        nonce,
-    })
-}
-
-/// A payout the operator still has to make: the received note and the request.
+/// A settled burn the operator still has to pay.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PendingPayout {
-    pub note: NoteRecord,
-    pub request: PayoutRequest,
+    /// The burn's carrier.
+    pub txid: String,
+    /// The burn's `h_body`, hex: what names it however its carrier is
+    /// re-published after a reorganisation.
+    pub h_body: String,
+    pub height: u32,
+    pub amount: u64,
+    pub script_pubkey: Vec<u8>,
 }
 
-/// A payout request a note carries that cannot be paid as written.
-#[derive(Clone, Debug)]
-pub struct RefusedPayout {
-    pub note: NoteRecord,
-    pub request: PayoutRequest,
-    pub reason: &'static str,
+/// A payout signed from the vault.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PaidPayout {
+    pub txid: String,
+    /// What left the vault: the amount and the fee.
+    pub outflow: u64,
+    /// The signed transaction, for re-broadcast until it confirms.
+    pub tx_hex: String,
 }
 
 impl Wallet {
-    /// Has this note's request been paid, or recorded as refused? By the
-    /// carrier's txid and by the transfer's `h_body`: the same envelope
-    /// re-published under another carrier after a reorganisation is the
-    /// same request, paid once.
-    fn paid(&self, n: &NoteRecord) -> bool {
+    /// Has this burn been paid, or recorded as refused? By the carrier's
+    /// txid and by the burn's `h_body`: the same envelope re-published under
+    /// another carrier after a reorganisation is the same request, paid
+    /// once.
+    fn paid(&self, txid: &str, h_body: &str) -> bool {
         self.payouts
             .iter()
-            .any(|p| p.txid == n.txid || p.h_body.as_deref() == Some(n.h_body_create.as_str()))
+            .any(|p| p.txid == txid || p.h_body.as_deref() == Some(h_body))
     }
 
-    /// Why a note's request is not one to pay, if it is not: the memo must
-    /// be a bound (version 2) one, derive the note's `rseed`, and ask for
-    /// a positive amount within the note.
-    fn refusal(
-        &self,
-        n: &NoteRecord,
-        memo: &[u8],
-        request: &PayoutRequest,
-    ) -> Option<&'static str> {
-        if request.nonce.is_none() {
-            return Some("is a version 1 memo, bound to no note");
-        }
-        if fr_hex(&n.rseed).ok() != Some(payout_rseed(memo)) {
-            return Some("does not derive the note's rseed (rewritten in transit?)");
-        }
-        if request.amount == 0 {
-            return Some("asks for nothing");
-        }
-        if request.amount > n.value {
-            return Some("asks for more than the note holds");
-        }
-        None
-    }
-
-    /// Received notes whose creating transfer carried a payout request bound
-    /// to the note and not exceeding its value, that have not been paid yet
-    /// (by carrier or by transfer), and that are settled: at least `k_min`
-    /// blocks below `tip`. A request whose carrier a reorganisation could
-    /// still replace is not one to pay yet.
+    /// The accepted burns not paid yet and settled: at least `k_min` blocks
+    /// below `tip` (a carrier a reorganisation could still replace is not
+    /// paid yet), and not among `released` — the burns the chain already
+    /// shows a release for (`ReplayState::vault`), whatever this file says.
+    /// Only a full replay's events carry the release script.
     pub fn pending_payouts(
         &self,
         events: &[AcceptedEvent],
+        released: &HashSet<Fr>,
         tip: u32,
         k_min: u32,
     ) -> Vec<PendingPayout> {
         let mut out = Vec::new();
-        for n in &self.notes {
-            if n.height.saturating_add(k_min) > tip {
+        for e in events {
+            if e.kind != EventKind::Burn || e.v_pub == 0 || released.contains(&e.h_body) {
                 continue;
             }
-            if self.paid(n) {
+            let Some(script) = &e.burn_script else {
+                continue;
+            };
+            if e.height.saturating_add(k_min) > tip {
                 continue;
             }
-            let Some(ev) = events.iter().find(|e| txid_hex(&e.txid) == n.txid) else {
-                continue;
-            };
-            let Some(memo) = ev.memo.as_deref() else {
-                continue;
-            };
-            let Some(request) = parse_payout_memo(memo) else {
-                continue;
-            };
-            if self.refusal(n, memo, &request).is_some() {
+            let txid = txid_hex(&e.txid);
+            let h_body = hex_fr(&e.h_body);
+            if self.paid(&txid, &h_body) {
                 continue;
             }
             out.push(PendingPayout {
-                note: n.clone(),
-                request,
-            });
-        }
-        out
-    }
-
-    /// The requests [`Self::pending_payouts`] leaves out because they are
-    /// unbound, do not derive the note's `rseed`, or ask for nothing or
-    /// for more than the note holds, and that no payout record covers:
-    /// shown so that a misbuilt or rewritten request is noticed, never
-    /// paid or recorded.
-    pub fn refused_payouts(&self, events: &[AcceptedEvent]) -> Vec<RefusedPayout> {
-        let mut out = Vec::new();
-        for n in &self.notes {
-            if self.paid(n) {
-                continue;
-            }
-            let Some(ev) = events.iter().find(|e| txid_hex(&e.txid) == n.txid) else {
-                continue;
-            };
-            let Some(memo) = ev.memo.as_deref() else {
-                continue;
-            };
-            let Some(request) = parse_payout_memo(memo) else {
-                continue;
-            };
-            let Some(reason) = self.refusal(n, memo, &request) else {
-                continue;
-            };
-            out.push(RefusedPayout {
-                note: n.clone(),
-                request,
-                reason,
+                txid,
+                h_body,
+                height: e.height,
+                amount: e.v_pub,
+                script_pubkey: script.clone(),
             });
         }
         out
     }
 
     /// Remember a payout so it is never made twice: under the carrier's
-    /// txid and under the transfer's `h_body`.
-    pub fn record_payout(
-        &mut self,
-        note: &NoteRecord,
-        request: &PayoutRequest,
-        paid_txid: Option<String>,
-    ) {
-        self.payouts.push(crate::wallet::PayoutRecord {
-            txid: note.txid.clone(),
-            h_body: Some(note.h_body_create.clone()),
-            amount: request.amount,
-            script_hex: hex::encode(&request.script_pubkey),
-            paid_txid,
+    /// txid and under the burn's `h_body`; `None` records a refusal.
+    pub fn record_payout(&mut self, p: &PendingPayout, paid: Option<PaidPayout>) {
+        self.payouts.push(PayoutRecord {
+            txid: p.txid.clone(),
+            h_body: Some(p.h_body.clone()),
+            amount: p.amount,
+            script_hex: hex::encode(&p.script_pubkey),
+            paid_txid: paid.as_ref().map(|q| q.txid.clone()),
+            outflow: paid.as_ref().map(|q| q.outflow),
+            tx_hex: paid.map(|q| q.tx_hex),
         });
     }
-}
 
-#[cfg(test)]
-mod coverage_tests {
-    use super::*;
+    /// The payouts signed and not among `confirmed` (the vault spends the
+    /// chain shows, `VaultLedger::confirmed_spends`, txids as displayed): to
+    /// re-broadcast, and to reserve against the vault meanwhile.
+    pub fn unconfirmed_payouts(&self, confirmed: &HashSet<String>) -> Vec<&PayoutRecord> {
+        self.payouts
+            .iter()
+            .filter(|p| {
+                p.paid_txid
+                    .as_deref()
+                    .is_some_and(|t| !confirmed.contains(t))
+            })
+            .collect()
+    }
 
-    #[test]
-    fn memo_parsing_edge_cases() {
-        let nonce = [9u8; MEMO_NONCE_LEN];
-        assert_eq!(parse_payout_memo(b"sbx"), None);
-        let mut m = build_payout_memo(5, &nonce, &[0x51]);
-        m[3] = 3;
-        assert_eq!(parse_payout_memo(&m), None, "an unknown version");
-        assert_eq!(parse_payout_memo(&build_payout_memo(5, &nonce, &[])), None);
-        assert_eq!(
-            parse_payout_memo(&build_payout_memo(5, &nonce, &[0u8; 84])),
-            None
-        );
-        assert_eq!(
-            parse_payout_memo(&build_payout_memo(5, &nonce, &[0x51])[..43]),
-            None,
-            "a version 2 memo cut inside its nonce"
-        );
-        let ok = parse_payout_memo(&build_payout_memo(5, &nonce, &[0x51])).unwrap();
-        assert_eq!(
-            ok,
-            PayoutRequest {
-                amount: 5,
-                script_pubkey: vec![0x51],
-                nonce: Some(nonce),
-            }
-        );
-        // version 1 parses and binds nothing
-        let v1 = parse_payout_memo(&build_unbound_payout_memo(5, &[0x51])).unwrap();
-        assert_eq!(
-            v1,
-            PayoutRequest {
-                amount: 5,
-                script_pubkey: vec![0x51],
-                nonce: None,
-            }
-        );
-        // the rseed depends on every byte of the memo, and a fresh nonce
-        // gives a fresh one
-        let (memo, rseed) = new_payout_memo(5, &[0x51], &mut rand::thread_rng());
-        assert_eq!(payout_rseed(&memo), rseed);
-        for i in 0..memo.len() {
-            let mut other = memo.clone();
-            other[i] ^= 1;
-            assert_ne!(payout_rseed(&other), rseed, "byte {i}");
-        }
-        assert_ne!(
-            new_payout_memo(5, &[0x51], &mut rand::thread_rng()).1,
-            rseed
-        );
+    /// What this wallet has taken from the vault that the chain does not
+    /// show yet: subtracted from the vault's value before any payout is
+    /// signed, so that two payouts cannot pass the backing rule against the
+    /// same coins.
+    pub fn in_flight(&self, confirmed: &HashSet<String>) -> u64 {
+        self.unconfirmed_payouts(confirmed)
+            .iter()
+            .map(|p| p.outflow.unwrap_or(p.amount))
+            .sum()
     }
 }
 
 #[cfg(test)]
-mod once_per_transfer_tests {
+mod tests {
     use super::*;
-    use crate::wallet::hex_fr;
     use sb_core::address::Network;
-    use sb_core::event::EventKind;
+    use sb_core::envelope::{BurnBody, BurnEnvelope, TransferBody};
     use sb_core::keys::Seed;
-    use sb_primitives::Fr;
+    use sb_core::note::NoteCiphertext;
+    use sb_core::recovery::CT_OUT_LEN;
+    use sb_primitives::{Fr, JubjubAffine};
 
-    fn wallet_with_note(height: u32, txid: &str, h_body: &str, value: u64, rseed: &Fr) -> Wallet {
+    const SALT: [u8; 32] = [9u8; 32];
+
+    /// An accepted burn of `v_burn` sat to `script`, without a proof.
+    fn burn(height: u32, v_burn: u64, script: &[u8], seed: u8) -> AcceptedEvent {
+        let zero = NoteCiphertext {
+            c0: Fr::from(0u64),
+            c1: Fr::from(0u64),
+            tag: Fr::from(0u64),
+        };
+        let body = BurnBody {
+            base: TransferBody {
+                h_anchor: 1,
+                nullifiers: [Fr::from(seed as u64 * 2 + 1), Fr::from(seed as u64 * 2 + 2)],
+                pk_eph: [JubjubAffine::default(); 2],
+                ct_note: [zero; 2],
+                ct_out: [0u8; CT_OUT_LEN],
+            },
+            v_burn,
+            script_pubkey: script.to_vec(),
+        };
+        let h_body = body.h_body(&SALT);
+        let env = BurnEnvelope {
+            body,
+            proof: [0u8; 192],
+        };
+        let mut txid = [0u8; 32];
+        txid[0] = seed;
+        AcceptedEvent::from_burn(height, 0, txid, &env, h_body, 0, vec![Fr::from(0u64); 2])
+    }
+
+    /// An accepted transfer: no request, whatever it pays and carries.
+    fn transfer(height: u32, seed: u8) -> AcceptedEvent {
+        let mut e = burn(height, 1, &[0x51], seed);
+        e.kind = EventKind::Transfer;
+        e.v_pub = 0;
+        e.burn_script = None;
+        e.memo = Some(b"sbx".to_vec());
+        e
+    }
+
+    #[test]
+    fn payouts_wait_for_k_min_and_are_paid_once_per_burn() {
+        let script = [vec![0x00, 0x14], vec![0x11u8; 20]].concat();
         let mut w = Wallet::from_seed(Seed([7u8; 32]), Network::Signet, "test");
-        w.notes.push(NoteRecord {
-            value,
-            d: "00".repeat(11),
-            rseed: hex_fr(rseed),
-            h_body_create: h_body.into(),
-            output_index: 0,
-            pos: 0,
-            nullifier: "00".repeat(32),
-            height,
-            txid: txid.into(),
-            spent_at: None,
-            locked_by: None,
-            h_aux: String::new(),
-        });
-        w
-    }
-
-    fn event(height: u32, txid: [u8; 32], memo: Vec<u8>) -> AcceptedEvent {
-        AcceptedEvent {
-            kind: EventKind::Transfer,
-            height,
-            tx_index: 1,
-            txid,
-            raw: vec![],
-            h_body: Fr::from(1u64),
-            nullifiers: vec![],
-            outputs: vec![],
-            ct_out: None,
-            first_position: 0,
-            leaves: vec![],
-            h_aux: vec![],
-            memo: Some(memo),
-        }
-    }
-
-    #[test]
-    fn payouts_wait_for_k_min_and_are_paid_once_per_transfer() {
-        let script = [vec![0x00, 0x14], vec![0x11u8; 20]].concat();
-        let (memo, rseed) = new_payout_memo(4000, &script, &mut rand::thread_rng());
-        let tx_a = [1u8; 32];
-        let h_body = "aa".repeat(32);
-        let mut w = wallet_with_note(100, &txid_hex(&tx_a), &h_body, 5000, &rseed);
-        let ev_a = event(100, tx_a, memo.clone());
-        // the carrier is at the tip: not k_min = 1 deep
-        assert!(
-            w.pending_payouts(std::slice::from_ref(&ev_a), 100, 1)
-                .is_empty()
-        );
-        let pending = w.pending_payouts(std::slice::from_ref(&ev_a), 101, 1);
-        assert_eq!(pending.len(), 1);
-        assert!(w.refused_payouts(std::slice::from_ref(&ev_a)).is_empty());
-        // paid: recorded under the txid and the transfer
-        let p = pending[0].clone();
-        w.record_payout(&p.note, &p.request, Some("paid".into()));
-        assert!(
-            w.pending_payouts(std::slice::from_ref(&ev_a), 110, 1)
-                .is_empty()
-        );
-        assert_eq!(w.payouts[0].h_body.as_deref(), Some(h_body.as_str()));
-        // the same envelope re-published under another carrier after a
-        // reorganisation deeper than k_min: the wallet sees the note under
-        // the new txid, the request is the same transfer, paid once
-        let tx_b = [2u8; 32];
-        w.notes[0].txid = txid_hex(&tx_b);
-        w.notes[0].height = 103;
-        let ev_b = event(103, tx_b, memo.clone());
-        assert!(
-            w.pending_payouts(std::slice::from_ref(&ev_b), 110, 1)
-                .is_empty()
-        );
-        assert!(w.refused_payouts(std::slice::from_ref(&ev_b)).is_empty());
-        // a record from before the field: by txid only
-        w.payouts[0].h_body = None;
-        assert_eq!(w.pending_payouts(&[ev_b], 110, 1).len(), 1);
-        // a refused request is recorded once too
-        let tx_c = [3u8; 32];
-        let (big, rseed_c) = new_payout_memo(9000, &script, &mut rand::thread_rng());
-        let mut w = wallet_with_note(100, &txid_hex(&tx_c), &"cc".repeat(32), 5000, &rseed_c);
-        let big = event(100, tx_c, big);
-        let refused = w.refused_payouts(std::slice::from_ref(&big));
-        assert_eq!(refused.len(), 1);
-        assert_eq!(refused[0].reason, "asks for more than the note holds");
-        let r = refused[0].clone();
-        w.record_payout(&r.note, &r.request, None);
-        assert!(w.refused_payouts(&[big]).is_empty());
-    }
-
-    /// The memo is bound to the note: rewritten in transit, in its
-    /// destination, amount or nonce, it no longer derives the note's rseed
-    /// and is refused; a version 1 memo binds nothing and is refused too.
-    /// Without the binding (the memo taken as published) every rewritten
-    /// request below would be pending and paid to the rewriter.
-    #[test]
-    fn a_rewritten_or_unbound_memo_is_refused_never_paid() {
-        let script = [vec![0x00, 0x14], vec![0x11u8; 20]].concat();
-        let (memo, rseed) = new_payout_memo(4000, &script, &mut rand::thread_rng());
-        let tx = [4u8; 32];
-        let w = wallet_with_note(100, &txid_hex(&tx), &"dd".repeat(32), 5000, &rseed);
-        // as built: pending
+        let none = HashSet::new();
+        let events = [
+            burn(100, 4000, &script, 1),
+            transfer(101, 2),
+            burn(102, 7, &[0x51], 3),
+        ];
+        // the carrier at the tip is not k_min = 1 deep
+        assert!(w.pending_payouts(&events[..1], &none, 100, 1).is_empty());
+        assert_eq!(w.pending_payouts(&events[..1], &none, 101, 1).len(), 1);
+        assert!(w.pending_payouts(&events, &none, 105, 6).is_empty());
+        assert_eq!(w.pending_payouts(&events, &none, 106, 6).len(), 1);
+        assert_eq!(w.pending_payouts(&events, &none, 108, 6).len(), 2);
+        let pending = w.pending_payouts(&events, &none, 1_000, 1);
+        assert_eq!(pending.len(), 2, "the transfer is not a request");
         assert_eq!(
-            w.pending_payouts(&[event(100, tx, memo.clone())], 110, 1)
-                .len(),
-            1
+            (pending[0].amount, pending[0].script_pubkey.as_slice()),
+            (4000, &script[..])
         );
-        // the destination rewritten to the rewriter's
-        let mut to_thief = memo.clone();
-        let n = to_thief.len();
-        to_thief[n - 20..].copy_from_slice(&[0x22u8; 20]);
-        let ev = event(100, tx, to_thief);
+        assert_eq!(pending[0].txid, txid_hex(&events[0].txid));
+        // a burn the chain shows released is not pending whatever this file says
+        let released: HashSet<Fr> = [events[0].h_body].into_iter().collect();
+        assert_eq!(w.pending_payouts(&events, &released, 1_000, 1).len(), 1);
+        // paid: recorded under the txid and the burn, with what left the
+        // vault; in flight until the chain shows the spend
+        let paid = PaidPayout {
+            txid: hex::encode([0xcc; 32]),
+            outflow: 4150,
+            tx_hex: "00".into(),
+        };
+        w.record_payout(&pending[0], Some(paid));
+        assert_eq!(w.pending_payouts(&events, &none, 1_000, 1).len(), 1);
+        assert_eq!(
+            w.payouts[0].h_body.as_deref(),
+            Some(pending[0].h_body.as_str())
+        );
+        assert_eq!(
+            (w.payouts[0].amount, w.payouts[0].outflow),
+            (4000, Some(4150))
+        );
+        let no_spends: HashSet<String> = HashSet::new();
+        assert_eq!(w.in_flight(&no_spends), 4150);
+        assert_eq!(w.unconfirmed_payouts(&no_spends).len(), 1);
+        let confirmed: HashSet<String> = [hex::encode([0xcc; 32])].into_iter().collect();
+        assert_eq!(w.in_flight(&confirmed), 0);
+        assert!(w.unconfirmed_payouts(&confirmed).is_empty());
+        // the same envelope re-published under another carrier after a
+        // reorganisation deeper than k_min: the same burn, paid once
+        let mut moved = events[0].clone();
+        moved.txid = [0xaa; 32];
+        moved.height = 103;
         assert!(
-            w.pending_payouts(std::slice::from_ref(&ev), 110, 1)
+            w.pending_payouts(std::slice::from_ref(&moved), &none, 1_000, 1)
                 .is_empty()
         );
-        let refused = w.refused_payouts(&[ev]);
-        assert_eq!(refused.len(), 1);
-        assert!(
-            refused[0].reason.contains("rewritten"),
-            "{}",
-            refused[0].reason
-        );
-        assert_eq!(refused[0].request.script_pubkey[2..], [0x22u8; 20]);
-        // the amount rewritten (still within the note)
-        let mut less = memo.clone();
-        less[4..12].copy_from_slice(&1000u64.to_le_bytes());
-        assert!(
-            w.pending_payouts(&[event(100, tx, less)], 110, 1)
-                .is_empty()
-        );
-        // the nonce rewritten
-        let mut renonced = memo.clone();
-        renonced[12] ^= 1;
-        assert!(
-            w.pending_payouts(&[event(100, tx, renonced)], 110, 1)
-                .is_empty()
-        );
-        // a version 1 memo for the same note, asking rightly
-        let v1 = event(100, tx, build_unbound_payout_memo(4000, &script));
-        assert!(
-            w.pending_payouts(std::slice::from_ref(&v1), 110, 1)
-                .is_empty()
-        );
-        let refused = w.refused_payouts(&[v1]);
-        assert_eq!(refused.len(), 1);
-        assert!(
-            refused[0].reason.contains("version 1"),
-            "{}",
-            refused[0].reason
-        );
+        // a record from before the h_body field names the carrier only
+        w.payouts[0].h_body = None;
+        assert_eq!(w.pending_payouts(&[moved], &none, 1_000, 1).len(), 1);
+        // a refused payout (below dust, say) is recorded once too, and is
+        // not in flight
+        w.record_payout(&pending[1], None);
+        assert!(w.pending_payouts(&events[2..], &none, 1_000, 1).is_empty());
+        assert_eq!(w.in_flight(&confirmed), 0);
+        // an event without the script (a client that did not open the body)
+        let mut light = burn(100, 5, &[0x51], 4);
+        light.burn_script = None;
+        assert!(w.pending_payouts(&[light], &none, 1_000, 1).is_empty());
     }
 }

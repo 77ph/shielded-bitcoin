@@ -8,8 +8,8 @@ use group::{Curve, Group};
 use proptest::prelude::*;
 use sba_core::address::{Network, PaymentAddress};
 use sba_core::envelope::{
-    ENVELOPE_LEN, Envelope, HEADER_LEN, MINT_LEN, MintEnvelope, PROOF_LEN, TransferBody,
-    TransferEnvelope, parse_envelope,
+    BURN_ENVELOPE_LEN, BurnBody, BurnEnvelope, ENVELOPE_LEN, Envelope, HEADER_LEN, MINT_LEN,
+    MintEnvelope, PROOF_LEN, TransferBody, TransferEnvelope, parse_envelope,
 };
 use sba_core::imt::{ImtError, IndexedMerkleTree};
 use sba_core::keys::{Seed, WalletKeys};
@@ -91,6 +91,7 @@ fn bytes_of(e: &Envelope) -> Vec<u8> {
     match e {
         Envelope::Transfer(t) => t.to_bytes(),
         Envelope::Mint(m) => m.to_bytes(),
+        Envelope::Burn(b) => b.to_bytes(),
     }
 }
 
@@ -197,20 +198,27 @@ proptest! {
         proof in prop::collection::vec(any::<u8>(), PROOF_LEN),
         value in any::<u64>(),
         d in any::<[u8; 11]>(),
+        script in prop::collection::vec(any::<u8>(), 1..=34),
         at in any::<usize>(),
         x in 1u8..,
     ) {
-        let t = TransferEnvelope { body: body.clone(), proof };
+        let t = TransferEnvelope { body: body.clone(), proof: proof.clone() };
         let m = MintEnvelope {
             note: NotePlaintext { value, d, rseed: body.nullifiers[0] },
             pk_d: body.pk_eph[0],
         };
+        let u = BurnEnvelope {
+            body: BurnBody { base: body.clone(), v_burn: value, script_pubkey: script },
+            proof,
+        };
         let tb = t.to_bytes();
         let mb = m.to_bytes();
-        prop_assert_eq!((tb.len(), mb.len()), (ENVELOPE_LEN, MINT_LEN));
+        let ub = u.to_bytes();
+        prop_assert_eq!((tb.len(), mb.len(), ub.len()), (ENVELOPE_LEN, MINT_LEN, BURN_ENVELOPE_LEN));
         prop_assert_eq!(parse_envelope(&tb), Ok(Envelope::Transfer(t)));
         prop_assert_eq!(parse_envelope(&mb), Ok(Envelope::Mint(m)));
-        for b in [tb, mb] {
+        prop_assert_eq!(parse_envelope(&ub), Ok(Envelope::Burn(u)));
+        for b in [tb, mb, ub] {
             // one byte flipped: refused, or accepted as the canonical bytes
             // of another envelope; in the header always refused
             let i = at % b.len();

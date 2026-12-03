@@ -86,7 +86,7 @@ pub fn carrier_tx(envelope: &[u8], nonce: u32) -> Transaction {
     }
 }
 
-/// A carrier with a payout memo in a second OP_RETURN.
+/// A carrier with an `sbx` memo in a second OP_RETURN.
 pub fn carrier_tx_with_memo(envelope: &[u8], memo: &[u8], nonce: u32) -> Transaction {
     Transaction {
         version: Version::TWO,

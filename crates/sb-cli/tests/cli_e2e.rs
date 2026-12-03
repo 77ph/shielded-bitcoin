@@ -680,6 +680,9 @@ fn full_cycle_on_fake_node() {
     // the request is pending once its carrier is k_min blocks below the tip
     let listed = cli.ok(&["payouts", "--name", "operator", "--no-broadcast"]);
     assert!(listed.contains("0 pending"), "{listed}");
+    // the payout's fee comes out of the vault: the operator funds it beyond
+    // the pool's value (docs/BOUNDARY.md, "Supply")
+    shared.fund(&script_of(&op_funding), 100_000);
     shared.mine(80);
     cli.ok(&["sync"]);
     let listed = cli.ok(&["payouts", "--name", "operator", "--no-broadcast"]);
@@ -697,6 +700,10 @@ fn full_cycle_on_fake_node() {
         cli.ok(&["payouts", "--name", "operator"])
             .contains("0 pending")
     );
+    // replay saw the release and the change back to the vault: still backed
+    cli.ok(&["sync"]);
+    let status = cli.ok(&["status"]);
+    assert!(status.contains(": backed"), "{status}");
 
     // verified sync: `sb serve` over the fake node, a fresh data directory
     // replays from its API with and without a header source and reaches the
@@ -746,14 +753,35 @@ fn full_cycle_on_fake_node() {
             assert!(synced.contains("bare light sync"), "{synced}");
         }
         let a = light.ok(&["status"]);
+        // the vault ledger is a full replay's alone: a light source hands over
+        // the carriers, and the light state says so
+        let but_vault = |s: &str| -> Vec<String> {
+            s.lines()
+                .skip(1)
+                .filter(|l| !l.starts_with("vault:"))
+                .map(str::to_string)
+                .collect()
+        };
+        assert!(a.contains("vault: 0 sat") && a.contains("partial"), "{a}");
         assert_eq!(
-            a.lines().skip(1).collect::<Vec<_>>(),
-            full_status.lines().skip(1).collect::<Vec<_>>(),
+            but_vault(&a),
+            but_vault(&full_status),
             "light replay differs from full replay for {spec}"
         );
+        // the state files agree but for the vault ledger: the light one is
+        // marked partial, the full one holds the vault's outputs
         let state_full = std::fs::read_to_string(dir.join("state-e2e.json")).unwrap();
         let state_light = std::fs::read_to_string(light_dir.join("state-e2e.json")).unwrap();
-        assert_eq!(state_full, state_light);
+        let without_vault = |s: &str| -> (serde_json::Value, serde_json::Value) {
+            let mut v: serde_json::Value = serde_json::from_str(s).unwrap();
+            let vault = v.as_object_mut().unwrap().remove("vault").unwrap();
+            (v, vault)
+        };
+        let (full, full_vault) = without_vault(&state_full);
+        let (light, light_vault) = without_vault(&state_light);
+        assert_eq!(full, light);
+        assert_eq!(light_vault["partial"], serde_json::Value::Bool(true));
+        assert!(!full_vault["outputs"].as_array().unwrap().is_empty());
     }
     // the API answers by hash and refuses junk; a bare light source cannot publish
     let tip: serde_json::Value = ureq::get(&format!("{api_url}/tip"))

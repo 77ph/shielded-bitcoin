@@ -29,7 +29,9 @@ use halo2_proofs::plonk::{
 };
 use halo2_proofs::poly::Rotation;
 
-use sba_core::batch::{BatchParams, BatchWitness, DIGEST_CHUNK, SLOT_ELEMENTS, SlotWitness};
+use sba_core::batch::{
+    BatchParams, BatchWitness, DIGEST_CHUNK, SLOT_ELEMENTS, SLOT_H_BODY, SlotWitness,
+};
 use sba_core::tree::{DEPTH, EMPTY_ROOTS};
 use sba_primitives::Fp;
 use sba_primitives::tags::{t_batch, t_imt, t_leaf, t_node, t_state};
@@ -700,7 +702,11 @@ impl BatchCircuit {
             let h_anchor = elems[0].clone();
             let r_anchor = elems[1].clone();
             let nfs = [elems[2].clone(), elems[3].clone()];
-            let h_body = elems[SLOT_ELEMENTS - 2].clone();
+            let h_body = elems[SLOT_H_BODY].clone();
+            // the public value (SLOT_V_PUB) is committed into D and, for a
+            // transfer slot, bound to its proof's v_burn by the embedding
+            // circuit's link (step3/step4/step5); the relation itself only
+            // needs the slot's shape
             let kind = elems[SLOT_ELEMENTS - 1].clone();
             // and the other way round: a non-zero h_body makes the slot
             // active (with the zeroing above, active ⟺ h_body ≠ 0), so
@@ -709,7 +715,7 @@ impl BatchCircuit {
             let inv = ctx.witness(
                 l,
                 if known {
-                    Value::known(elems_native[SLOT_ELEMENTS - 2].invert().unwrap_or(Fp::ZERO))
+                    Value::known(elems_native[SLOT_H_BODY].invert().unwrap_or(Fp::ZERO))
                 } else {
                     Value::unknown()
                 },
@@ -1061,6 +1067,7 @@ pub(crate) mod tests_support {
                     },
                 ],
                 h_body: Fp::from(77 + seed),
+                v_pub: 0,
                 mint: false,
             };
             let anchor_siblings = if h_anchor < p.activation {
@@ -1108,6 +1115,7 @@ pub(crate) mod tests_support {
                     NO_CT,
                 ],
                 h_body: Fp::from(99 + seed),
+                v_pub: 100 + seed,
                 mint: true,
             };
             let pk: Affine = Option::from(Affine::from_xy(st.pk_eph[0].0, st.pk_eph[0].1)).unwrap();

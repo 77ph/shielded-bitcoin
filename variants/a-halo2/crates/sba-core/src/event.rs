@@ -2,7 +2,7 @@
 //! indexer (producer) and wallets (consumers). Transfers and development
 //! mints both create note leaves, so wallets scan them uniformly.
 
-use crate::envelope::{MintEnvelope, TransferEnvelope};
+use crate::envelope::{BurnEnvelope, MintEnvelope, TransferEnvelope};
 use crate::note::NoteCiphertext;
 use crate::recovery::CT_OUT_LEN;
 use crate::{Affine, Fp};
@@ -18,6 +18,8 @@ pub fn txid_hex(txid: &[u8; 32]) -> String {
 pub enum EventKind {
     Transfer,
     Mint,
+    /// A transfer with a public value leaving the pool (`docs/BOUNDARY.md`, "Redeem").
+    Burn,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -42,6 +44,11 @@ pub struct AcceptedEvent {
     pub leaves: Vec<Fp>,
     /// Opaque memo published next to the envelope (deployment extensions).
     pub memo: Option<Vec<u8>>,
+    /// The public value: a mint's minted value, a burn's `v_burn`, zero
+    /// for a transfer (`docs/BOUNDARY.md`, "Supply").
+    pub v_pub: u64,
+    /// A burn's release script.
+    pub burn_script: Option<Vec<u8>>,
 }
 
 impl AcceptedEvent {
@@ -70,6 +77,40 @@ impl AcceptedEvent {
             first_position,
             leaves,
             memo: None,
+            v_pub: 0,
+            burn_script: None,
+        }
+    }
+
+    /// A burn (`docs/BOUNDARY.md`, "Redeem"): a transfer's event with the
+    /// value leaving the pool and the script that receives it.
+    pub fn from_burn(
+        height: u32,
+        tx_index: u32,
+        txid: [u8; 32],
+        env: &BurnEnvelope,
+        h_body: Fp,
+        first_position: u64,
+        leaves: Vec<Fp>,
+    ) -> Self {
+        let b = &env.body.base;
+        AcceptedEvent {
+            kind: EventKind::Burn,
+            height,
+            tx_index,
+            txid,
+            raw: env.to_bytes(),
+            h_body,
+            nullifiers: b.nullifiers.to_vec(),
+            outputs: (0..b.pk_eph.len())
+                .map(|j| (b.pk_eph[j], b.ct_note[j]))
+                .collect(),
+            ct_out: Some(b.ct_out),
+            first_position,
+            leaves,
+            memo: None,
+            v_pub: env.body.v_burn,
+            burn_script: Some(env.body.script_pubkey.clone()),
         }
     }
 
@@ -98,6 +139,8 @@ impl AcceptedEvent {
             first_position,
             leaves: vec![leaf],
             memo: None,
+            v_pub: env.note.value,
+            burn_script: None,
         }
     }
 }

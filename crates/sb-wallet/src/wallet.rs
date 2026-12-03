@@ -24,8 +24,8 @@ use sb_primitives::encoding::{fr_from_bytes, fr_to_bytes, point_from_bytes, poin
 use sb_primitives::{Fr, JubjubAffine};
 
 use crate::builder::{
-    BuildError, BuiltSwap, BuiltTransfer, Recipient, SpendableNote, SwapInput, SwapOutput,
-    build_swap_transfer, build_transfer_seeded,
+    BuildError, BuiltBurn, BuiltSwap, BuiltTransfer, Recipient, SpendableNote, SwapInput,
+    SwapOutput, build_burn, build_swap_transfer, build_transfer_seeded,
 };
 use crate::scan::{scan_incoming, scan_outgoing};
 
@@ -196,6 +196,14 @@ pub struct PayoutRecord {
     pub amount: u64,
     pub script_hex: String,
     pub paid_txid: Option<String>,
+    /// What the payment took from the vault, the amount and the fee, once
+    /// signed: reserved against the vault until the chain confirms it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outflow: Option<u64>,
+    /// The signed payment, kept for re-broadcast until the chain confirms it
+    /// (the record is written before the broadcast).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tx_hex: Option<String>,
 }
 
 /// The encrypted file format is `sb_common::filecrypto` (version 2,
@@ -740,6 +748,56 @@ impl Wallet {
                 n.locked_by = Some(lock.clone());
             }
         }
+        Ok(built)
+    }
+
+    /// Redeem `amount` to `script_pubkey` (`docs/BOUNDARY.md`, "Redeem"): a
+    /// burn of our plain notes with the change back to us. The inputs are
+    /// locked until the burn is accepted, as for a payment.
+    #[allow(clippy::too_many_arguments)]
+    pub fn build_withdraw<R: RngCore + CryptoRng>(
+        &mut self,
+        params: &TransferParams,
+        const_salt: &[u8; 32],
+        tree: &NoteTree,
+        h_anchor: u32,
+        anchor_size: u64,
+        amount: u64,
+        script_pubkey: &[u8],
+        rng: &mut R,
+    ) -> Result<BuiltBurn, WalletError> {
+        let selected: Vec<NoteRecord> = self
+            .select_inputs(amount, anchor_size)?
+            .into_iter()
+            .cloned()
+            .collect();
+        let inputs: Vec<SpendableNote> = selected
+            .iter()
+            .map(|n| n.spendable())
+            .collect::<Result<_, _>>()?;
+        let total: u64 = selected.iter().map(|n| n.value).sum();
+        let mut outputs = Vec::new();
+        if total > amount {
+            outputs.push(Recipient {
+                address: self.default_address(),
+                value: total - amount,
+            });
+        }
+        let built = build_burn(
+            params,
+            &self.keys,
+            const_salt,
+            tree,
+            h_anchor,
+            anchor_size,
+            &inputs,
+            &outputs,
+            amount,
+            script_pubkey,
+            rng,
+        )?;
+        let positions: Vec<u64> = selected.iter().map(|n| n.pos).collect();
+        self.lock_inputs(&positions, &built.statement.h_body);
         Ok(built)
     }
 }

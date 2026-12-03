@@ -240,13 +240,15 @@ mod chain_tests {
             "with the key's {n_keys} commitments as inputs and the base bit: {} public inputs",
             instance.len()
         );
-        assert_eq!(instance.len(), 221 + 2 * n_keys + 1);
+        // 222 of the capture (the transfer's 18 public inputs among them),
+        // two coordinates per key commitment, the base bit
+        assert_eq!(instance.len(), 222 + 2 * n_keys + 1);
         MockProver::run(15, &circuit, vec![instance.clone()])
             .unwrap()
             .assert_satisfied();
         // a wrong key commitment coordinate is refused (the MSM moves)
         let mut bad = instance.clone();
-        bad[221] += super::q::F::ONE;
+        bad[222] += super::q::F::ONE;
         assert!(
             MockProver::run(15, &circuit, vec![bad])
                 .unwrap()

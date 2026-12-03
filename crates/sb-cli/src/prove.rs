@@ -132,6 +132,7 @@ pub(crate) fn run(ctx: &Ctx, from: Option<u32>, dry_run: bool) -> Result<usize> 
                         EventKind::Mint => ("mint", None),
                         EventKind::Transfer => ("transfer", Some(envelope_proof(&ev.raw)?)),
                         EventKind::Swap => ("swap", Some(envelope_proof(&ev.raw)?)),
+                        EventKind::Burn => ("burn", Some(envelope_proof(&ev.raw)?)),
                     };
                     slots.push(Some(SlotJson {
                         elements: st

@@ -136,9 +136,10 @@ The signature binds:
   §7), so the vault can publish exactly this transfer and no other under
   this authorization; the envelope bytes themselves travel in the request
   and the vault recomputes `h_body` from them;
-* **the memo**: a withdraw's payout memo (`BOUNDARY.md`) is not part of
-  the proof, so a relayer could redirect it; here it is signed, so the
-  vault (or anyone between) cannot;
+* **the memo**: a carrier memo is not part of the proof (a withdraw's
+  destination is, since 3 December 2026: a burn names it under `h_body`,
+  `BOUNDARY.md` "Redeem"); whatever memo the client attaches is signed,
+  so the vault (or anyone between) cannot change it;
 * **the most it may cost**: `max_fee` is the client's ceiling; the vault
   charges the actual fee (§5), never more than the ceiling;
 * **the deployment**: a signature for one deployment is meaningless in
@@ -185,7 +186,7 @@ and nothing is charged:
 |---|---|---|
 | R1 | the request parses; `P` is a valid x-only key; the signature verifies over `m` (§3) | `bad signature` |
 | R2 | `deposited(P) > 0` | `no deposit for this key` (a deposit still shallower than `K_min` says `deposit not settled yet`) |
-| R3 | the envelope is a transfer (kind `0x01`, or `0x03` in a swap-enabled deployment) that the indexer would accept at `tip + 1`: parses, anchor in the window with the right root, nullifiers unspent, proof verifies (the sponsored relayer's check, `BOUNDARY.md` model 3); mints are refused; a memo must be a payout memo of at most 80 bytes; the envelope must not be one the vault already published that still waits for a block | `rejected: …` |
+| R3 | the envelope is a transfer (kind `0x01`, a burn `0x04`, or `0x03` in a swap-enabled deployment) that the indexer would accept at `tip + 1`: parses, anchor in the window with the right root, nullifiers unspent, proof verifies (the sponsored relayer's check, `BOUNDARY.md` model 3); mints are refused; a memo must carry the `"sbx"` magic and be at most 80 bytes; the envelope must not be one the vault already published that still waits for a block | `rejected: …` |
 | R4 | the carrier is built from the pool at the vault's fee rate; `fee = miner fee of the carrier (commit + reveal in witness mode) + margin`; `fee ≤ max_fee` and `fee ≤ credit(P)` | `fee N exceeds max_fee M` / `insufficient credit: C, need N` |
 | R5 | the ledger entry `(P, h_body, fee, txid)` is written to disk **before** the broadcast | (a write failure refuses) |
 
@@ -417,7 +418,7 @@ On the private signet (`RUNS.md`, 29 October 2026; OP_RETURN carrier,
 |---|---|---|
 | deposit of 2 500 sat | the client's own carrier, 825 vB | an ordinary transfer |
 | transfer draw | **833 sat** | 823 vB + margin; equals `/info`'s estimate for one pool input |
-| withdraw draw (34-byte memo) | **878 sat** | 868 vB + margin; the estimate assumes a 46-byte memo (890) |
+| withdraw draw (34-byte memo) | **878 sat** | 868 vB + margin; the estimate assumed a 46-byte memo (890). Measured under the memo withdraw of before 3 December 2026; a withdraw is now a 743-byte burn envelope with no memo, and `/info`'s `withdraw` estimate is that carrier's |
 | reclaim of 2 789 sat | **833 sat** | 1 956 sat returned |
 | refusals: `max_fee 1`, credit 789 < 833, reclaim below its fee, bad signature, unknown key, duplicate | nothing | the rule's order of §5 |
 

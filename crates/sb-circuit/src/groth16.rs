@@ -58,6 +58,7 @@ impl TransferParams {
         let circuit = TransferCircuit {
             statement: Some(statement.clone()),
             witness: Some(witness.clone()),
+            v_burn_raw: None,
         };
         let proof = Groth16::<Bls12_381>::prove(&self.pk, circuit, rng)?;
         Ok(proof_to_bytes(&proof)?)

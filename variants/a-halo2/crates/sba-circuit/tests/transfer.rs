@@ -8,8 +8,8 @@ use rand::SeedableRng;
 use rand::rngs::StdRng;
 
 use sba_circuit::{
-    InputWitness, K, OutputWitness, TransferCircuit, TransferParams, TransferStatement,
-    TransferWitness,
+    InputWitness, K, NUM_PUBLIC_INPUTS, OutputWitness, TransferCircuit, TransferParams,
+    TransferStatement, TransferWitness,
 };
 use sba_core::envelope::{PROOF_LEN, TransferBody, TransferEnvelope};
 use sba_core::keys::{Seed, WalletKeys};
@@ -19,6 +19,19 @@ use sba_core::tree::NoteTree;
 use sba_primitives::Fp;
 
 fn sample() -> (TransferStatement, TransferWitness) {
+    sample_with(0)
+}
+
+/// [`sample`] with `v_burn` of Alice's change leaving the pool: the second
+/// output is `300 − v_burn` and the statement names `v_burn`.
+fn sample_with(v_burn: u64) -> (TransferStatement, TransferWitness) {
+    sample_values(300 - v_burn, v_burn)
+}
+
+/// Alice's change output of `change` (whatever the inputs hold) and the
+/// statement naming `v_burn`: unbalanced unless `700 + change + v_burn`
+/// is the inputs' 1000.
+fn sample_values(change: u64, v_burn: u64) -> (TransferStatement, TransferWitness) {
     let mut rng = StdRng::seed_from_u64(42);
     let alice = WalletKeys::from_seed(&Seed([1u8; 32]));
     let bob = WalletKeys::from_seed(&Seed([2u8; 32]));
@@ -68,7 +81,7 @@ fn sample() -> (TransferStatement, TransferWitness) {
         },
         OutputWitness {
             note: NotePlaintext {
-                value: 300,
+                value: change,
                 d: a1.d,
                 rseed: Fp::random(&mut rng),
             },
@@ -111,6 +124,7 @@ fn sample() -> (TransferStatement, TransferWitness) {
         pk_eph: [e0, e1],
         ct_note: [c0, c1],
         h_body: body.h_body(&salt_bytes),
+        v_burn,
     };
     let w = TransferWitness {
         sk_spend: alice.sk_spend,
@@ -127,6 +141,7 @@ fn real_transfer_proves_and_verifies() {
         statement: Some(st.clone()),
         witness: Some(w.clone()),
         negate_g_d: false,
+        v_burn_raw: None,
     };
     MockProver::run(K, &circuit, vec![st.to_field_elements()])
         .unwrap()
@@ -163,6 +178,9 @@ fn real_transfer_proves_and_verifies() {
     let mut bad = st.clone();
     bad.h_body += Fp::one();
     assert!(!verifier.verify(&bad, &proof));
+    let mut bad = st.clone();
+    bad.v_burn = 1;
+    assert!(!verifier.verify(&bad, &proof), "a transfer claiming a burn");
     let mut bad_proof = proof.clone();
     bad_proof[100] ^= 1;
     assert!(!verifier.verify(&st, &bad_proof));
@@ -174,6 +192,75 @@ fn real_transfer_proves_and_verifies() {
 }
 
 #[test]
+fn a_burn_balances_inputs_against_outputs_and_the_public_value() {
+    let (st, w) = sample_with(100);
+    assert_eq!(
+        st.to_field_elements()[NUM_PUBLIC_INPUTS - 1],
+        Fp::from(100u64)
+    );
+    let ok = |st: &TransferStatement| {
+        let circuit = TransferCircuit {
+            statement: Some(st.clone()),
+            witness: Some(w.clone()),
+            negate_g_d: false,
+            v_burn_raw: None,
+        };
+        MockProver::run(K, &circuit, vec![st.to_field_elements()])
+            .unwrap()
+            .verify()
+            .is_ok()
+    };
+    assert!(ok(&st));
+    // the value leaving the pool is exactly what the outputs lack
+    for wrong in [0u64, 99, 101, 1_000] {
+        let mut bad = st.clone();
+        bad.v_burn = wrong;
+        assert!(!ok(&bad), "v_burn {wrong} accepted");
+    }
+}
+
+#[test]
+fn the_burn_value_is_range_checked() {
+    // the outputs sum to one satoshi more than the inputs; a "burn" of −1
+    // (p − 1) balances the sum in the field, and only the 64-bit bound on
+    // v_burn refuses it: without the bound a note is made from nothing
+    let (st, w) = sample_values(301, 0);
+    let wrapped = -Fp::one();
+    assert_eq!(
+        Fp::from(1000u64),
+        Fp::from(1001u64) + wrapped,
+        "balanced in the field"
+    );
+    let mut instance = st.to_field_elements();
+    instance[NUM_PUBLIC_INPUTS - 1] = wrapped;
+    let circuit = TransferCircuit {
+        statement: Some(st.clone()),
+        witness: Some(w.clone()),
+        negate_g_d: false,
+        v_burn_raw: Some(wrapped),
+    };
+    assert!(
+        MockProver::run(K, &circuit, vec![instance])
+            .unwrap()
+            .verify()
+            .is_err(),
+        "a wrapped v_burn accepted"
+    );
+    // the same hook with the amount in range is the honest relation
+    let (st, w) = sample_with(100);
+    let circuit = TransferCircuit {
+        statement: Some(st.clone()),
+        witness: Some(w),
+        negate_g_d: false,
+        v_burn_raw: Some(Fp::from(100u64)),
+    };
+    MockProver::run(K, &circuit, vec![st.to_field_elements()])
+        .unwrap()
+        .verify()
+        .unwrap();
+}
+
+#[test]
 fn unsatisfiable_witnesses_are_refused_by_the_mock_prover() {
     let (st, mut w) = sample();
     // a wrong position: the Merkle root check fails (the input is real)
@@ -182,6 +269,7 @@ fn unsatisfiable_witnesses_are_refused_by_the_mock_prover() {
         statement: Some(st.clone()),
         witness: Some(w),
         negate_g_d: false,
+        v_burn_raw: None,
     };
     assert!(
         MockProver::run(K, &circuit, vec![st.to_field_elements()])
@@ -223,6 +311,7 @@ fn the_odd_root_of_g_d_is_refused_by_the_mock_prover() {
         statement: Some(st.clone()),
         witness: Some(w),
         negate_g_d: true,
+        v_burn_raw: None,
     };
     let err = MockProver::run(K, &circuit, vec![st.to_field_elements()])
         .unwrap()

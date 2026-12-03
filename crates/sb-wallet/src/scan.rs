@@ -202,6 +202,8 @@ mod tests {
             leaves,
             h_aux: vec![],
             memo: None,
+            v_pub: 0,
+            burn_script: None,
         };
         // the honest event: both outputs received, both read back as sent
         assert_eq!(scan_incoming(&keys.ivk, &salt, &event).len(), 2);

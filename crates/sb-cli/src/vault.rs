@@ -27,10 +27,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use sb_core::address::PaymentAddress;
-use sb_core::envelope::{ENVELOPE_LEN, Envelope, parse_envelope};
+use sb_core::envelope::{BURN_ENVELOPE_LEN, ENVELOPE_LEN, Envelope, parse_envelope};
 use sb_core::feeauth::key_commitment;
 use sb_indexer::Deployment;
-use sb_indexer::carrier::MEMO_MAGIC;
 use sb_primitives::Fr;
 use sb_primitives::encoding::{fr_from_bytes, fr_to_bytes};
 use sb_wallet::wallet::FeeAccountRecord;
@@ -43,9 +42,6 @@ use crate::relay::Relayer;
 use crate::{Ctx, OutboxEntry, PublishMode};
 
 const SERVICE: &str = "fee vault";
-/// Payout memo size used for the withdraw fee estimate (`sbx` ‖ version ‖
-/// amount ‖ nonce ‖ a P2TR script).
-const WITHDRAW_MEMO_LEN: usize = 78;
 
 // ---------------------------------------------------------------- ledger
 
@@ -205,6 +201,7 @@ fn h_body_of(envelope: &[u8], const_salt: &[u8; 32]) -> Result<Fr> {
     match parse_envelope(envelope).map_err(|e| anyhow!("rejected: malformed envelope: {e}"))? {
         Envelope::Transfer(e) => Ok(e.body.h_body(const_salt)),
         Envelope::Swap(e) => Ok(e.body.h_body(const_salt)),
+        Envelope::Burn(e) => Ok(e.body.h_body(const_salt)),
         Envelope::Mint(_) => {
             bail!("rejected: a mint pays the vault; the fee vault publishes transfers")
         }
@@ -342,10 +339,8 @@ impl Vault {
             for (i, d) in a.draws.iter_mut().enumerate() {
                 match accepted.get(&d.h_body) {
                     Some((txid, true)) if *txid == d.txid => {
-                        if !d.settled {
-                            d.settled = true;
-                            changed = true;
-                        }
+                        changed |= !d.settled;
+                        d.settled = true;
                     }
                     Some((txid, true)) => {
                         log::warn!(
@@ -361,10 +356,8 @@ impl Vault {
             for (i, r) in a.reclaims.iter_mut().enumerate() {
                 match accepted.get(&r.h_body) {
                     Some((txid, true)) if *txid == r.txid => {
-                        if !r.settled {
-                            r.settled = true;
-                            changed = true;
-                        }
+                        changed |= !r.settled;
+                        r.settled = true;
                     }
                     Some((txid, true)) => {
                         log::warn!(
@@ -652,9 +645,10 @@ impl Vault {
         }
     }
 
-    /// The fee of a one-input carrier for an envelope of the base length,
-    /// at the vault's rate, plus the margin (§7 `fee_estimate`).
-    fn estimate(&self, memo_len: Option<usize>) -> Option<u64> {
+    /// The fee of a one-input carrier for an envelope of `envelope_len`
+    /// bytes (a transfer's, or a burn's for a withdraw), at the vault's
+    /// rate, plus the margin (§7 `fee_estimate`).
+    fn estimate(&self, envelope_len: usize) -> Option<u64> {
         let coin = Coin {
             utxo: Utxo {
                 outpoint: OutPoint::null(),
@@ -664,17 +658,12 @@ impl Vault {
             chain: Chain::Receive,
             index: 0,
         };
-        let memo = memo_len.map(|n| {
-            let mut m = vec![0u8; n];
-            m[..MEMO_MAGIC.len()].copy_from_slice(&MEMO_MAGIC);
-            m
-        });
         self.r
             .build_carrier_from(
                 &[coin],
                 FundingState::default(),
-                &vec![0u8; ENVELOPE_LEN],
-                memo.as_deref(),
+                &vec![0u8; envelope_len],
+                None,
             )
             .ok()
             .map(|c| c.fee + self.margin)
@@ -701,8 +690,8 @@ impl Vault {
         o.insert(
             "fee_estimate".into(),
             json!({
-                "transfer": self.estimate(None),
-                "withdraw": self.estimate(Some(WITHDRAW_MEMO_LEN)),
+                "transfer": self.estimate(ENVELOPE_LEN),
+                "withdraw": self.estimate(BURN_ENVELOPE_LEN),
             }),
         );
         v
@@ -1117,10 +1106,11 @@ pub(crate) fn draw_from_wallet(
             deployment.name
         );
     }
-    let kind = if memo.is_some() {
-        "withdraw"
-    } else {
-        "transfer"
+    // the estimate of the envelope's kind: a burn (a withdraw) is the
+    // longer envelope
+    let kind = match parse_envelope(envelope) {
+        Ok(Envelope::Burn(_)) => "withdraw",
+        _ => "transfer",
     };
     let estimate = info["fee_estimate"][kind]
         .as_u64()

@@ -260,8 +260,8 @@ fn witness_deployment_end_to_end() {
         "{s}"
     );
 
-    // withdraw: the memo rides in an OP_RETURN output of the reveal; the
-    // operator pays it out
+    // withdraw: a burn envelope in the reveal's tapscript; the operator
+    // pays it out
     shared.mine(7);
     shared.mine(8);
     cli.ok(&["sync"]);
@@ -278,6 +278,9 @@ fn witness_deployment_end_to_end() {
     ]);
     assert!(w.contains("operator pays"), "{w}");
     shared.mine(9);
+    // the payout's fee comes out of the vault: the operator funds it beyond
+    // the pool's value (docs/BOUNDARY.md, "Supply")
+    shared.fund(&script_of(&op_funding), 100_000);
     // the payout waits until its carrier is k_min blocks deep
     shared.mine(90);
     cli.ok(&["sync"]);

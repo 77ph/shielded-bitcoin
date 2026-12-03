@@ -104,6 +104,7 @@ impl Sim {
             h_aux: [Fr::from(0u64); N_OUT],
             mint: false,
             swap: false,
+            v_pub: 0,
         };
         let anchor_siblings = if pre {
             [Fr::from(0u64); sb_core::tree::DEPTH]
@@ -160,6 +161,7 @@ impl Sim {
             h_aux: [Fr::from(0u64); N_OUT],
             mint: true,
             swap: false,
+            v_pub: 1_000,
         };
         let leaf = note_leaf_aux(
             &salt(),

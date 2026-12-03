@@ -1,4 +1,4 @@
-# Shielded Bitcoin implementation profile (draft v0.2)
+# Shielded Bitcoin implementation profile (draft v0.3)
 
 Status: **draft, not frozen**. Every choice here is subject to change until the
 first trusted setup is run. After that, the profile is versioned and changes
@@ -245,7 +245,7 @@ transfers are padded with dummy notes (§8.2 below). Any other arity is invalid.
 |---|---|---|---|
 | 0 | `magic` | 3 | ASCII `"btc"` |
 | 1 | `version` | 1 | `0x01` |
-| 2 | `kind` | 1 | `0x01` transfer (this profile); `0x02` and `0x03` are the deployment-layer mint of `BOUNDARY.md` and the swap extension of `SWAP.md`, each with its own body layout |
+| 2 | `kind` | 1 | `0x01` transfer (this profile); `0x02` and `0x03` are the deployment-layer mint of `BOUNDARY.md` and the swap extension of `SWAP.md`, each with its own body layout; `0x04` is the burn of `BOUNDARY.md` ("Redeem"): this body followed by `v_burn` (u64 LE), a script length (`1..=34`), the script and zero padding to 34 bytes, 43 bytes in all, `h_body` over the whole |
 | 3 | `reserved` | 1 | `0x00`, must be zero |
 | 4 | `h_anchor` | 4 | u32 LE block height |
 | 5 | `input_count` | 1 | CompactSize, value `2` |
@@ -299,10 +299,16 @@ x = [ const_salt,
       nf_0, nf_1,
       pk_eph_0.x, pk_eph_0.y, pk_eph_1.x, pk_eph_1.y,
       c_0^0, c_1^0, tag^0,  c_0^1, c_1^1, tag^1,
-      h_body ]                                         # 17 Fr elements
+      h_body,
+      v_burn ]                                         # 18 Fr elements
 ```
 
-`r_anchor = R[h_anchor]` is derived by replay, never serialised.
+`r_anchor = R[h_anchor]` is derived by replay, never serialised. `v_burn`
+is the value leaving the pool (`BOUNDARY.md`, "Redeem"): `0` for a
+transfer (kind `0x01`) or a swap (`0x03`, whose circuit enforces it), the
+body's `v_burn` for a burn (`0x04`). Replay derives it from the kind and
+body it parsed, never from the prover, so the statement is a function of
+the published envelope.
 `const_salt` (its `Fr` embedding, §7.2) is a public input rather than a
 circuit constant so that one trusted setup serves every deployment; the
 indexer supplies its own deployment's value. The circuit also enforces
@@ -336,15 +342,18 @@ real zero-value note to one of the sender's own addresses.
 5. For each output: `pk_d = [8] pk_d_root`, `G_d = DiversifyHash(d)`,
    `pk_eph`, `ss = [sk_eph] pk_d`, `ct_note` per §5.2; constrain equal to the
    public `pk_eph_j`, `ct_note_j`.
-6. Every `v` is 64-bit range checked (bit decomposition).
-7. `v_in_0 + v_in_1 == v_out_0 + v_out_1` (no overflow possible: 65 bits ≪ 255).
+6. Every `v` and `v_burn` are 64-bit range checked (bit decomposition);
+   without the bound on `v_burn` a value near the modulus would wrap the
+   sum below and create notes from nothing.
+7. `v_in_0 + v_in_1 == v_out_0 + v_out_1 + v_burn` (no overflow possible:
+   66 bits ≪ 255).
 8. `N` and `M` are constrained equal to the constants 2 and 2; `h_body`
    and `r_anchor` are each squared into one trivial constraint, so that no
    public input is left unconstrained in the R1CS (`r_anchor` would
    otherwise be free when both inputs are dummies). Replay recomputes
    `h_body` and `r_anchor` from the published envelope.
 
-Measured size: 84 362 R1CS constraints, 18 instance variables, evaluation
+Measured size: 84 427 R1CS constraints, 18 instance variables, evaluation
 domain `2^17`.
 
 ### 8.4 Proving/verifying key
@@ -367,7 +376,7 @@ A deployment is a JSON file (`deployments/<name>.json`):
 
 ```json
 {
-  "profile": "0.2",
+  "profile": "0.3",
   "name": "signet-dev-2",
   "network": "signet",
   "activation_height": 328300,
@@ -422,8 +431,10 @@ Transactions in a block are processed in block order; blocks from
 
 ## 11. Replay acceptance order (§A.7, §15)
 
-For each candidate envelope of kind `0x01` in block `H` (kinds `0x02` and
-`0x03` follow `BOUNDARY.md` and `SWAP.md` §8 under the same order):
+For each candidate envelope of kind `0x01` in block `H` (kinds `0x02`,
+`0x03` and `0x04` follow `BOUNDARY.md` and `SWAP.md` §8 under the same
+order; a burn runs steps 1–7 over its base body with its own `h_body`
+and `v_burn`, and is rejected when `v_burn = 0`):
 
 1. parse canonically (§7.1), else reject;
 2. recompute `h_body`;
@@ -451,7 +462,7 @@ events) and rolls back to the fork point, then replays forward.
 | `ct_note` 67 bytes (§A.4 estimate) | 96 bytes (3 × `Fr`) | Ciphertext/plaintext consistency must be proved in circuit (§12.1). A byte AEAD in R1CS is 30–160 k constraints per note; the Poseidon construction is ≈ 2 k. Envelope grows 610 → 700 bytes (with the 32-byte `ct_out` commitment pad). |
 | Magic `"btc"` | same | — |
 | DiversifyHash unspecified | §4.2 | — |
-| Public statement listed as a tuple | identical, 17 `Fr` public inputs, no projection | — |
+| Public statement listed as a tuple | identical plus `v_burn`: 18 `Fr` public inputs, no projection | the development boundary's redeem (`BOUNDARY.md`); zero in every transfer |
 
 ## 13. Versioning
 
@@ -474,6 +485,11 @@ events) and rolls back to the fork point, then replays forward.
 
 ### Changelog
 
+* **v0.3** (3 December 2026) — the burn (kind `0x04`, `BOUNDARY.md`
+  "Redeem"): `v_burn` is the 18th public input, block 7 reads
+  `v_in = v_out + v_burn` with `v_burn` 64-bit range checked (§7.1, §8.1,
+  §8.3, §11). A new verifying key: envelopes proven under v0.2 are not
+  valid under v0.3.
 * **v0.2** — `ct_out` made key-committing with a 32-byte zero prefix
   (padding fix), closing the last departure of §12 that weakened a property
   the paper requires in §A.1; envelope 668 → 700 bytes. Envelopes built under

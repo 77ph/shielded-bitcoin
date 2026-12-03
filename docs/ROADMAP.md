@@ -21,10 +21,10 @@ built, tested, and run on signet.
 | Area | Paper | State |
 |---|---|---|
 | Transfer layer: notes, keys, encryption, leaves, nullifiers, envelope, `h_body`, note tree | §5, §6, §9, §12, §13, §A | profile v0.2 (`PROFILE.md`), test vectors regression-locked |
-| Transfer circuit, Groth16 over BLS12-381 | §14, §B | 84 362 constraints, 17 public inputs, prove ≈ 1.5 s |
+| Transfer circuit, Groth16 over BLS12-381 | §14, §B | 84 427 constraints, 18 public inputs (`v_burn` since 3 December 2026), prove ≈ 1.5 s |
 | Deterministic replay: carrier rule, acceptance order, anchor window, checkpoints, reorgs | §8, §11, §15, §A.4–A.7 | Bitcoin Core RPC, Esplora, Electrum (pinned TLS) sources; JSON or PostgreSQL state |
 | Wallet: scanning, recovery, selection, anchor policy, locks | §10, §16, §C | encrypted wallet files, CLI |
-| Development boundary: custodial mint and withdraw via payout memos | outside §22.3 | dev-only, documented in `BOUNDARY.md` |
+| Development boundary: custodial mint and redeem by a proven burn (since 3 December 2026; payout memos before) | outside §22.3 | dev-only, documented in `BOUNDARY.md` |
 | Fee funding: fresh addresses, external funding of unfunded carriers, sponsored relayer | §20.5, §22.3 | three models, each with who pays, what it sees, what happens when it is down |
 | Verified sync from an indexer: carriers with BIP 37 proofs, root claims checked | §22.2 (the "verify an indexer's response" option) | `sb serve`, `--chain light:`; the succinct replay proof followed on 29 October (below) |
 | Parameter ceremony: BGM17 phase 1, key derivation checked against arkworks, phase 2, beacon, import of public powers-of-tau transcripts | §A.1 | `sb ceremony`, drills with real beacons, `CEREMONY.md`, `REVIEW-CEREMONY.md` |

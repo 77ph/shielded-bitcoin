@@ -258,6 +258,8 @@ fn event(
         first_position: spec.first_position,
         leaves,
         memo: None,
+        v_pub: 0,
+        burn_script: None,
     };
     (ev, expect, expect_sent)
 }

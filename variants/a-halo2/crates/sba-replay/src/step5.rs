@@ -264,6 +264,7 @@ mod tests {
                     statement: Some(st.clone()),
                     witness: Some(wit),
                     negate_g_d: false,
+                    v_burn_raw: None,
                 }],
                 &[&[&instance[..]]],
                 &mut StdRng::seed_from_u64(90 + i as u64),

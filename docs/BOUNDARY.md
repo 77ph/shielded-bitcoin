@@ -17,9 +17,8 @@ A mint is a carrier transaction that
    exactly one output, and
 2. carries a mint envelope in its single OP_RETURN (that is the base
    profile's OP_RETURN carrier; a witness deployment, `WITNESS-CARRIER.md`,
-   carries the same bytes in the reveal's tapscript, puts the memo below in
-   an OP_RETURN output of the reveal, and its unfunded template is the
-   commit output):
+   carries the same bytes in the reveal's tapscript, and its unfunded
+   template is the commit output):
 
 ```
 "btc" 0x01 0x02 0x00 ‖ v (u64 LE) ‖ d (11) ‖ rseed (32) ‖ pk_d (32)      = 89 bytes
@@ -37,50 +36,113 @@ Replay (after the ordinary carrier and parse checks):
 The minted note is an ordinary note: its creation fields are the mint's
 `h_body` and output index 0, and the standard transfer circuit spends it.
 The plaintext is public, which is acceptable for a boundary event (§20.4);
-every later transfer of that value is private.
+every later transfer of that value is private. In the replay proof
+(`REPLAY-PROOF.md` §4.2) the mint's slot carries `v` as its public value,
+so a proof client sees what entered the pool as the full replayer does.
 
-## Withdraw
+## Redeem (kind `0x04`)
 
-A withdraw is an ordinary private transfer of `amount` to the operator's
-shielded address (`boundary.operator_address`), whose carrier transaction
-additionally carries a **payout memo** in an OP_RETURN output of its own
-(the second one under the OP_RETURN carrier):
-
-```
-"sbx" 0x02 ‖ amount (u64 LE) ‖ nonce (32 bytes) ‖ destination scriptPubKey
-```
-
-The carrier rule ignores OP_RETURN outputs without the protocol magic, so the
-memo never affects replay; the indexer only records it next to the accepted
-event. The operator wallet (`sb payouts`) scans its received notes, matches
-each creating transfer's memo, pays `amount` (at most the note value) to the
-destination from the vault key once the carrier is `K_min` blocks deep, and
-records the payout under the carrier's txid and the transfer's `h_body`, so
-that it is never made twice — not even for the same envelope re-published
-under another carrier after a reorganisation.
-
-**The memo is bound to the note.** The memo is carrier data, outside the
-proof. What ties it to the transfer is the operator's output note: the
-withdrawing wallet sets that note's `rseed` to
+A redeem is a **burn**: an envelope of kind `0x04` whose body is the
+transfer body of `PROFILE.md` §7.1 (under kind `0x04`) followed by the value
+that leaves the pool and the script that is to receive it:
 
 ```
-rseed = bytes_to_fr_253(SHA-256("sb/v1/payout-rseed" ‖ memo))
+transfer body (kind 0x04) ‖ v_burn (u64 LE) ‖ len (1 byte, 1..=34) ‖ scriptPubKey ‖ zero padding to 34 bytes
 ```
 
-The proof covers `ct_note`, so the `rseed` the operator decrypts is the one
-the prover chose, and the operator pays a memo only if it derives the note's
-`rseed`. A publisher that rewrites the memo in transit (a relayer redirecting
-the payout to its own script, say) hands the operator a memo that derives
-another `rseed`; `sb payouts` shows it as refused and never pays it. So a
-payout goes to the withdrawer's destination or not at all; what a publisher
-can still do is withhold it, which it could do anyway by not publishing. The
-withdrawer keeps the memo (`<label>.json` in the outbox) and the note stays
-the operator's to settle by hand. The 32-byte nonce gives the `rseed` the
-randomness of a drawn one, so the note hides as any other. Note the double
-role of `rseed` here, hiding randomness and memo binding — the same device a
-fee-vault deposit uses to commit to its authorization key (`FEE-VAULT.md`
-§2). Version 1 memos (`0x01`, no nonce) bound nothing; the operator parses
-them, shows them as refused, and never pays them.
+The body is 43 bytes longer than a transfer's and the parse is strict: a
+length outside `1..=34` or a non-zero padding byte rejects the envelope, and
+a parsed body re-serialises to its bytes. `h_body` is over the whole burn
+body, so the kind, the value and the script are under the proof's binding,
+and `v_burn` is the last public input of the transfer statement
+(`PROFILE.md` §8.1): the circuit enforces `v_in = v_out + v_burn` with
+`v_burn` range-checked to 64 bits (§8.3 blocks 6–7). Replay runs the
+transfer's acceptance order (`PROFILE.md` §11) over the base body and
+verifies the proof under the statement it derives from the published
+envelope — `v_burn = 0` for a transfer or a swap, the body's `v_burn` for a
+burn — so a kind cannot be relabelled after proving, and a burn of nothing
+is rejected (`burn: nothing leaves the pool`). The accepted event records
+the value and the script; the outputs (the withdrawer's change, normally)
+are ordinary notes. Variant A carries the same 43 bytes after its own body
+(`PROFILE-A.md` §7).
+
+The operator wallet (`sb payouts`) reads the accepted burns from the replay
+state, pays `v_burn` to the script from the vault key once the carrier is
+`K_min` blocks deep, and records the payout under the carrier's txid and the
+burn's `h_body`, so that it is never made twice — not even for the same
+envelope re-published under another carrier after a reorganisation. A burn
+below the dust limit is recorded as refused and never paid; `sb withdraw`
+refuses to build one, and refuses a destination script longer than 34 bytes
+(every standard address fits).
+
+**What is bound, and what is not.** The destination and the amount are
+inside the proven envelope: a publisher that rewrites either (a relayer
+redirecting the payout to its own script, say) publishes an envelope whose
+proof no longer verifies, and replay rejects it. What a publisher can still
+do is withhold the envelope, which it could do anyway. What the proof does
+**not** do is make the operator pay: the vault is a single key, and the
+release is the operator's code honouring the ledger (`REMAINING.md` §3; a
+covenant or a PIPE-based lock would replace exactly this step and nothing
+else). Until 3 December 2026 a withdraw was a transfer to the operator's
+shielded address with a payout memo in a second OP_RETURN, bound to the
+operator's output note through its `rseed`. That bound the destination to
+the note but left the value in the pool as the operator's note, so the
+supply never shrank and the memo stayed outside the statement; the burn
+replaces it. The indexer still records a carrier's `"sbx"` OP_RETURN memo
+next to the event as opaque carrier data, never part of replay, and
+nothing pays on it.
+
+## Supply
+
+Let `M(h)` be the sum of the accepted mints' values up to block `h` and
+`B(h)` the sum of the accepted burns' `v_burn`. By the circuit's value
+conservation the pool's unspent notes sum to exactly `S(h) = M(h) − B(h)`
+(`sb status` prints the three numbers). A deployment is **backed** at `h`
+when the vault's unspent value `U(h)` is at least `S(h)`: every mint added
+its value to both sides and every honoured burn removes `v_burn` from
+both, so only a payout that replay did not call for — one for a burn it
+never accepted, or a second one for the same burn — can break the rule.
+The payout dedup above is the operator's half of it; replay checks the
+rule rather than trusting it.
+
+A full replay (one that reads whole blocks; a light source marks the
+ledger **partial**, and a partial ledger backs nothing) keeps a **vault
+ledger** beside the note tree. Every output on the vault script is a
+funding, whatever carried it. Every transaction spending one is a
+**spend**, classified output by output against the burns owed — the
+accepted burns the chain shows no release for, in acceptance order: an
+output whose script and value are exactly a pending burn's is that burn's
+**release** (once each; a second output of the same shape is not), an
+output back to the vault script is change, never a release, and anything
+else is **unaccounted**. A spend with an unaccounted output is a
+**breach**. The ledger rolls back with the blocks it was read from, the
+Postgres store keeps it, and `U(h)` is its unspent value.
+
+The rule gates the two places value moves:
+
+* `sb payouts` pays a pending burn `v` only while nothing halts — no
+  breach, no partial ledger, `U ≥ S` — and `U − F − v − fee ≥ S`, where
+  `F` is what this wallet has signed and the chain does not show yet (the
+  **in-flight** reserve: a payout is recorded with its outflow and its
+  signed bytes before it is broadcast, and re-broadcast until the chain
+  confirms it). The payment spends the vault's coins alone and returns the
+  change to the vault script, so the ledger sees exactly one release and
+  `U` falls by `v` and the fee; the fee wallet's other payments never
+  spend the vault's coins. One run at a time per operator wallet (a lock
+  file in the data directory). A burn the ledger already shows released is
+  not paid again whatever the operator's file says; one below `S + fee` of
+  cover is deferred, so the operator funds the vault beyond the pool's
+  value by what the fees will cost.
+* `sb mint` refuses while anything halts: no value enters a vault that
+  does not hold the pool's, or whose operator released what no burn
+  called for. A proof client cannot read the ledger and does not mint.
+
+A breach is sticky: it halts both until the block that carries it is
+gone. `sb status` prints `U`, the number of unspent vault outputs, `S`,
+backed or halted with the reason, every breach, and the burns without a
+release after `PAYOUT_WITHIN` (144) blocks — overdue, which halts nothing
+(an operator that stops paying leaves the pool backed) and which a user
+watches for.
 
 ## Fee funding
 
@@ -151,8 +213,9 @@ people's **transfer** envelopes from its own fee wallet: `POST /relay
 paying, the relayer replays to the chain tip and checks the envelope
 exactly as the indexer will at the next block (parse, anchor window and
 root, unspent nullifiers, proof); it refuses mints (they pay the vault),
-envelopes it already paid for that still wait for a block, memos that are
-not a payout memo, and more than `--max-per-hour` carriers; what it paid
+envelopes it already paid for that still wait for a block, memos without
+the `"sbx"` magic or beyond a standard OP_RETURN, and more than
+`--max-per-hour` carriers; what it paid
 for and when is kept beside its wallet file (`<wallet>.relay.json`),
 written before the carrier is broadcast, so a restart forgets neither and
 a crash between the two at worst leaves a transfer marked as paid for (the

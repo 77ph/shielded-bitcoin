@@ -191,6 +191,26 @@ impl FundingWallet {
         outputs: Vec<TxOut>,
         fee_rate: u64,
     ) -> Result<(Transaction, FundingState)> {
+        let change = self.key(Chain::Change, st.change)?.address.script_pubkey();
+        let (tx, used_change) = self.build_tx_to(coins, st, outputs, fee_rate, change)?;
+        let mut next = st;
+        if used_change {
+            next.change = st.change + 1;
+        }
+        Ok((tx, next))
+    }
+
+    /// [`Self::build_tx`] with the change to `change` (the vault script for
+    /// an operator's payout, `docs/BOUNDARY.md` "Supply"); the second value
+    /// says whether a change output was made.
+    pub fn build_tx_to(
+        &self,
+        coins: &[Coin],
+        st: FundingState,
+        outputs: Vec<TxOut>,
+        fee_rate: u64,
+        change: ScriptBuf,
+    ) -> Result<(Transaction, bool)> {
         let target: u64 = outputs
             .iter()
             .try_fold(0u64, |a, o| a.checked_add(o.value.to_sat()))
@@ -240,15 +260,13 @@ impl FundingWallet {
                 self.receive_address(st)?
             );
         }
-        let change = total - target - fee;
-        let mut next = st;
+        let change_value = total - target - fee;
         let mut output = outputs;
-        if change >= DUST_LIMIT {
-            let key = self.key(Chain::Change, st.change)?;
-            next.change = st.change + 1;
+        let used_change = change_value >= DUST_LIMIT;
+        if used_change {
             output.push(TxOut {
-                value: Amount::from_sat(change),
-                script_pubkey: key.address.script_pubkey(),
+                value: Amount::from_sat(change_value),
+                script_pubkey: change,
             });
         }
         let mut tx = Transaction {
@@ -285,7 +303,7 @@ impl FundingWallet {
             };
             tx.input[i].witness = Witness::p2wpkh(&sig, &key.pk.0);
         }
-        Ok((tx, next))
+        Ok((tx, used_change))
     }
 
     /// Look the coins up, pay `outputs`, return the signed transaction and

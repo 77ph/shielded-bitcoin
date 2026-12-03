@@ -9,7 +9,7 @@ use log::{debug, info, warn};
 
 use sb_circuit::{SwapStatement, SwapVerifier, TransferStatement, TransferVerifier};
 use sb_core::envelope::{
-    CANDIDATE_PREFIX, Envelope, MintEnvelope, ParseError, SwapEnvelope, TransferBody,
+    BurnEnvelope, CANDIDATE_PREFIX, Envelope, MintEnvelope, ParseError, SwapEnvelope, TransferBody,
     TransferEnvelope, parse_envelope,
 };
 use sb_core::event::AcceptedEvent;
@@ -52,6 +52,8 @@ pub enum RejectReason {
     MintDiversifier,
     #[error("swap: this deployment has no swap extension")]
     SwapDisabled,
+    #[error("burn: nothing leaves the pool")]
+    BurnZero,
 }
 
 /// What [`Indexer::check_transfer`] learned about a valid transfer.
@@ -96,6 +98,10 @@ pub struct Indexer {
     swap_verifier: Option<SwapVerifier>,
     pub state: ReplayState,
     vault_script: Option<ScriptBuf>,
+    /// Does the source of the sync in progress hand over full blocks? The
+    /// vault ledger (`docs/BOUNDARY.md`, "Supply") reads every transaction;
+    /// a partial block marks it partial for good.
+    full_blocks: bool,
 }
 
 impl Indexer {
@@ -109,6 +115,7 @@ impl Indexer {
             swap_verifier: None,
             state,
             vault_script,
+            full_blocks: true,
         }
     }
 
@@ -242,6 +249,14 @@ impl Indexer {
                         .collect();
                     (h, l, b.nullifiers.to_vec())
                 }
+                Envelope::Burn(bn) => {
+                    let h = bn.body.h_body(const_salt);
+                    let b = &bn.body.base;
+                    let l = (0..N_OUT)
+                        .map(|j| note_leaf(&salt_fe, &h, j as u64, &b.pk_eph[j], &b.ct_note[j]))
+                        .collect();
+                    (h, l, b.nullifiers.to_vec())
+                }
                 Envelope::Mint(m) => {
                     let h = m.h_body(const_salt);
                     let d = m
@@ -356,6 +371,7 @@ impl Indexer {
         let mut report = BlockReport::default();
         for (tx_index, tx) in block.txdata.iter().enumerate() {
             let Some(candidate) = self.deployment.carrier.extract(tx, &CANDIDATE_PREFIX) else {
+                self.scan_vault(id.height, tx);
                 continue;
             };
             let txid = tx.compute_txid().to_byte_array();
@@ -387,12 +403,39 @@ impl Indexer {
                     report.rejected += 1;
                 }
             }
+            // after the carrier: a burn in this very transaction is owed from
+            // the next one on, never released by its own carrier
+            self.scan_vault(id.height, tx);
         }
         let root = self.state.tree.root();
         self.state.roots.insert(id.height, root);
         self.state.root_tree.append(root);
         self.state.blocks.push(cp);
         report
+    }
+
+    /// The vault ledger's view of one transaction (`docs/BOUNDARY.md`,
+    /// "Supply"): outputs on the vault script and spends of them, classified
+    /// against the burns owed. Only from full blocks: a partial block (a
+    /// light source) marks the ledger partial, and it backs nothing after.
+    fn scan_vault(&mut self, height: u32, tx: &Transaction) {
+        let Some(vault) = &self.vault_script else {
+            return;
+        };
+        if !self.full_blocks {
+            self.state.vault.partial = true;
+            return;
+        }
+        let (spends, pays) = self.state.vault.touches(tx, vault);
+        if !spends && !pays {
+            return;
+        }
+        let pending = if spends {
+            self.state.pending_burns()
+        } else {
+            Vec::new()
+        };
+        self.state.vault.scan_tx(height, tx, vault, pending);
     }
 
     fn accept(
@@ -407,6 +450,7 @@ impl Indexer {
             Envelope::Transfer(env) => self.accept_transfer(height, tx_index, txid, env),
             Envelope::Mint(env) => self.accept_mint(height, tx_index, txid, tx, env),
             Envelope::Swap(env) => self.accept_swap(height, tx_index, txid, env),
+            Envelope::Burn(env) => self.accept_burn(height, tx_index, txid, env),
         }
     }
 
@@ -439,6 +483,14 @@ impl Indexer {
                     nullifiers: env.body.base.nullifiers,
                 }))
             }
+            Envelope::Burn(env) => {
+                let h_body = self.validate_burn(height, &env)?;
+                Ok(Some(TransferCheck {
+                    h_body,
+                    h_anchor: env.body.base.h_anchor,
+                    nullifiers: env.body.base.nullifiers,
+                }))
+            }
         }
     }
 
@@ -464,7 +516,7 @@ impl Indexer {
         // 2. h_body
         let h_body = body.h_body(&self.deployment.const_salt);
         let r_anchor = self.check_anchor_and_nullifiers(height, body)?;
-        let statement = self.statement(body, r_anchor, h_body);
+        let statement = self.statement(body, r_anchor, h_body, 0);
         // 6. proof
         if !self.verifier.verify(&statement, &envelope.proof) {
             return Err(RejectReason::ProofInvalid);
@@ -483,7 +535,7 @@ impl Indexer {
         let h_body = envelope.body.h_body(&self.deployment.const_salt);
         let r_anchor = self.check_anchor_and_nullifiers(height, body)?;
         let statement = SwapStatement {
-            base: self.statement(body, r_anchor, h_body),
+            base: self.statement(body, r_anchor, h_body, 0),
             h_anchor: body.h_anchor,
             h_aux: envelope.body.h_aux,
         };
@@ -493,7 +545,18 @@ impl Indexer {
         Ok(h_body)
     }
 
-    fn statement(&self, body: &TransferBody, r_anchor: Fr, h_body: Fr) -> TransferStatement {
+    /// The statement an envelope's proof is verified against. `v_burn` is
+    /// the kind's: zero for a transfer or a swap, the body's value for a
+    /// burn — derived here from what was published, never taken from the
+    /// prover, so that the instance is the body's and a kind cannot be
+    /// relabelled after proving (`docs/BOUNDARY.md`, "Redeem").
+    fn statement(
+        &self,
+        body: &TransferBody,
+        r_anchor: Fr,
+        h_body: Fr,
+        v_burn: u64,
+    ) -> TransferStatement {
         TransferStatement {
             const_salt: self.deployment.const_salt_fr(),
             r_anchor,
@@ -501,7 +564,74 @@ impl Indexer {
             pk_eph: body.pk_eph,
             ct_note: body.ct_note,
             h_body,
+            v_burn,
         }
+    }
+
+    /// A burn (`docs/BOUNDARY.md`, "Redeem"): the transfer checks over the
+    /// base body, the proof under the statement whose `v_burn` is the
+    /// body's, and a value that actually leaves the pool.
+    fn validate_burn(&self, height: u32, envelope: &BurnEnvelope) -> Result<Fr, RejectReason> {
+        let body = &envelope.body;
+        if body.v_burn == 0 {
+            return Err(RejectReason::BurnZero);
+        }
+        let h_body = body.h_body(&self.deployment.const_salt);
+        let r_anchor = self.check_anchor_and_nullifiers(height, &body.base)?;
+        let statement = self.statement(&body.base, r_anchor, h_body, body.v_burn);
+        if !self.verifier.verify(&statement, &envelope.proof) {
+            return Err(RejectReason::ProofInvalid);
+        }
+        Ok(h_body)
+    }
+
+    /// Validate and apply one burn: the notes and nullifiers as a transfer's,
+    /// the event with the value and the release script for the ledger.
+    fn accept_burn(
+        &mut self,
+        height: u32,
+        tx_index: u32,
+        txid: [u8; 32],
+        envelope: BurnEnvelope,
+    ) -> Result<AcceptedEvent, RejectReason> {
+        let h_body = self.validate_burn(height, &envelope)?;
+        let (first_position, leaves) = self.apply_body(&envelope.body.base, h_body);
+        Ok(AcceptedEvent::from_burn(
+            height,
+            tx_index,
+            txid,
+            &envelope,
+            h_body,
+            first_position,
+            leaves,
+        ))
+    }
+
+    /// Profile §11 step 7 for a plain body: the two output leaves appended,
+    /// the two nullifiers inserted.
+    fn apply_body(&mut self, body: &TransferBody, h_body: Fr) -> (u64, Vec<Fr>) {
+        let salt_fe = self.deployment.const_salt_fr();
+        let first_position = self.state.tree.size();
+        let mut leaves = Vec::with_capacity(N_OUT);
+        for j in 0..N_OUT {
+            let leaf = note_leaf(
+                &salt_fe,
+                &h_body,
+                j as u64,
+                &body.pk_eph[j],
+                &body.ct_note[j],
+            );
+            self.state.tree.append(leaf);
+            leaves.push(leaf);
+        }
+        for nf in &body.nullifiers {
+            self.state.nullifiers.insert(*nf);
+            self.state
+                .nullifier_tree
+                .insert(*nf)
+                .expect("step 5 refuses zero, duplicate, spent and over-capacity nullifiers");
+        }
+        (first_position, leaves)
     }
 
     /// Profile §11 steps 3–5; returns `r_anchor`.
@@ -604,28 +734,7 @@ impl Indexer {
         envelope: TransferEnvelope,
         h_body: Fr,
     ) -> Result<AcceptedEvent, RejectReason> {
-        let body = &envelope.body;
-        let salt_fe = self.deployment.const_salt_fr();
-        let first_position = self.state.tree.size();
-        let mut leaves = Vec::with_capacity(N_OUT);
-        for j in 0..N_OUT {
-            let leaf = note_leaf(
-                &salt_fe,
-                &h_body,
-                j as u64,
-                &body.pk_eph[j],
-                &body.ct_note[j],
-            );
-            self.state.tree.append(leaf);
-            leaves.push(leaf);
-        }
-        for nf in &body.nullifiers {
-            self.state.nullifiers.insert(*nf);
-            self.state
-                .nullifier_tree
-                .insert(*nf)
-                .expect("step 5 refuses zero, duplicate, spent and over-capacity nullifiers");
-        }
+        let (first_position, leaves) = self.apply_body(&envelope.body, h_body);
         Ok(AcceptedEvent::from_transfer(
             height,
             tx_index,
@@ -698,6 +807,7 @@ impl Indexer {
         let mut report = SyncReport::default();
         let tip = chain.tip()?;
         report.tip = Some(tip.height);
+        self.full_blocks = !chain.partial_blocks();
 
         // Reorganisation detection: walk back until a stored hash matches.
         let mut fork: Option<u32> = None;

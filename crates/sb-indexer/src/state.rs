@@ -15,6 +15,7 @@ use sb_core::tree::{DEPTH, EMPTY_ROOTS, NoteTree};
 use sb_primitives::Fr;
 
 use crate::hexbytes;
+use crate::vault::{Backing, PAYOUT_WITHIN, PendingBurn, VaultLedger};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rejection {
@@ -58,6 +59,9 @@ pub struct ReplayState {
     /// The deployment this state was built under (`Deployment::state_id`);
     /// `None` before the first sync, or in a file from before the field.
     pub deployment: Option<String>,
+    /// The vault's outputs and spends (`docs/BOUNDARY.md`, "Supply"), read
+    /// from the full blocks; empty without a boundary or on a proof client.
+    pub vault: VaultLedger,
 }
 
 /// Serialisable event record; outputs are re-derived from `raw` on load.
@@ -79,9 +83,19 @@ struct EventRecord {
     leaves: Vec<Fr>,
     #[serde(default, with = "hexbytes::opt_bytes")]
     memo: Option<Vec<u8>>,
-    /// `1` transfer, `2` mint, `3` swap; only with an empty `raw`.
+    /// `1` transfer, `2` mint, `3` swap, `4` burn; only with an empty `raw`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     kind: Option<u8>,
+    /// The public value (a mint's, a burn's); only with an empty `raw`.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    v_pub: u64,
+    /// A burn's release script; only with an empty `raw`.
+    #[serde(
+        default,
+        with = "hexbytes::opt_bytes",
+        skip_serializing_if = "Option::is_none"
+    )]
+    burn_script: Option<Vec<u8>>,
     #[serde(
         default,
         with = "hexbytes::fr_vec",
@@ -132,6 +146,8 @@ struct StateFile {
     light: Option<LightView>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     deployment: Option<String>,
+    #[serde(default, skip_serializing_if = "VaultLedger::is_empty")]
+    vault: VaultLedger,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -159,6 +175,7 @@ impl Default for ReplayState {
             root_tree: NoteTree::from_leaves(&[EMPTY_ROOTS[DEPTH]]),
             light: None,
             deployment: None,
+            vault: VaultLedger::default(),
         }
     }
 }
@@ -265,6 +282,7 @@ impl ReplayState {
 
     /// Undo every block above `height`.
     pub fn rollback_to(&mut self, height: u32) {
+        self.vault.rollback_to(height);
         // the sizes before the oldest block popped; the tree is truncated
         // once, at the end (a truncation rebuilds it from its leaves, and
         // one a block would make a deep rollback quadratic)
@@ -330,7 +348,14 @@ impl ReplayState {
                         EventKind::Transfer => 1,
                         EventKind::Mint => 2,
                         EventKind::Swap => 3,
+                        EventKind::Burn => 4,
                     }),
+                    v_pub: if e.raw.is_empty() { e.v_pub } else { 0 },
+                    burn_script: if e.raw.is_empty() {
+                        e.burn_script.clone()
+                    } else {
+                        None
+                    },
                     nullifiers: if e.raw.is_empty() {
                         e.nullifiers.clone()
                     } else {
@@ -369,6 +394,7 @@ impl ReplayState {
             rejections: self.rejections.clone(),
             light: self.light.clone(),
             deployment: self.deployment.clone(),
+            vault: self.vault.clone(),
         };
         serde_json::to_string(&f).expect("serializable")
     }
@@ -435,12 +461,17 @@ impl ReplayState {
                         leaf,
                     )
                 }
+                Envelope::Burn(b) => AcceptedEvent::from_burn(
+                    e.height,
+                    e.tx_index,
+                    e.txid,
+                    &b,
+                    e.h_body,
+                    e.first_position,
+                    e.leaves,
+                ),
             };
             ev.memo = e.memo;
-            debug_assert!(matches!(
-                ev.kind,
-                EventKind::Transfer | EventKind::Mint | EventKind::Swap
-            ));
             events.push(ev);
         }
         let mut state = ReplayState {
@@ -454,6 +485,7 @@ impl ReplayState {
             root_tree: NoteTree::new(),
             light: f.light,
             deployment: f.deployment,
+            vault: f.vault,
         };
         state.rebuild_commitments();
         Ok(state)
@@ -480,6 +512,7 @@ impl PartialEq for ReplayState {
             && self.blocks == other.blocks
             && self.events == other.events
             && self.rejections == other.rejections
+            && self.vault == other.vault
     }
 }
 
@@ -489,6 +522,7 @@ fn statement_event(e: EventRecord) -> Result<AcceptedEvent, StateError> {
         Some(1) => EventKind::Transfer,
         Some(2) => EventKind::Mint,
         Some(3) => EventKind::Swap,
+        Some(4) => EventKind::Burn,
         _ => return Err(StateError::Corrupt("statement event without a kind".into())),
     };
     let mut outputs = Vec::with_capacity(e.outputs.len());
@@ -524,5 +558,67 @@ fn statement_event(e: EventRecord) -> Result<AcceptedEvent, StateError> {
         leaves: e.leaves,
         h_aux: e.h_aux,
         memo: e.memo,
+        v_pub: e.v_pub,
+        burn_script: e.burn_script,
     })
+}
+
+fn is_zero(v: &u64) -> bool {
+    *v == 0
+}
+
+/// What entered and left the pool (`docs/BOUNDARY.md`, "Supply"): the
+/// mints' values and the burns' values over the accepted events. The pool's
+/// notes sum to `minted − burned` by the circuits' conservation; a
+/// deployment's vault must hold at least that much (the backing rule).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Supply {
+    pub minted: u64,
+    pub burned: u64,
+}
+
+impl Supply {
+    /// `minted − burned`: what the pool's notes sum to.
+    pub fn net(&self) -> u64 {
+        self.minted.saturating_sub(self.burned)
+    }
+}
+
+impl ReplayState {
+    /// The supply over the accepted events (a light client's events carry
+    /// the values from the proven statements).
+    pub fn supply(&self) -> Supply {
+        let mut s = Supply::default();
+        for e in &self.events {
+            match e.kind {
+                EventKind::Mint => s.minted = s.minted.saturating_add(e.v_pub),
+                EventKind::Burn => s.burned = s.burned.saturating_add(e.v_pub),
+                EventKind::Transfer | EventKind::Swap => {}
+            }
+        }
+        s
+    }
+
+    /// The accepted burns the chain shows no release for, in acceptance
+    /// order: what the operator owes.
+    pub fn pending_burns(&self) -> Vec<PendingBurn> {
+        crate::vault::pending_burns(&self.events, &self.vault)
+    }
+
+    /// The backing rule at `tip` (`docs/BOUNDARY.md`, "Supply"): the vault's
+    /// unspent value against the pool's, with what halts value from moving.
+    pub fn backing(&self, tip: u32) -> Backing {
+        let overdue = self
+            .pending_burns()
+            .iter()
+            .filter(|b| b.height.saturating_add(PAYOUT_WITHIN) <= tip)
+            .count();
+        Backing {
+            vault: self.vault.unspent(),
+            supply: self.supply().net(),
+            breaches: self.vault.breaches().count(),
+            overdue,
+            partial: self.vault.partial,
+        }
+    }
 }

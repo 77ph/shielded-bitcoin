@@ -126,8 +126,8 @@ fn main() {
         .x_only_public_key()
         .0
     };
-    let memo =
-        sb_wallet::payout::build_payout_memo(1_000, &[0x5au8; 32], &[0x00, 0x14, 0x11, 0x22, 0x33]);
+    // an opaque carrier memo (the relayers' "sbx" magic, any payload)
+    let memo = [b"sbx".as_slice(), &[0x02], &[0x5au8; 32]].concat();
     put(
         "carrier_script",
         "opreturn_s",
@@ -215,6 +215,7 @@ fn main() {
             tag: Fp::from(3u64),
         }; 2],
         h_body: Fp::from(14u64),
+        v_pub: 0,
         mint: false,
     };
     let step = ProvenStep {

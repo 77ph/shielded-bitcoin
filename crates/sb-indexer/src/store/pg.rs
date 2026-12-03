@@ -19,6 +19,7 @@ use sb_primitives::encoding::{fr_from_bytes, fr_to_bytes};
 
 use super::{StateStore, StoreError};
 use crate::state::{BlockCheckpoint, Rejection, ReplayState};
+use crate::vault::{VaultLedger, VaultOutput, VaultSpend};
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sb_blocks (
@@ -42,6 +43,15 @@ CREATE TABLE IF NOT EXISTS sb_rejections (
     deployment text NOT NULL, idx int NOT NULL, height int NOT NULL, tx_index int NOT NULL,
     txid bytea NOT NULL, reason text NOT NULL,
     PRIMARY KEY (deployment, idx));
+CREATE TABLE IF NOT EXISTS sb_vault_outputs (
+    deployment text NOT NULL, idx int NOT NULL, height int NOT NULL, txid bytea NOT NULL,
+    vout int NOT NULL, value bigint NOT NULL, spent_at int,
+    PRIMARY KEY (deployment, idx));
+CREATE TABLE IF NOT EXISTS sb_vault_spends (
+    deployment text NOT NULL, idx int NOT NULL, height int NOT NULL, spend text NOT NULL,
+    PRIMARY KEY (deployment, idx));
+CREATE TABLE IF NOT EXISTS sb_vault_flags (
+    deployment text PRIMARY KEY, partial boolean NOT NULL);
 ";
 
 pub struct PgStore {
@@ -169,6 +179,15 @@ impl StateStore for PgStore {
                         first_position,
                         leaves,
                     ),
+                    Envelope::Burn(b) => AcceptedEvent::from_burn(
+                        height,
+                        tx_index,
+                        txid,
+                        &b,
+                        h_body,
+                        first_position,
+                        leaves,
+                    ),
                     Envelope::Mint(m) => {
                         let derived = m
                             .derive()
@@ -189,10 +208,6 @@ impl StateStore for PgStore {
                     }
                 };
             ev.memo = memo;
-            debug_assert!(matches!(
-                ev.kind,
-                EventKind::Transfer | EventKind::Mint | EventKind::Swap
-            ));
             events.push(ev);
         }
         let mut rejections = Vec::new();
@@ -207,6 +222,33 @@ impl StateStore for PgStore {
                 reason: row.get(3),
             });
         }
+        let mut vault = VaultLedger::default();
+        for row in self.client.query(
+            "SELECT height, txid, vout, value, spent_at FROM sb_vault_outputs WHERE deployment = $1 ORDER BY idx",
+            &[d],
+        )? {
+            vault.outputs.push(VaultOutput {
+                height: row.get::<_, i32>(0) as u32,
+                txid: arr32(row.get::<_, &[u8]>(1), "vault txid")?,
+                vout: row.get::<_, i32>(2) as u32,
+                value: row.get::<_, i64>(3) as u64,
+                spent_at: row.get::<_, Option<i32>>(4).map(|h| h as u32),
+            });
+        }
+        for row in self.client.query(
+            "SELECT spend FROM sb_vault_spends WHERE deployment = $1 ORDER BY idx",
+            &[d],
+        )? {
+            let spend: VaultSpend = serde_json::from_str(row.get::<_, &str>(0))
+                .map_err(|e| StoreError::Corrupt(format!("vault spend: {e}")))?;
+            vault.spends.push(spend);
+        }
+        for row in self.client.query(
+            "SELECT partial FROM sb_vault_flags WHERE deployment = $1",
+            &[d],
+        )? {
+            vault.partial = row.get::<_, bool>(0);
+        }
         let mut state = ReplayState {
             tree: NoteTree::from_leaves(&leaves),
             nullifiers,
@@ -218,6 +260,7 @@ impl StateStore for PgStore {
             root_tree: Default::default(),
             light: None,
             deployment: Some(self.deployment.clone()),
+            vault,
         };
         state.rebuild_commitments();
         Ok(state)
@@ -288,6 +331,7 @@ impl StateStore for PgStore {
                         EventKind::Transfer => 1i16,
                         EventKind::Mint => 2i16,
                         EventKind::Swap => 3i16,
+                        EventKind::Burn => 4i16,
                     }),
                     &(ev.height as i32),
                     &(ev.tx_index as i32),
@@ -318,6 +362,45 @@ impl StateStore for PgStore {
                 &[&d, &(idx as i32), &(r.height as i32), &(r.tx_index as i32), &r.txid.as_slice(), &r.reason],
             )?;
         }
+        // the vault ledger: the block's outputs and spends, the outputs it spent
+        for (idx, o) in state.vault.outputs.iter().enumerate() {
+            if o.height == cp.height {
+                tx.execute(
+                    "INSERT INTO sb_vault_outputs (deployment, idx, height, txid, vout, value, spent_at) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+                    &[
+                        &d,
+                        &(idx as i32),
+                        &(o.height as i32),
+                        &o.txid.as_slice(),
+                        &(o.vout as i32),
+                        &(o.value as i64),
+                        &o.spent_at.map(|h| h as i32),
+                    ],
+                )?;
+            } else if o.spent_at == Some(cp.height) {
+                tx.execute(
+                    "UPDATE sb_vault_outputs SET spent_at = $3 WHERE deployment = $1 AND idx = $2",
+                    &[&d, &(idx as i32), &(cp.height as i32)],
+                )?;
+            }
+        }
+        for (idx, sp) in state.vault.spends.iter().enumerate() {
+            if sp.height == cp.height {
+                tx.execute(
+                    "INSERT INTO sb_vault_spends (deployment, idx, height, spend) VALUES ($1, $2, $3, $4)",
+                    &[
+                        &d,
+                        &(idx as i32),
+                        &(sp.height as i32),
+                        &serde_json::to_string(sp).expect("serializable"),
+                    ],
+                )?;
+            }
+        }
+        tx.execute(
+            "INSERT INTO sb_vault_flags (deployment, partial) VALUES ($1, $2) ON CONFLICT (deployment) DO UPDATE SET partial = $2",
+            &[&d, &state.vault.partial],
+        )?;
         tx.commit()?;
         Ok(())
     }
@@ -344,6 +427,18 @@ impl StateStore for PgStore {
         )?;
         tx.execute(
             "DELETE FROM sb_blocks WHERE deployment = $1 AND height > $2",
+            &[&d, &h],
+        )?;
+        tx.execute(
+            "DELETE FROM sb_vault_outputs WHERE deployment = $1 AND height > $2",
+            &[&d, &h],
+        )?;
+        tx.execute(
+            "UPDATE sb_vault_outputs SET spent_at = NULL WHERE deployment = $1 AND spent_at > $2",
+            &[&d, &h],
+        )?;
+        tx.execute(
+            "DELETE FROM sb_vault_spends WHERE deployment = $1 AND height > $2",
             &[&d, &h],
         )?;
         tx.commit()?;

@@ -50,6 +50,8 @@ pub enum ParseError {
     Field(&'static str, DecodeError),
     #[error("re-serialisation differs from the published bytes")]
     NonCanonical,
+    #[error("burn: release script of {0} bytes (1..=34 allowed)")]
+    BurnScript(usize),
 }
 
 /// The proof-excluded body (paper Table 3, fields 0–7).
@@ -167,8 +169,13 @@ fn parse_header(r: &mut Reader<'_>, expected_kind: u8) -> Result<(), ParseError>
 impl TransferBody {
     /// `body_bytes(e)` (PROFILE-A.md §7).
     pub fn to_bytes(&self) -> Vec<u8> {
+        self.to_bytes_with_kind(KIND_TRANSFER)
+    }
+
+    /// The body bytes under another kind byte (a burn's base, `0x04`).
+    pub fn to_bytes_with_kind(&self, kind: u8) -> Vec<u8> {
         let mut out = Vec::with_capacity(BODY_LEN);
-        header(&mut out, KIND_TRANSFER);
+        header(&mut out, kind);
         out.extend_from_slice(&self.h_anchor.to_le_bytes());
         push_compact_size(&mut out, N_IN as u64);
         push_compact_size(&mut out, N_OUT as u64);
@@ -200,7 +207,11 @@ impl TransferBody {
     }
 
     fn parse_prefix(r: &mut Reader<'_>) -> Result<Self, ParseError> {
-        parse_header(r, KIND_TRANSFER)?;
+        Self::parse_prefix_kind(r, KIND_TRANSFER)
+    }
+
+    fn parse_prefix_kind(r: &mut Reader<'_>, kind: u8) -> Result<Self, ParseError> {
+        parse_header(r, kind)?;
         let h_anchor = u32::from_le_bytes(r.take(4)?.try_into().unwrap());
         let n_in = r.compact_size()?;
         let n_out = r.compact_size()?;
@@ -352,12 +363,124 @@ impl MintEnvelope {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Development boundary: burn envelope (kind 0x04), as `docs/BOUNDARY.md`
+// "Redeem" for the paper profile. `0x03` is the paper family's swap kind,
+// which this family has no extension for; the kind bytes are shared.
+// ---------------------------------------------------------------------------
+
+pub const KIND_BURN: u8 = 0x04;
+/// The longest release script a burn names: a P2WSH or P2TR output is 34
+/// bytes, every standard address fits.
+pub const BURN_SCRIPT_MAX: usize = 34;
+/// `transfer body under kind 0x04 ‖ v_burn (u64 LE) ‖ len (1) ‖ script ‖
+/// zero pad to 34 bytes`: fixed length, so the envelope is one of a few
+/// sizes and a parser rejects a body that is not exactly this.
+pub const BURN_BODY_LEN: usize = BODY_LEN + 8 + 1 + BURN_SCRIPT_MAX;
+pub const BURN_ENVELOPE_LEN: usize = BURN_BODY_LEN + PROOF_LEN;
+
+/// A burn: a transfer whose inputs exceed its outputs by `v_burn`, which
+/// leaves the pool to `script_pubkey`. The proof is the transfer circuit's
+/// with the public `v_burn`; `h_body` is over the whole burn body, so the
+/// value and the script are under the proof's binding.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct BurnBody {
+    pub base: TransferBody,
+    pub v_burn: u64,
+    pub script_pubkey: Vec<u8>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct BurnEnvelope {
+    pub body: BurnBody,
+    pub proof: Vec<u8>,
+}
+
+impl BurnBody {
+    pub fn to_bytes(&self) -> Vec<u8> {
+        debug_assert!((1..=BURN_SCRIPT_MAX).contains(&self.script_pubkey.len()));
+        let mut out = self.base.to_bytes_with_kind(KIND_BURN);
+        out.extend_from_slice(&self.v_burn.to_le_bytes());
+        out.push(self.script_pubkey.len() as u8);
+        out.extend_from_slice(&self.script_pubkey);
+        out.resize(BURN_BODY_LEN, 0);
+        out
+    }
+
+    /// Strict parse of exactly one burn body: the base body under kind
+    /// `0x04`, a script of 1..=34 bytes, zero padding, no trailing bytes.
+    pub fn parse(bytes: &[u8]) -> Result<Self, ParseError> {
+        let mut r = Reader { b: bytes, pos: 0 };
+        let base = TransferBody::parse_prefix_kind(&mut r, KIND_BURN)?;
+        let v_burn = u64::from_le_bytes(r.take(8)?.try_into().unwrap());
+        let len = r.u8()? as usize;
+        if !(1..=BURN_SCRIPT_MAX).contains(&len) {
+            return Err(ParseError::BurnScript(len));
+        }
+        let script_pubkey = r.take(len)?.to_vec();
+        if r.take(BURN_SCRIPT_MAX - len)?.iter().any(|b| *b != 0) {
+            return Err(ParseError::NonCanonical);
+        }
+        if r.pos != bytes.len() {
+            return Err(ParseError::Length {
+                got: bytes.len(),
+                expected: r.pos,
+            });
+        }
+        Ok(BurnBody {
+            base,
+            v_burn,
+            script_pubkey,
+        })
+    }
+
+    /// `h_body` over the burn body (kind, value and script included).
+    pub fn h_body(&self, const_salt: &[u8; 32]) -> Fp {
+        h_body(const_salt, &self.to_bytes())
+    }
+}
+
+impl BurnEnvelope {
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = self.body.to_bytes();
+        out.extend_from_slice(&self.proof);
+        out
+    }
+
+    /// Strict parse: exact length and byte-for-byte re-serialisation.
+    pub fn parse(bytes: &[u8]) -> Result<Self, ParseError> {
+        if bytes.len() != BURN_ENVELOPE_LEN {
+            if bytes.len() >= HEADER_LEN {
+                let mut r = Reader {
+                    b: &bytes[..HEADER_LEN],
+                    pos: 0,
+                };
+                parse_header(&mut r, KIND_BURN)?;
+            }
+            return Err(ParseError::Length {
+                got: bytes.len(),
+                expected: BURN_ENVELOPE_LEN,
+            });
+        }
+        let body = BurnBody::parse(&bytes[..BURN_BODY_LEN])?;
+        let env = BurnEnvelope {
+            body,
+            proof: bytes[BURN_BODY_LEN..].to_vec(),
+        };
+        if env.to_bytes() != bytes {
+            return Err(ParseError::NonCanonical);
+        }
+        Ok(env)
+    }
+}
+
 /// Any envelope kind this family knows.
 #[derive(Clone, PartialEq, Eq, Debug)]
 #[allow(clippy::large_enum_variant)]
 pub enum Envelope {
     Transfer(TransferEnvelope),
     Mint(MintEnvelope),
+    Burn(BurnEnvelope),
 }
 
 /// Dispatch on the kind byte (index 4) after the magic and version.
@@ -377,6 +500,7 @@ pub fn parse_envelope(bytes: &[u8]) -> Result<Envelope, ParseError> {
     match bytes[4] {
         KIND_TRANSFER => Ok(Envelope::Transfer(TransferEnvelope::parse(bytes)?)),
         KIND_MINT => Ok(Envelope::Mint(MintEnvelope::parse(bytes)?)),
+        KIND_BURN => Ok(Envelope::Burn(BurnEnvelope::parse(bytes)?)),
         k => Err(ParseError::Kind(k)),
     }
 }

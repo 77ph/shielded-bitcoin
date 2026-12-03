@@ -116,8 +116,8 @@ profile fixes a single 2-in-2-out arity with dummy padding ("Any other
 arity is invalid", `PROFILE.md` §7), so no transfer is classifiable by
 its counts, at the cost the paper asks to measure: a dummy input or
 output costs exactly what a real one costs, the transfer circuit is
-84 362 constraints for every transfer [measured], and the envelope is
-700 bytes for every transfer. The statement scope is the 17 public
+84 427 constraints for every transfer [measured], and the envelope is
+700 bytes for every transfer. The statement scope is the 18 public
 inputs of `PROFILE.md` §8.1.
 
 ### 1.7 Verdict
@@ -200,7 +200,7 @@ keys, the three circuits, the three setups, the address format) to
 MNT4-753/MNT6-753.
 
 [measured, `experiments/cycle`, arkworks 0.5 pairing gadgets, inner
-proof with 17 public inputs]: verifying one MNT4-753 Groth16 proof
+proof with 18 public inputs]: verifying one MNT4-753 Groth16 proof
 inside an MNT6-753 circuit costs **372 279** constraints; the converse,
 an MNT6-753 proof inside MNT4-753, **660 423**. Levels alternate, so a
 lineage step at depth d verifies two packages of the other curve: 2 ×
@@ -209,7 +209,7 @@ lineage step at depth d verifies two packages of the other curve: 2 ×
 constraint outer circuit alone was attempted: the Groth16 setup was
 killed by the kernel at **9.4 GB resident** on the 16 GB laptop
 [measured, `--prove`]. The lineage prover is the user's wallet; the
-transfer circuit it runs today is 84 362 constraints on a 255-bit field,
+transfer circuit it runs today is 84 427 constraints on a 255-bit field,
 proven in 1.5 s [measured].
 
 **(b) A 2-chain: one native level.** An outer curve whose scalar field
@@ -253,7 +253,7 @@ companion page]: one BLS12-381 pairing costs **2 088 277** constraints
 pairings, which is what a Groth16 verification is (e(A, B) against α·β,
 L·γ, C·δ), costs **3 895 167**. A lineage step verifying two packages
 is then ≥ 7 790 334 constraints [computed] before the step relation,
-92 × the transfer circuit [computed: 7 790 334 / 84 362]. The largest
+92 × the transfer circuit [computed: 7 790 334 / 84 427]. The largest
 circuit proven on this laptop is the n = 4 batch circuit, 902 685
 constraints, at 4.6 GB and 31–54 s [measured, `RUNS.md`]; a step 8.6 ×
 larger is beyond 16 GB if memory scales linearly [estimate: Groth16
@@ -410,8 +410,8 @@ used to construct WE for Groth16 SNARK, which has a quadratic verifier"
   protocol, not cryptography, are specified and run: the deposit whose
   `rseed` commits to a BIP 340 key and the signed draw and reclaim
   messages (`FEE-VAULT.md` §2–3), the release rule and the ledger
-  invariants I1–I3 (§5–6), the payout memo and withdraw flow
-  (`BOUNDARY.md`), the boundary leakage model (`FEE-VAULT.md` §10), and
+  invariants I1–I3 (§5–6), the burn and its payout (`BOUNDARY.md`
+  "Redeem"), the boundary leakage model (`FEE-VAULT.md` §10), and
   a succinct statement a lock could reference: the state digest D and
   the batch proof chain of `REPLAY-PROOF.md`, which is exactly the
   "validity proof" shape a one-time release expects. A PIPE would
@@ -437,7 +437,7 @@ and the withdraw flow are the specification to enforce.
 | §22.1 proof system | demonstration with numbers | this file, §1 |
 | §22.1 publication carrier | implementation, signet | `WITNESS-CARRIER.md` |
 | §22.1 transfer arity, standard format | implementation (fixed 2-in-2-out, dummies) | `PROFILE.md` §7–8; this file §1.6 |
-| §22.1 statement scope | implementation (17 public inputs) | `PROFILE.md` §8.1 |
+| §22.1 statement scope | implementation (18 public inputs) | `PROFILE.md` §8.1 |
 | §22.2 light clients, verified sync | implementation, signet, with the completeness result and the recursion frontier measured | `REPLAY-PROOF.md` |
 | §22.3 peg-in and peg-out | demonstration with numbers | this file, §3 |
 | §22.3 fee publication and fee privacy | implementation (three fee models and the vault scaffold), signet | `BOUNDARY.md`, `FEE-VAULT.md` |

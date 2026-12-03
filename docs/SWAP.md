@@ -113,8 +113,8 @@ magic and version, the kind byte distinguishes the formats.
 
 ## 5. Statement
 
-The base statement (`PROFILE.md` §8.1, 17 public inputs) in the same
-order, followed by:
+The base statement (`PROFILE.md` §8.1, 18 public inputs; the swap circuit
+enforces `v_burn = 0`) in the same order, followed by:
 
 | # | Input | Source |
 |---|---|---|
@@ -372,7 +372,7 @@ the extension.
 | Item | Value |
 |---|---|
 | SHA-256 of a 32-byte `s` in circuit (arkworks gadget) | 39 482 constraints per input |
-| Base transfer circuit | 84 362 constraints, domain `2^17` |
+| Base transfer circuit | 84 427 constraints, domain `2^17` |
 | Swap circuit (measured) | 174 805 constraints, 20 public inputs, domain `2^18` |
 | Envelope | 764 bytes (+64) |
 | Proof | 192 bytes (unchanged) |

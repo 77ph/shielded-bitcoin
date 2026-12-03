@@ -1,8 +1,8 @@
-# Variant A implementation profile: Halo 2 over Pasta (draft v0.3)
+# Variant A implementation profile: Halo 2 over Pasta (draft v0.5)
 
 Status: **draft, not frozen**; the normative profile of variant A
 (`VARIANT-A.md`), the paper's transfer protocol with a transparent proof
-system. This document is a **delta to `PROFILE.md` v0.2**: every section
+system. This document is a **delta to `PROFILE.md` v0.3**: every section
 below names the section of `PROFILE.md` it replaces or amends, and
 everything not mentioned is inherited unchanged. Paper section numbers
 are the paper's. Variant A is a separate **family** (`VARIANT-A.md` §6):
@@ -213,16 +213,21 @@ Arity fixed at **N = 2, M = 2** with dummy padding. Body bytes exactly as
 `h_body = H_body(const_salt ‖ body_bytes)` (§2.2), proof bytes excluded as
 before. The parser rejects a proof field of any other length. The paper
 profile's indexer rejects version `0x02` as an unknown version
-(`PROFILE.md` §11 step 1) and this profile's indexer rejects `0x01`.
+(`PROFILE.md` §11 step 1) and this profile's indexer rejects `0x01`. A
+burn (kind `0x04`, `BOUNDARY.md` "Redeem") appends to this body the 43
+bytes of `PROFILE.md` §7.1 — `v_burn`, the script length, the script,
+the padding — for a 551-byte body and a 4 967-byte envelope, `h_body`
+over the whole body.
 
 ## 8. Transfer statement and circuit (replaces `PROFILE.md` §8)
 
 ### 8.1 Public inputs
 
-The 17 `Fp` elements in the order of `PROFILE.md` §8.1 (`const_salt`,
+The 18 `Fp` elements in the order of `PROFILE.md` §8.1 (`const_salt`,
 `r_anchor`, `N`, `M`, `nf_0`, `nf_1`, `pk_eph_0.x`, `pk_eph_0.y`,
 `pk_eph_1.x`, `pk_eph_1.y`, `c_0^0`, `c_1^0`, `tag^0`, `c_0^1`, `c_1^1`,
-`tag^1`, `h_body`), as one instance column.
+`tag^1`, `h_body`, `v_burn`), as one instance column; `v_burn` as there,
+zero for a transfer, the body's value for a burn, derived by replay.
 
 ### 8.2 Witness
 
@@ -241,12 +246,13 @@ Blocks 1–8 of `PROFILE.md` §8.3 with these readings:
    multiplication with base-field scalars.
 2. The Merkle root equals `r_anchor` unless `v = 0`: `(root − r_anchor) · v = 0`.
 3–5. As there.
-6. `v` is 64-bit range-checked (six 10-bit lookups and a 4-bit check), `d`
+6. `v` and `v_burn` are 64-bit range-checked (six 10-bit lookups and a 4-bit check), `d`
    88-bit (eight lookups and an 8-bit check), `pos` is decomposed into 32
    constrained bits that also drive the Merkle path's swaps; the parity
    rule of §4.2 costs, per `G_d`, 25 lookups and a 3-bit check on `h_lo`
    and 12 lookups and a 5-bit check on `z`.
-7. `v_in_0 + v_in_1 = v_out_0 + v_out_1` (one gate).
+7. `v_in_0 + v_in_1 = v_out_0 + v_out_1 + v_burn` (one gate; `v_burn`
+   copied from its instance cell).
 8. `h_body`, `N`, `M` are instance cells; `N` and `M` are constrained to
    the constants 2 and 2; `h_body` and `r_anchor` need no extra
    constraint in PLONKish (instance cells are bound by the permutation
@@ -281,7 +287,7 @@ and must not share a deployment. The identifier for `k = 14` is pinned in
 
 ```json
 {
-  "profile": "a-0.3",
+  "profile": "a-0.5",
   "family": "a-halo2",
   "name": "signet-a-1",
   "network": "signet",
@@ -321,9 +327,9 @@ document.
 
 ## 11. Replay acceptance order (amends `PROFILE.md` §11)
 
-Steps 1–5 and 7 unchanged. Step 6: **verify the Halo 2 proof** for the 17
-instance values of §8.1 against the deployment's verifying key (§8.4),
-else reject. An indexer may verify several proofs in one batch
+Steps 1–5 and 7 unchanged (a burn as in `PROFILE.md` §11). Step 6:
+**verify the Halo 2 proof** for the 18 instance values of §8.1 against
+the deployment's verifying key (§8.4), else reject. An indexer may verify several proofs in one batch
 (accumulation) provided the result is identical to verifying each
 alone; acceptance is defined per envelope.
 
@@ -343,7 +349,7 @@ The table of `PROFILE.md` §12 applies, plus:
 ## 13. Versioning (amends `PROFILE.md` §13)
 
 The family's profile version is `a-MAJOR.MINOR` (this document's title,
-`a-0.3`); its wire version byte is `0x02`. The rules of `PROFILE.md` §13
+`a-0.5`); its wire version byte is `0x02`. The rules of `PROFILE.md` §13
 apply within the family: while the profile is a draft, every
 incompatible change bumps MINOR and old envelopes are rejected; from
 `a-1.0` on, changes bump the wire version byte. Family bytes are
@@ -352,6 +358,12 @@ families take the next values (`VARIANT-A.md` §6.2).
 
 ### Changelog
 
+* **v0.5** (3 December 2026) — the burn (kind `0x04`, `BOUNDARY.md`
+  "Redeem") as in `PROFILE.md` v0.3: `v_burn` the 18th instance value,
+  the sum gate `v_in = v_out + v_burn`, `v_burn` range-checked (§7, §8.1,
+  §8.3, §11). A new `vk_id`: envelopes proven under a-0.3 are not valid
+  under a-0.5. The label a-0.4 stays with the split transcript that was
+  not adopted (`REPLAY-PROOF-A.md` §3.6) and names no profile.
 * **v0.3, amended** (18 November 2026; editorial) — the scope notes
   record that the split transcript (a-0.4) is not adopted.
 * **v0.3, amended** (17 November 2026; editorial, no vector or rule
@@ -412,4 +424,5 @@ accepted statements and the state digests, changes no acceptance rule.
 Its step relation, wire format and genesis digest are specified in that
 study (§3.4, §3.5, §3.8) and enter this profile when adopted. The
 split transcript of its §3.6 (a-0.4) is not adopted (the owner,
-11 November 2026): a-0.3 stays this family's transcript.
+11 November 2026): the a-0.3 transcript stays this family's (a-0.5
+changed the statement, not the transcript).

@@ -22,7 +22,10 @@ use sba_core::tree::NoteTree;
 use sba_primitives::Fp;
 use sba_primitives::encoding::{fp_from_bytes, fp_to_bytes, point_to_bytes};
 
-use crate::builder::{BuildError, BuiltTransfer, Recipient, SpendableNote, build_transfer_seeded};
+use crate::builder::{
+    BuildError, BuiltBurn, BuiltTransfer, Recipient, SpendableNote, build_burn,
+    build_transfer_seeded,
+};
 use crate::scan::{scan_incoming, scan_outgoing};
 
 /// Default wallet anchor depth `K_wallet` (profile §9).
@@ -111,6 +114,14 @@ pub struct PayoutRecord {
     pub amount: u64,
     pub script_hex: String,
     pub paid_txid: Option<String>,
+    /// What the payment took from the vault, the amount and the fee, once
+    /// signed: reserved against the vault until the chain confirms it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outflow: Option<u64>,
+    /// The signed payment, kept for re-broadcast until the chain confirms it
+    /// (the record is written before the broadcast).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tx_hex: Option<String>,
 }
 
 /// Plaintext wallet body (also the version-1 file format).
@@ -548,8 +559,8 @@ impl Wallet {
     }
 
     /// [`Self::build_send`] with a chosen `rseed` for the payment output:
-    /// a withdraw binds its payout memo to the operator's note this way
-    /// (`docs/BOUNDARY.md`).
+    /// a note whose `rseed` commits to something, as a fee-vault deposit
+    /// commits to its authorization key (`docs/FEE-VAULT.md` §2).
     #[allow(clippy::too_many_arguments)]
     pub fn build_send_seeded<R: RngCore + CryptoRng>(
         &mut self,
@@ -593,6 +604,60 @@ impl Wallet {
             &inputs,
             &outputs,
             &[rseed],
+            rng,
+        )?;
+        let lock = hex_fp(&built.statement.h_body);
+        for n in self.notes.iter_mut() {
+            if selected.iter().any(|s| s.pos == n.pos) {
+                n.locked_by = Some(lock.clone());
+            }
+        }
+        Ok(built)
+    }
+
+    /// Redeem `amount` to `script_pubkey` (`docs/BOUNDARY.md`, "Redeem"): a
+    /// burn of our notes with the change back to us. The inputs are locked
+    /// until the burn is accepted, as for a payment.
+    #[allow(clippy::too_many_arguments)]
+    pub fn build_withdraw<R: RngCore + CryptoRng>(
+        &mut self,
+        params: &TransferParams,
+        const_salt: &[u8; 32],
+        tree: &NoteTree,
+        h_anchor: u32,
+        anchor_size: u64,
+        amount: u64,
+        script_pubkey: &[u8],
+        rng: &mut R,
+    ) -> Result<BuiltBurn, WalletError> {
+        let selected: Vec<NoteRecord> = self
+            .select_inputs(amount, anchor_size)?
+            .into_iter()
+            .cloned()
+            .collect();
+        let inputs: Vec<SpendableNote> = selected
+            .iter()
+            .map(|n| n.spendable())
+            .collect::<Result<_, _>>()?;
+        let total: u64 = selected.iter().map(|n| n.value).sum();
+        let mut outputs = Vec::new();
+        if total > amount {
+            outputs.push(Recipient {
+                address: self.default_address(),
+                value: total - amount,
+            });
+        }
+        let built = build_burn(
+            params,
+            &self.keys,
+            const_salt,
+            tree,
+            h_anchor,
+            anchor_size,
+            &inputs,
+            &outputs,
+            amount,
+            script_pubkey,
             rng,
         )?;
         let lock = hex_fp(&built.statement.h_body);

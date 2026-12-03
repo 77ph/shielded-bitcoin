@@ -729,6 +729,16 @@ impl Ctx {
             .receive_address(Self::funding_state(wallet))
     }
 
+    /// The dev boundary's vault script, if the profile has one.
+    fn vault_script(&self) -> Result<Option<bitcoin::ScriptBuf>> {
+        Ok(match &self.deployment.boundary {
+            Some(b) => Some(bitcoin::ScriptBuf::from_bytes(hex::decode(
+                &b.vault_script_hex,
+            )?)),
+            None => None,
+        })
+    }
+
     /// Pay `outputs` from the wallet's fee coins, broadcast, and persist the
     /// address counters the payment advanced.
     pub(crate) fn pay(
@@ -739,12 +749,23 @@ impl Ctx {
         fee_rate: u64,
     ) -> Result<bitcoin::Transaction> {
         let publisher = self.publisher()?;
-        let (tx, next) = self.funding(wallet)?.pay(
-            publisher.as_ref(),
-            Self::funding_state(wallet),
-            outputs,
-            fee_rate,
-        )?;
+        let funding = self.funding(wallet)?;
+        let (coins, st) = funding.coins(publisher.as_ref(), Self::funding_state(wallet))?;
+        // the vault's coins are `payouts`' alone (docs/BOUNDARY.md, "Supply"):
+        // spent here, with the change to a fresh address, they would read as
+        // a breach of the backing rule
+        let coins: Vec<funding::Coin> = match self.vault_script()? {
+            Some(vault) => coins
+                .into_iter()
+                .filter(|c| {
+                    funding
+                        .key(c.chain, c.index)
+                        .is_ok_and(|k| k.address.script_pubkey() != vault)
+                })
+                .collect(),
+            None => coins,
+        };
+        let (tx, next) = funding.build_tx(&coins, st, outputs, fee_rate)?;
         // counters first: a crash after the broadcast must not reuse the
         // change address (an unused index is the harmless outcome)
         wallet.funding_receive = next.receive;
@@ -752,6 +773,51 @@ impl Ctx {
         wallet.save(&self.wallet_path(name))?;
         publisher.broadcast(&tx)?;
         Ok(tx)
+    }
+
+    /// A payment from the vault alone (`docs/BOUNDARY.md`, "Supply"): the
+    /// inputs are this wallet's coins on the vault script and the change
+    /// returns to it, so that replay's ledger sees a release and the vault's
+    /// value stays what the script holds. Signed, not broadcast; also
+    /// returns what leaves the vault, the outputs and the fee.
+    pub(crate) fn vault_payment(
+        &self,
+        wallet: &Wallet,
+        vault: &bitcoin::ScriptBuf,
+        outputs: Vec<bitcoin::TxOut>,
+        fee_rate: u64,
+    ) -> Result<(bitcoin::Transaction, u64)> {
+        let publisher = self.publisher()?;
+        let funding = self.funding(wallet)?;
+        let st = Self::funding_state(wallet);
+        let (coins, _) = funding.coins(publisher.as_ref(), st)?;
+        let coins: Vec<funding::Coin> = coins
+            .into_iter()
+            .filter(|c| {
+                funding
+                    .key(c.chain, c.index)
+                    .is_ok_and(|k| k.address.script_pubkey() == *vault)
+            })
+            .collect();
+        if coins.is_empty() {
+            bail!(
+                "this wallet holds no coins on the vault script; the vault must be one of the operator wallet's funding addresses"
+            );
+        }
+        let (tx, _) = funding.build_tx_to(&coins, st, outputs, fee_rate, vault.clone())?;
+        let spent: u64 = tx
+            .input
+            .iter()
+            .filter_map(|i| coins.iter().find(|c| c.utxo.outpoint == i.previous_output))
+            .map(|c| c.utxo.value)
+            .sum();
+        let returned: u64 = tx
+            .output
+            .iter()
+            .filter(|o| o.script_pubkey == *vault)
+            .map(|o| o.value.to_sat())
+            .sum();
+        Ok((tx, spent.saturating_sub(returned)))
     }
 
     /// Write a carrier to the outbox and publish it as `mode` says; `payer`
@@ -1035,6 +1101,7 @@ fn envelope_anchor(envelope: &[u8]) -> Option<u32> {
     match sb_core::envelope::parse_envelope(envelope).ok()? {
         sb_core::envelope::Envelope::Transfer(e) => Some(e.body.h_anchor),
         sb_core::envelope::Envelope::Swap(e) => Some(e.body.base.h_anchor),
+        sb_core::envelope::Envelope::Burn(e) => Some(e.body.base.h_anchor),
         sb_core::envelope::Envelope::Mint(_) => None,
     }
 }
@@ -1077,7 +1144,36 @@ impl PublishMode {
     }
 }
 
-/// A carrier waiting in the outbox: the envelope, the optional payout memo
+/// One `sb payouts` at a time per operator wallet (`docs/BOUNDARY.md`,
+/// "Supply"): the backing rule is checked against what the run signs, and
+/// a second run beside it would check the same coins twice.
+struct PayoutsLock(PathBuf);
+
+impl PayoutsLock {
+    fn acquire(data_dir: &Path, name: &str) -> Result<Self> {
+        let path = data_dir.join(format!("{name}.payouts.lock"));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(_) => Ok(PayoutsLock(path)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => bail!(
+                "another `sb payouts` holds {}; if none is running, remove the file",
+                path.display()
+            ),
+            Err(e) => Err(e.into()),
+        }
+    }
+}
+
+impl Drop for PayoutsLock {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// A carrier waiting in the outbox: the envelope, the optional carrier memo
 /// and the extra outputs the carrier must have (a mint's vault payment).
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct OutboxEntry {
@@ -1536,6 +1632,24 @@ fn main() -> Result<()> {
                 .boundary
                 .clone()
                 .ok_or_else(|| anyhow!("profile has no dev boundary"))?;
+            // the backing rule (docs/BOUNDARY.md, "Supply"): no value enters a
+            // vault that does not hold the pool's, or whose operator released
+            // what no burn called for
+            {
+                let (idx, _store) = ctx.indexer()?;
+                if idx.state.light.is_some() {
+                    bail!(
+                        "mint refused: a proof client cannot check the vault's backing; mint from a full replay"
+                    );
+                }
+                let tip = idx
+                    .state
+                    .last_height()
+                    .unwrap_or(ctx.deployment.activation_height);
+                if let Some(why) = idx.state.backing(tip).halt() {
+                    bail!("mint refused: {why}");
+                }
+            }
             let mut w = ctx.wallet(&name)?;
             let addr = w.default_address();
             let note = NotePlaintext {
@@ -1642,18 +1756,9 @@ fn main() -> Result<()> {
             max_fee,
             force,
         } => {
-            let boundary = ctx
-                .deployment
-                .boundary
-                .clone()
-                .ok_or_else(|| anyhow!("profile has no dev boundary"))?;
-            let op = boundary
-                .operator_address
-                .ok_or_else(|| anyhow!("profile has no operator address"))?;
-            let (net, op_addr) = PaymentAddress::decode(&op)?;
-            if !net.shares_hrp(ctx.deployment.network) {
-                bail!("operator address network mismatch");
-            }
+            let Some(boundary) = ctx.deployment.boundary.as_ref() else {
+                bail!("profile has no dev boundary: nothing redeems the pool's notes");
+            };
             if amount < funding::DUST_LIMIT {
                 bail!(
                     "withdraw amount {amount} is below the dust limit ({} sat); the operator could not pay it",
@@ -1663,14 +1768,19 @@ fn main() -> Result<()> {
             let dest: bitcoin::Address = to
                 .parse::<bitcoin::Address<bitcoin::address::NetworkUnchecked>>()?
                 .require_network(ctx.btc_network())?;
-            // the memo is bound to the operator's note: the note's rseed
-            // derives from the memo (docs/BOUNDARY.md), so a memo rewritten
-            // in transit is refused, not paid
-            let (memo, rseed) = sb_wallet::new_payout_memo(
-                amount,
-                dest.script_pubkey().as_bytes(),
-                &mut rand::thread_rng(),
-            );
+            let script = dest.script_pubkey();
+            if hex::encode(script.as_bytes()) == boundary.vault_script_hex {
+                bail!(
+                    "the destination is the vault itself: a payment to it is change, never a release"
+                );
+            }
+            if script.len() > sb_core::envelope::BURN_SCRIPT_MAX {
+                bail!(
+                    "destination script of {} bytes; a burn carries at most {} (every standard address fits)",
+                    script.len(),
+                    sb_core::envelope::BURN_SCRIPT_MAX
+                );
+            }
             let (idx, _store) = ctx.indexer()?;
             let tip = idx
                 .state
@@ -1690,16 +1800,19 @@ fn main() -> Result<()> {
             vault::backing_guard(&ctx, &w, &name, amount, force)?;
             eprintln!("loading proving parameters…");
             let params = ctx.params()?;
-            eprintln!("proving withdraw of {amount} sat to {dest}…");
-            let built = w.build_send_seeded(
+            // the burn names the value and the script under its proof
+            // (docs/BOUNDARY.md, "Redeem"): rewritten in transit, the
+            // envelope no longer verifies; the operator pays what replay
+            // accepted
+            eprintln!("proving burn of {amount} sat to {dest}…");
+            let built = w.build_withdraw(
                 &params,
                 &ctx.deployment.const_salt,
                 &idx.state.tree,
                 h_anchor,
                 size,
-                op_addr,
                 amount,
-                Some(rseed),
+                script.as_bytes(),
                 &mut rand::thread_rng(),
             )?;
             w.save(&ctx.wallet_path(&name))?;
@@ -1707,7 +1820,7 @@ fn main() -> Result<()> {
                 "withdraw-{}",
                 hex::encode(&sb_primitives::encoding::fr_to_bytes(&built.statement.h_body)[..8])
             );
-            let entry = OutboxEntry::new(&built.envelope.to_bytes(), Some(memo), vec![]);
+            let entry = OutboxEntry::new(&built.envelope.to_bytes(), None, vec![]);
             ctx.publish(
                 Some((&mut w, &name)),
                 &label,
@@ -1715,7 +1828,10 @@ fn main() -> Result<()> {
                 fee_rate,
                 PublishMode::pick(no_broadcast, relay, fee_vault, max_fee),
             )?;
-            println!("the operator pays {dest} after the transfer is accepted");
+            println!(
+                "the operator pays {dest} once the burn is accepted and {} block(s) deep",
+                ctx.deployment.k_min
+            );
         }
         Cmd::Publish {
             label,
@@ -1834,54 +1950,102 @@ fn main() -> Result<()> {
             fee_rate,
             no_broadcast,
         } => {
+            let boundary = ctx
+                .deployment
+                .boundary
+                .clone()
+                .ok_or_else(|| anyhow!("profile has no dev boundary: nothing to pay out"))?;
+            let vault = bitcoin::ScriptBuf::from_bytes(hex::decode(&boundary.vault_script_hex)?);
             let (idx, _store) = ctx.indexer()?;
             let mut w = ctx.wallet(&name)?;
-            w.scan(
-                &ctx.deployment.const_salt_fr(),
-                &idx.state.events,
-                &idx.state.nullifiers,
-            )?;
             let tip = idx
                 .state
                 .last_height()
                 .ok_or_else(|| anyhow!("run `sb sync` first"))?;
-            for r in w.refused_payouts(&idx.state.events) {
-                println!(
-                    "  refused: the request in {} {} ({} sat of a {} sat note)",
-                    r.note.txid, r.reason, r.request.amount, r.note.value
-                );
-            }
-            let pending = w.pending_payouts(&idx.state.events, tip, ctx.deployment.k_min);
+            // the backing rule (docs/BOUNDARY.md, "Supply"): what the vault
+            // holds on the chain, less what this wallet signed and the chain
+            // does not show yet, against what the pool's notes sum to
+            let backing = idx.state.backing(tip);
+            let confirmed = idx.state.vault.confirmed_spends();
+            let in_flight = w.in_flight(&confirmed);
+            println!(
+                "vault {} sat ({} sat in flight), pool {} sat, {} breach(es), {} overdue",
+                backing.vault, in_flight, backing.supply, backing.breaches, backing.overdue
+            );
+            let released = idx.state.vault.released();
+            let pending =
+                w.pending_payouts(&idx.state.events, &released, tip, ctx.deployment.k_min);
             println!("{} pending payout(s)", pending.len());
+            // one run at a time: the rule is checked against what this run
+            // signs, and a second run beside it would check the same coins
+            let _lock = if no_broadcast {
+                None
+            } else {
+                Some(PayoutsLock::acquire(&ctx.data_dir, &name)?)
+            };
+            let publisher = ctx.publisher()?;
+            if !no_broadcast {
+                // the ledger is written before a broadcast: whatever it holds
+                // that the chain does not show is sent again
+                for r in w.unconfirmed_payouts(&confirmed) {
+                    if let Some(hex) = &r.tx_hex {
+                        let tx: bitcoin::Transaction =
+                            bitcoin::consensus::deserialize(&hex::decode(hex)?)?;
+                        if let Err(e) = publisher.broadcast(&tx) {
+                            eprintln!("re-broadcast of {}: {e}", tx.compute_txid());
+                        }
+                    }
+                }
+            }
+            let mut available = backing.vault.saturating_sub(in_flight);
             for p in pending {
-                let spk = bitcoin::ScriptBuf::from_bytes(p.request.script_pubkey.clone());
+                let spk = bitcoin::ScriptBuf::from_bytes(p.script_pubkey.clone());
                 let dest = bitcoin::Address::from_script(&spk, ctx.btc_network())
                     .map(|a| a.to_string())
                     .unwrap_or_else(|_| hex::encode(spk.as_bytes()));
-                println!(
-                    "  {} sat to {} (request in {})",
-                    p.request.amount, dest, p.note.txid
-                );
-                if p.request.amount < funding::DUST_LIMIT {
+                println!("  {} sat to {} (burn in {})", p.amount, dest, p.txid);
+                if p.amount < funding::DUST_LIMIT {
                     println!(
                         "  refused: below the dust limit ({} sat); recorded as unpaid",
                         funding::DUST_LIMIT
                     );
-                    w.record_payout(&p.note, &p.request, None);
+                    w.record_payout(&p, None);
                     w.save(&ctx.wallet_path(&name))?;
                     continue;
                 }
                 if no_broadcast {
                     continue;
                 }
+                if let Some(why) = backing.halt() {
+                    bail!("payouts halted: {why}");
+                }
                 let out = bitcoin::TxOut {
-                    value: bitcoin::Amount::from_sat(p.request.amount),
+                    value: bitcoin::Amount::from_sat(p.amount),
                     script_pubkey: spk,
                 };
-                let txid = ctx.pay(&mut w, &name, vec![out], fee_rate)?.compute_txid();
-                println!("  paid in {txid}");
-                w.record_payout(&p.note, &p.request, Some(txid.to_string()));
+                let (tx, outflow) = ctx.vault_payment(&w, &vault, vec![out], fee_rate)?;
+                if !backing.covers(outflow, backing.vault - available) {
+                    println!(
+                        "  deferred: {outflow} sat (with the fee) would leave the vault at {} sat against a pool of {} sat",
+                        available.saturating_sub(outflow),
+                        backing.supply
+                    );
+                    continue;
+                }
+                let txid = tx.compute_txid();
+                // the ledger first, then the broadcast
+                w.record_payout(
+                    &p,
+                    Some(sb_wallet::PaidPayout {
+                        txid: txid.to_string(),
+                        outflow,
+                        tx_hex: hex::encode(bitcoin::consensus::serialize(&tx)),
+                    }),
+                );
                 w.save(&ctx.wallet_path(&name))?;
+                publisher.broadcast(&tx)?;
+                available -= outflow;
+                println!("  paid in {txid} ({outflow} sat from the vault with the fee)");
             }
         }
     }
@@ -1894,6 +2058,41 @@ fn print_status(idx: &Indexer) {
         "deployment {} ({:?}), activation {}",
         idx.deployment.name, idx.deployment.network, idx.deployment.activation_height
     );
+    let supply = s.supply();
+    println!(
+        "supply: minted {} sat, burned {} sat, in the pool {} sat",
+        supply.minted,
+        supply.burned,
+        supply.net()
+    );
+    if idx.deployment.boundary.is_some() {
+        let backing = s.backing(s.last_height().unwrap_or(idx.deployment.activation_height));
+        println!(
+            "vault: {} sat in {} unspent output(s) against the pool's {} sat: {}",
+            backing.vault,
+            s.vault.unspent_count(),
+            backing.supply,
+            match backing.halt() {
+                None => "backed".to_string(),
+                Some(why) => format!("HALTED, {why}"),
+            }
+        );
+        if backing.overdue > 0 {
+            println!(
+                "  {} burn(s) without a release after {} blocks",
+                backing.overdue,
+                sb_indexer::PAYOUT_WITHIN
+            );
+        }
+        for b in s.vault.breaches() {
+            println!(
+                "  breach at {}: {} paid {} sat no burn called for",
+                b.height,
+                sb_core::event::txid_hex(&b.txid),
+                b.unaccounted
+            );
+        }
+    }
     println!(
         "replayed to {:?}, note tree size {}, nullifiers {}, accepted {}, rejected {}",
         s.last_height(),

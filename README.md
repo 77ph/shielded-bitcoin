@@ -27,7 +27,7 @@ soft fork or a hard fork.
 | Profile (`docs/PROFILE.md`) | every open parameter of the paper fixed; departures listed in its §12 |
 | Primitives | Poseidon (native + R1CS, pinned constants), Jubjub encodings, DiversifyHash |
 | Core | key hierarchy, bech32m addresses, note encryption, leaves, nullifiers, 700-byte canonical envelope, note tree with historical paths |
-| Circuit | 2-in/2-out transfer relation, 84 362 constraints, Groth16/BLS12-381; prove ≈ 1.5 s, verify ≈ 4 ms (16 threads) |
+| Circuit | 2-in/2-out transfer relation, 84 427 constraints, Groth16/BLS12-381; prove ≈ 1.5 s, verify ≈ 4 ms (16 threads) |
 | Ceremony | `sb ceremony`: BGM17 multi-party setup (powers of tau, key derivation checked against arkworks, delta contributions, beacon), verifiable from files, for the base or the swap circuit; `profile-new --ceremony-vk` (`docs/CEREMONY.md`) |
 | Swaps | the paper's §22.5 extension: a note locked through `h_aux` to a SHA-256 hash-lock, claimable with the preimage or refundable after a height, atomic with a P2WSH HTLC on Bitcoin; `sb swap …` / `sb htlc …`, extension circuit 174 803 constraints, kind `0x03` envelopes (`docs/SWAP.md`) |
 | Witness carrier | the paper's §22.1 alternative: envelopes in a tapscript revealed by a script-path spend, commit-and-reveal pairs of 324–447 vB against 825–892 vB for OP_RETURN, standard under default node policy; `profile-new --carrier witness`, a separate non-interoperable deployment (`docs/WITNESS-CARRIER.md`) |
@@ -38,7 +38,7 @@ soft fork or a hard fork.
 | Fee vault | the paper's §20.5 fee-unlock vault as a development scaffold: credit deposited as a shielded note whose `rseed` commits to a BIP 340 key, signed draws publish carriers from the vault's pool, a deterministic release rule and ledger (no over-release, backing, reclaim), the operator's code where a PIPE covenant would be; `sb fee-vault`, `--fee-vault` on `send`/`withdraw`/`publish` (`docs/FEE-VAULT.md`) |
 | Indexer | Bitcoin Core RPC / Esplora / Electrum / mock sources, carrier rule, normative acceptance order, per-block checkpoints with reorg rollback, JSON or PostgreSQL state |
 | Wallet | scanning and sender recovery, note selection, anchor policy, change, input locks, reorg-safe rescan |
-| Boundary | development **mint** into a custodial vault and **withdraw** via payout memos (`docs/BOUNDARY.md`) |
+| Boundary | development **mint** into a custodial vault and **redeem** by a proven burn (kind `0x04`: the value and the destination script under the proof), the operator paying accepted burns from the vault; replay keeps the vault's ledger and refuses a mint or a payout the vault does not cover (`sb status` shows minted, burned, in the pool, and the vault against it) (`docs/BOUNDARY.md`) |
 | CLI | `sb`: profile, wallets, sync, scan, mint, send, withdraw, payouts; carriers self-funded (fresh addresses), externally funded (`--no-broadcast` + `publish`) or relayed (`relay-serve`, `--relay`); indexer API (`serve`) and verified sync from it (`--chain light:`) |
 
 Measured on this machine (release build): setup 1.5 s, prove 1.5 s,
@@ -75,8 +75,8 @@ $SB mint --name alice --amount 20000   # pays the dev vault, publishes the mint 
 $SB sync && $SB scan --name alice      # after confirmation: balance 20000
 $SB send --name alice --to tsb1... --amount 5000   # proves and publishes a private transfer
 $SB sync && $SB scan --name alice      # change note appears, inputs marked spent
-$SB withdraw --name alice --amount 3000 --to tb1q...   # dev boundary: pays the operator + payout memo
-$SB payouts --name operator            # operator: pays pending withdraw requests from the vault
+$SB withdraw --name alice --amount 3000 --to tb1q...   # dev boundary: a proven burn naming the destination
+$SB payouts --name operator            # operator: pays accepted, settled burns from the vault
 ```
 
 `--chain` selects the block source and the publisher: `esplora:<url>`

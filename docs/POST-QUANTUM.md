@@ -100,7 +100,7 @@ cheaply. The direction of travel is down (FRI → STIR → WHIR halves the
 argument), but nothing published puts a 128-bit hash-based proof of a
 relation of this profile's size below several tens of kilobytes.
 
-The transfer relation of this profile is 84 362 R1CS constraints
+The transfer relation of this profile is 84 427 R1CS constraints
 [measured, `README.md`], degree 2¹⁷ after padding; the swap circuit
 174 803; the batch circuit ≈ 217 000 per slot [measured,
 `REPLAY-PROOF.md` §6].
@@ -207,7 +207,7 @@ would reintroduce exactly the availability trust that `REPLAY-PROOF.md`
 
 **What is not known and must be measured.** The table in §2.1 is other
 people's circuits. The number that decides B is the proof size and
-proving time of *this* transfer relation (84 362 R1CS constraints, with
+proving time of *this* transfer relation (84 427 R1CS constraints, with
 Poseidon and the Jubjub arithmetic) in a concrete hash-based system at
 128 bits with zero knowledge, on this laptop. Candidates with a Rust
 implementation: Plonky3 (AIR over BabyBear/Goldilocks with Poseidon2),

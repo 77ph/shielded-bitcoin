@@ -24,7 +24,7 @@ status are in `docs/REVIEW-WITNESS-CARRIER.md`.
 | Transaction | Role |
 |---|---|
 | **commit** | pays one P2TR output whose only script path is the envelope tapscript (§2); any inputs, any other outputs (its change) |
-| **reveal** | spends that output through the script path; its witness therefore contains the tapscript and so the envelope; its outputs carry whatever the envelope kind needs beside the bytes (a mint's vault payment, a payout memo in an OP_RETURN output, change) |
+| **reveal** | spends that output through the script path; its witness therefore contains the tapscript and so the envelope; its outputs carry whatever the envelope kind needs beside the bytes (a mint's vault payment, an optional `sbx` memo in an OP_RETURN output, change) |
 
 The **reveal transaction is the carrier**. The commit transaction carries
 nothing an indexer reads: it only commits to the envelope (§4). Replay
@@ -99,8 +99,9 @@ For a transaction `tx`, in block order:
    the shape (an empty chunk, a non-full chunk followed by another, extra
    opcodes), `tx` is a probe: rejected and logged.
 3. OP_RETURN outputs of `tx` are never envelopes under this rule; an
-   OP_RETURN output whose payload starts with `"sbx"` is the payout memo
-   of `docs/BOUNDARY.md`, as in OP_RETURN mode.
+   OP_RETURN output whose payload starts with `"sbx"` is a carrier memo,
+   recorded next to the event and never part of replay, as in OP_RETURN
+   mode.
 4. A commit transaction is never a candidate: its outputs are plain P2TR
    and its inputs reveal nothing.
 

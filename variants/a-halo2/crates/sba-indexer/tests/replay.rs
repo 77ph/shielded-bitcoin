@@ -93,6 +93,81 @@ fn mint_spend_reject_reorg_and_persist() {
         Err(RejectReason::Parse(_))
     ));
 
+    // block 1003: bob redeems 250 of his 700 to a script (a burn), the
+    // rest back to himself; a burn of nothing is refused
+    let bob_note =
+        decrypt_as_recipient(&w.bob.ivk.sk_view, &ev.outputs[0].0, &ev.outputs[0].1).unwrap();
+    let script = [vec![0x00, 0x14], vec![0x33u8; 20]].concat();
+    let (bob_hb, bob_pos) = (ev.h_body, ev.first_position);
+    std::mem::swap(&mut w.alice, &mut w.bob);
+    let burn = w.burn(
+        &idx,
+        1002,
+        Some((bob_note, bob_hb, 0, bob_pos)),
+        [(bob0, 450), (bob0, 0)],
+        250,
+        &script,
+    );
+    let zero = w.burn(&idx, 1002, None, [(bob0, 0), (bob0, 0)], 0, &script);
+    std::mem::swap(&mut w.alice, &mut w.bob);
+    assert_eq!(
+        idx.check_transfer(&zero.to_bytes(), 1003),
+        Err(RejectReason::BurnZero)
+    );
+    assert!(
+        idx.check_transfer(&burn.to_bytes(), 1003)
+            .unwrap()
+            .is_some()
+    );
+    // the value and the script are under the proof: changed, it fails
+    let mut more = burn.clone();
+    more.body.v_burn = 251;
+    assert_eq!(
+        idx.check_transfer(&more.to_bytes(), 1003),
+        Err(RejectReason::ProofInvalid)
+    );
+    let mut redirected = burn.clone();
+    redirected.body.script_pubkey[2] ^= 1;
+    assert_eq!(
+        idx.check_transfer(&redirected.to_bytes(), 1003),
+        Err(RejectReason::ProofInvalid)
+    );
+    chain.push_block(vec![tx_with(vec![carrier_output(&burn.to_bytes())])]);
+    let r = idx.sync(&chain).unwrap();
+    assert_eq!(
+        (r.accepted, r.rejected),
+        (1, 0),
+        "{:?}",
+        idx.state.rejections
+    );
+    let ev = idx.state.events.last().unwrap();
+    assert_eq!(ev.kind, sba_core::event::EventKind::Burn);
+    assert_eq!(
+        (ev.v_pub, ev.burn_script.as_deref()),
+        (250, Some(&script[..]))
+    );
+    let supply = idx.state.supply();
+    assert_eq!(
+        (supply.minted, supply.burned, supply.net()),
+        (1000, 250, 750)
+    );
+    // the vault ledger: the accepted mint's 1000 and the refused one's 499
+    // (a payment to the vault is a funding whatever carried it), the burn
+    // owed, the pool backed
+    let backing = idx.state.backing(idx.state.last_height().unwrap());
+    assert_eq!(
+        (
+            backing.vault,
+            backing.supply,
+            backing.breaches,
+            backing.partial
+        ),
+        (1499, 750, 0, false)
+    );
+    assert!(backing.backed() && backing.halt().is_none());
+    assert_eq!(idx.state.pending_burns().len(), 1);
+    assert_eq!(idx.state.pending_burns()[0].amount, 250);
+
     // determinism: a fresh indexer replays to the same state
     let mut again = w.indexer();
     again.sync(&chain).unwrap();

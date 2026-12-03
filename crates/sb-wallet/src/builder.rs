@@ -8,7 +8,10 @@ use sb_circuit::{
     TransferParams, TransferStatement, TransferWitness,
 };
 use sb_core::address::PaymentAddress;
-use sb_core::envelope::{N_IN, SwapBody, SwapEnvelope, TransferBody, TransferEnvelope};
+use sb_core::envelope::{
+    BURN_SCRIPT_MAX, BurnBody, BurnEnvelope, N_IN, SwapBody, SwapEnvelope, TransferBody,
+    TransferEnvelope,
+};
 use sb_core::keys::WalletKeys;
 use sb_core::lock::{LockOpening, Secret};
 use sb_core::note::{
@@ -133,6 +136,10 @@ pub enum BuildError {
     NotUnderAnchor(u64),
     #[error("value overflow")]
     Overflow,
+    #[error("burn: nothing leaves the pool")]
+    BurnZero,
+    #[error("burn: release script of {0} bytes (1..={BURN_SCRIPT_MAX} allowed)")]
+    BurnScript(usize),
     #[error("proving: {0}")]
     Proof(#[from] sb_circuit::ProofError),
 }
@@ -194,10 +201,142 @@ pub fn build_transfer_seeded<R: RngCore + CryptoRng>(
     rseeds: &[Option<Fr>],
     rng: &mut R,
 ) -> Result<BuiltTransfer, BuildError> {
+    let p = prepare_plain(
+        keys,
+        const_salt,
+        tree,
+        h_anchor,
+        anchor_size,
+        inputs,
+        outputs,
+        rseeds,
+        0,
+        rng,
+    )?;
+    // 4. binding, 5. prove
+    let h_body = p.body.h_body(const_salt);
+    let statement = p.statement(const_salt, h_body, 0);
+    let proof = params.prove(&statement, &p.witness, rng)?;
+    Ok(BuiltTransfer {
+        envelope: TransferEnvelope {
+            body: p.body,
+            proof,
+        },
+        statement,
+        output_notes: p.output_notes,
+        output_addresses: p.output_addresses,
+    })
+}
+
+/// Everything a wallet needs to remember about a burn it built.
+#[derive(Clone, Debug)]
+pub struct BuiltBurn {
+    pub envelope: BurnEnvelope,
+    pub statement: TransferStatement,
+    pub output_notes: [NotePlaintext; N_OUT],
+    pub output_addresses: [PaymentAddress; N_OUT],
+}
+
+/// Build and prove a burn (`docs/BOUNDARY.md`, "Redeem"): `v_burn` satoshis
+/// leave the pool to `script_pubkey`, the rest of the inputs' value goes to
+/// `outputs` (the change, normally to the builder's own address; none when
+/// the inputs match exactly). The proof's public `v_burn` is the body's:
+/// replay verifies the proof under the statement it derives from the
+/// published body, so neither the value nor the script (under `h_body`)
+/// can be rewritten after proving.
+#[allow(clippy::too_many_arguments)]
+pub fn build_burn<R: RngCore + CryptoRng>(
+    params: &TransferParams,
+    keys: &WalletKeys,
+    const_salt: &[u8; 32],
+    tree: &NoteTree,
+    h_anchor: u32,
+    anchor_size: u64,
+    inputs: &[SpendableNote],
+    outputs: &[Recipient],
+    v_burn: u64,
+    script_pubkey: &[u8],
+    rng: &mut R,
+) -> Result<BuiltBurn, BuildError> {
+    if v_burn == 0 {
+        return Err(BuildError::BurnZero);
+    }
+    if !(1..=BURN_SCRIPT_MAX).contains(&script_pubkey.len()) {
+        return Err(BuildError::BurnScript(script_pubkey.len()));
+    }
+    let p = prepare_plain(
+        keys,
+        const_salt,
+        tree,
+        h_anchor,
+        anchor_size,
+        inputs,
+        outputs,
+        &[],
+        v_burn,
+        rng,
+    )?;
+    let body = BurnBody {
+        base: p.body.clone(),
+        v_burn,
+        script_pubkey: script_pubkey.to_vec(),
+    };
+    // the binding is over the burn body: kind, value and script included
+    let h_body = body.h_body(const_salt);
+    let statement = p.statement(const_salt, h_body, v_burn);
+    let proof = params.prove(&statement, &p.witness, rng)?;
+    Ok(BuiltBurn {
+        envelope: BurnEnvelope { body, proof },
+        statement,
+        output_notes: p.output_notes,
+        output_addresses: p.output_addresses,
+    })
+}
+
+/// A plain or burn transfer before its body is bound and proved: the body,
+/// the witness and what the wallet remembers about the outputs.
+struct Prepared {
+    body: TransferBody,
+    r_anchor: Fr,
+    witness: TransferWitness,
+    output_notes: [NotePlaintext; N_OUT],
+    output_addresses: [PaymentAddress; N_OUT],
+}
+
+impl Prepared {
+    fn statement(&self, const_salt: &[u8; 32], h_body: Fr, v_burn: u64) -> TransferStatement {
+        TransferStatement {
+            const_salt: sb_core::envelope::bytes_to_fr_253(const_salt),
+            r_anchor: self.r_anchor,
+            nullifiers: self.body.nullifiers,
+            pk_eph: self.body.pk_eph,
+            ct_note: self.body.ct_note,
+            h_body,
+            v_burn,
+        }
+    }
+}
+
+/// Steps 1–4 of §13.1 for a plain body: inputs under the anchor, outputs
+/// padded and shuffled, the recovery ciphertext. `v_burn` is what the
+/// outputs may fall short of the inputs by (a burn); `0` for a transfer.
+#[allow(clippy::too_many_arguments)]
+fn prepare_plain<R: RngCore + CryptoRng>(
+    keys: &WalletKeys,
+    const_salt: &[u8; 32],
+    tree: &NoteTree,
+    h_anchor: u32,
+    anchor_size: u64,
+    inputs: &[SpendableNote],
+    outputs: &[Recipient],
+    rseeds: &[Option<Fr>],
+    v_burn: u64,
+    rng: &mut R,
+) -> Result<Prepared, BuildError> {
     if inputs.len() > N_IN {
         return Err(BuildError::InputCount);
     }
-    if outputs.is_empty() || outputs.len() > N_OUT {
+    if (outputs.is_empty() && v_burn == 0) || outputs.len() > N_OUT {
         return Err(BuildError::OutputCount);
     }
     let salt_fe = sb_core::envelope::bytes_to_fr_253(const_salt);
@@ -207,7 +346,7 @@ pub fn build_transfer_seeded<R: RngCore + CryptoRng>(
         .ok_or(BuildError::Overflow)?;
     let sum_out = outputs
         .iter()
-        .try_fold(0u64, |a, o| a.checked_add(o.value))
+        .try_fold(v_burn, |a, o| a.checked_add(o.value))
         .ok_or(BuildError::Overflow)?;
     if sum_in != sum_out {
         return Err(BuildError::Imbalance {
@@ -303,7 +442,7 @@ pub fn build_transfer_seeded<R: RngCore + CryptoRng>(
     let digest = binding_digest(&pk_eph, &ct_note);
     let ct_out = encrypt_recovery(&keys.ovk, &digest, &entries);
 
-    // 4. body and binding
+    // 4. the body
     let nullifiers: [Fr; N_IN] = nullifiers.try_into().unwrap();
     let body = TransferBody {
         h_anchor,
@@ -312,26 +451,14 @@ pub fn build_transfer_seeded<R: RngCore + CryptoRng>(
         ct_note,
         ct_out,
     };
-    let h_body = body.h_body(const_salt);
-
-    // 5. prove
-    let statement = TransferStatement {
-        const_salt: salt_fe,
+    Ok(Prepared {
+        body,
         r_anchor,
-        nullifiers,
-        pk_eph,
-        ct_note,
-        h_body,
-    };
-    let witness = TransferWitness {
-        sk_spend: keys.sk_spend,
-        inputs: input_witnesses.try_into().unwrap(),
-        outputs: output_witnesses.clone().try_into().unwrap(),
-    };
-    let proof = params.prove(&statement, &witness, rng)?;
-    Ok(BuiltTransfer {
-        envelope: TransferEnvelope { body, proof },
-        statement,
+        witness: TransferWitness {
+            sk_spend: keys.sk_spend,
+            inputs: input_witnesses.try_into().unwrap(),
+            outputs: output_witnesses.clone().try_into().unwrap(),
+        },
         output_notes: [output_witnesses[0].note, output_witnesses[1].note],
         output_addresses: addresses.try_into().unwrap(),
     })
@@ -542,6 +669,7 @@ pub fn build_swap_transfer<R: RngCore + CryptoRng>(
             pk_eph,
             ct_note,
             h_body,
+            v_burn: 0,
         },
         h_anchor,
         h_aux,

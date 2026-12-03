@@ -55,6 +55,7 @@ pub fn slot_statement(
         Envelope::Transfer(e) => (e.body.h_anchor, [Fr::from(0u64); N_OUT], false, false),
         Envelope::Swap(e) => (e.body.base.h_anchor, e.body.h_aux, false, true),
         Envelope::Mint(_) => (0, [Fr::from(0u64); N_OUT], true, false),
+        Envelope::Burn(e) => (e.body.base.h_anchor, [Fr::from(0u64); N_OUT], false, false),
     };
     let zero_ct = NoteCiphertext {
         c0: Fr::from(0u64),
@@ -88,6 +89,9 @@ pub fn slot_statement(
         h_aux,
         mint,
         swap,
+        // a mint's value (the carrier's vault payment, checked by replay) or
+        // a burn's `v_burn` (the proof's public input); zero otherwise
+        v_pub: event.v_pub,
     })
 }
 

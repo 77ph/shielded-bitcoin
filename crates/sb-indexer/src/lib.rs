@@ -8,6 +8,7 @@ pub mod proof;
 pub mod replay;
 pub mod state;
 pub mod store;
+pub mod vault;
 
 // family-agnostic layers, shared with the variants (`docs/VARIANT-A.md` §6)
 pub use sb_common::{carrier, chain, net};
@@ -15,5 +16,6 @@ pub use sb_common::{carrier, chain, net};
 pub use chain::{BlockId, ChainError, ChainSource};
 pub use deployment::{Deployment, DeploymentError, Setup};
 pub use replay::{BlockReport, Indexer, RejectReason, SyncError, SyncReport, TransferCheck};
-pub use state::{BlockCheckpoint, Rejection, ReplayState, StateError};
+pub use state::{BlockCheckpoint, Rejection, ReplayState, StateError, Supply};
 pub use store::{JsonStore, PgStore, StateStore, StoreError};
+pub use vault::{Backing, PAYOUT_WITHIN, PendingBurn, VaultLedger, VaultOutput, VaultSpend};

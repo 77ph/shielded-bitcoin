@@ -9,11 +9,9 @@ pub mod scan;
 pub mod wallet;
 
 pub use builder::{
-    BuildError, BuiltTransfer, Recipient, SpendableNote, build_transfer, build_transfer_seeded,
+    BuildError, BuiltBurn, BuiltTransfer, Recipient, SpendableNote, build_burn, build_transfer,
+    build_transfer_seeded,
 };
-pub use payout::{
-    PayoutRequest, PendingPayout, RefusedPayout, build_payout_memo, build_unbound_payout_memo,
-    new_payout_memo, parse_payout_memo, payout_rseed,
-};
+pub use payout::{PaidPayout, PendingPayout};
 pub use scan::{ReceivedNote, SentNote, scan_incoming, scan_outgoing};
 pub use wallet::{K_WALLET, NoteRecord, PayoutRecord, SentRecord, Wallet, WalletError, anchor_for};
