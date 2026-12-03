@@ -108,6 +108,27 @@ transfer. A CRQC breaks both; the step only makes the break cheaper to
 exploit against light clients. A post-quantum replay proof is
 therefore part of B, not a separate item.
 
+**Two surfaces of the proofs' soundness, which migrate differently.**
+The soundness of the transfer and replay proofs rests on two kinds of
+assumption, and only one of them is what a quantum computer breaks:
+
+* *the hardness assumption*: discrete logarithms on Pasta (BLS12-381
+  pairings in the paper's family), behind the binding of the
+  polynomial commitments and the inner-product argument. Shor breaks
+  it; a successor replaces it with a hash-based or lattice-based
+  commitment;
+* *the model*: Fiat–Shamir, with the family's Poseidon sponge as the
+  random oracle, for both the arguments and their accumulation. A
+  quantum computer does not break it, but a hash-based successor
+  carries it too, and its soundness then has to be argued in the
+  quantum random-oracle model (§4), which for recursion and
+  accumulation is a further heuristic, not a swap.
+
+So "post-quantum" for a successor is both: a new commitment, and the
+same heuristic re-grounded in the quantum random-oracle model. The
+hashes themselves (Poseidon, the trees, the digests) need neither.
+[from the auditor's review of 3 December]
+
 So the levels are:
 
 * **A: transparent.** No trusted setup; not post-quantum. Halo 2 over
@@ -595,8 +616,9 @@ Added in v0.2 (3 December 2026):
 ## 8. Changelog
 
 * **v0.2** (3 December 2026) — §1.1: the surfaces of variant A, the
-  replay proof and the backing rule, and the question of what the
-  Poseidon note leaves bind against a discrete-log adversary; §2.3: the
+  replay proof and the backing rule, the question of what the
+  Poseidon note leaves bind against a discrete-log adversary, and the
+  proofs' hardness assumption apart from their random-oracle model; §2.3: the
   project's own measured sizes; §5.1a: Bitcoin's proposals unchanged;
   §5.4: Zcash's steps since 30 October, primary sources separated from
   reports; §6: items 6–8. Nothing in §1–§5 of v0.1 is withdrawn.
