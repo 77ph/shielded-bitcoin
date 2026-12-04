@@ -589,9 +589,9 @@ crypto.news, 3 December 2026]:
 **What this means here.** Zcash's order is recoverability first (a
 recovery path for existing notes), then post-quantum signatures for
 the transparent side, then post-quantum internals for the next pool.
-For this project the first step may cost less (§1.1: the leaves are
-Poseidon hashes, though what they bind against a discrete-log adversary
-is still open), the second is Bitcoin's (§5.1, the boundary),
+For this project the first step is already taken (§1.2: today's notes
+are recoverable under a post-quantum proof of today's spend statement,
+with no change to note derivation), the second is Bitcoin's (§5.1, the boundary),
 and the third is B and C. Zcash's December position, no new shielded
 pool that is not post-quantum sound, agrees with §4's answer: if this
 project's proof system changes at all, the change worth making is a
@@ -641,7 +641,8 @@ Added in v0.2 (3 December 2026):
    as ZIP 2005 does for Orchard. The first half of the question is
    §1.1's: whether the leaf, through the key-committing encryption,
    binds a note's value and owner against a discrete-log adversary.
-   A study item, not code.
+   A study item, not code. *Answered in §1.2 (v0.3): yes to both, in
+   both families; the swap's locked notes excepted.*
 
 ## 7. Sources
 
