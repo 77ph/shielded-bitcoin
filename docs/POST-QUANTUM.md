@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v0.5)
+# The post-quantum thread: a study before any code (draft v0.6)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog). No code changes. It answers three
@@ -287,6 +287,64 @@ it (1 647 vB for a 4 992-byte proof). A hash-based replay step would not
 be carried on chain either, so its size matters for the light client's
 download, not for fees: a few hundred kilobytes against today's
 70 840 bytes, if the §2.1 sizes carry over.
+
+### 2.4 A taxonomy of post-quantum proof systems, with their maturity (v0.6)
+
+§4.0 measured one system. It is one point in one family. This section
+lists the families a post-quantum backend could come from, what each
+rests on, and how alive each implementation is. Repository figures are
+GitHub's on 4 December 2026 (stars, contributors, last push); "ZK"
+means the implementation, not the paper, offers zero knowledge. Sizes
+marked *lit.* are the papers' own figures recalled here and not
+re-read for this version; only §4.0's are measured.
+
+| # | Family | Rests on | Proof size at this relation's scale | Implementations and their state | ZK shipped |
+|---|---|---|---|---|---|
+| 1 | **FRI STARKs over an AIR** | hash collision resistance, random-oracle model | 50–200 KB at 100 conjectured bits (§2.1) | **Plonky3** (869★, 157 contributors, pushed Oct 2026, release candidates; the base of SP1 and OpenVM); **Stwo** (511★, v1.0.0, in production under Starknet's prover); Winterfell (914★, no push since July 2025); Plonky2 (archived) | Plonky3: yes (`HidingFriPcs`); Stwo: no; Winterfell: no |
+| 2 | **Multilinear arguments with newer proximity tests** (WHIR, STIR, BaseFold, binary-field Binius) | the same | 195–350 KB at a proven 128 bits [measured, §4.0]; less at conjectured security | **WHIR** (227★, pushed daily) with **ProveKit** (149★); `p3-whir` and `p3-stir` inside Plonky3; **Binius64** (209★, 27 contributors, no release); STIR's own repository (77★, research) | ProveKit: yes; `p3-whir`: at the commitment layer only; `p3-stir`: no; Binius64: claimed |
+| 3 | **Linear-code arguments** (Ligero and descendants: Brakedown, Orion, Ligerito) | the same; no FFT-friendly field needed | O(√n): hundreds of KB *lit.* | **Longfellow** (Google, 1 342★, v0.9, independent reviews, a Lean development, an IETF draft); **Ligetron** (Ligero Inc., 69★, v1.7.0, a WASM zkVM); `lcpc` (stale); Ligerito (work in progress) | Longfellow: yes; Ligetron: yes |
+| 4 | **Lattice arguments** (LaBRADOR, Greyhound, LatticeFold) | Module-SIS over structured lattices | **tens of KB** (LaBRADOR ≈ 58 KB for 2^20 constraints *lit.*) with a linear-time verifier | **LaZer** (IBM, C with Python, 78★, needs AVX-512 and SageMath); **lattirust** (68★, "not audited nor fit for real-world deployment"); LatticeFold (Nethermind, 131★, proof of concept, no push since May 2026) | LaZer: yes; lattirust: research |
+| 5 | **MPC- and VOLE-in-the-head** (FAEST, Limbo, QuickSilver) | symmetric primitives only | linear in the circuit: megabytes here *lit.* | signature candidates (FAEST) and interactive, designated-verifier libraries (`emp-zk`, 110★) | yes, but not succinct, and the interactive ones cannot be replayed from a chain |
+| 6 | **First-generation IOP SNARKs** (Aurora, Fractal) | hashes | 100–250 KB *lit.* | `libiop` (182★, no push since January 2024) | yes, unmaintained |
+| 7 | **Hash-based accumulation and folding** (Arc, WARP, [BCFW25]) | hashes | concerns the replay proof, not the transfer | papers; no maintained implementation found | — |
+| 8 | **A zkVM around the existing verifier** (RISC Zero 2 219★, SP1 1 776★, Jolt 1 067★ alpha, Miden VM 781★) | family 1 or 2 underneath | the underlying STARK's, 200 KB and more | the most-used code of all, but their zero-knowledge and small proofs come from a pairing-based wrapper, which is not post-quantum | not without the wrapper |
+
+**What the table says.**
+
+* Only family 4 has proofs under the 50 KB gate, and it rests on the
+  structured-lattice assumption that §5.1b's finding concerns
+  (asymptotically, not at standard parameters), has research-grade
+  code only, and works over small rings: this relation's Poseidon over
+  a 255-bit field would have to be redesigned, not ported.
+* Families 1–3 and 6 rest on hashes alone and differ by a small factor
+  in size; none approaches the gate. The best-supported code is in
+  family 1 (Plonky3, Stwo) and family 3 (Longfellow, the only one with
+  independent reviews and machine-checked bounds).
+* Family 5 is the conservative choice for signatures and unusable for
+  a succinct on-chain proof. Family 8 moves the question into a
+  wrapper that is not post-quantum.
+* Community support and post-quantum zero knowledge rarely coincide:
+  the production STARK provers (Stwo, the zkVMs) do not ship zero
+  knowledge without a pairing wrapper.
+
+**The experiments that follow from it** (each a stand-in relation of
+this transfer's size, as in §4.0, at the system's native field; proof
+size, proving time and memory; recorded in §4.0 as they finish):
+
+1. family 2, ProveKit: done (§4.0);
+2. family 1, Plonky3 with `HidingFriPcs`: Poseidon2 permutations in an
+   AIR, at 100 conjectured bits and at the highest proven setting it
+   offers;
+3. family 4, LaBRADOR in lattirust (LaZer if the server has AVX-512):
+   an R1CS of the same count at the ring's native modulus, to see
+   whether "tens of KB" survives zero knowledge;
+4. family 3, Longfellow: a circuit of the same size in its own
+   compiler;
+5. family 2 again, Binius64: the same count of 64-bit-word constraints.
+
+Not planned: Stwo and Winterfell (no zero knowledge), family 5 (the
+size follows from arithmetic), `libiop` (unmaintained), the zkVMs (the
+wrapper).
 
 ## 3. Question 1: variant A, Halo 2 as in Zcash and confidant
 
@@ -809,6 +867,12 @@ Added in v0.2 (3 December 2026):
   history of bip-0360.mediawiki.
 
 ## 8. Changelog
+
+* **v0.6** (4 December 2026) — §2.4: a taxonomy of eight families of
+  post-quantum proof systems, what each rests on, the state of their
+  implementations (GitHub figures of the day) and whether zero
+  knowledge ships; the queue of stand-in experiments, one per family
+  worth measuring.
 
 * **v0.5** (4 December 2026) — §4.0: a first measurement of B.
   ProveKit (Spartan with WHIR, zero knowledge, 128 bits under the
