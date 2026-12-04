@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v1.0)
+# The post-quantum thread: a study before any code (draft v1.1)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog). No code changes. It answers three
@@ -645,10 +645,44 @@ kind, from hashes alone, measured on the project's server on
 (ProveKit), 325–600 KB (Plonky3), 360 KB (Longfellow as deployed),
 355–499 KiB (Binius64). The smallest is 2.8 × the gate and comes from
 a version its authors call not final; nothing is within the gate.
-Family 4 (lattices) could not be measured: both complete LaBRADOR
-implementations need AVX-512, which neither the server nor the laptop
-has, and lattirust's is the core protocol without R1CS or zero
-knowledge.
+Family 4 (lattices) could not be measured on the server or the laptop:
+both complete LaBRADOR implementations need AVX-512, and lattirust's is
+the core protocol without R1CS or zero knowledge. It was measured on a
+third machine, below.
+
+**Family 4, LaBRADOR (v1.1).** The authors' implementation
+(`lattice-dogs/labrador` at `8b6626b`, C, Apache-2.0, last commit
+September 2024), built unchanged on a machine with AVX-512 (a Xeon
+Platinum 8370C, 2 cores) the owner made available on 4 December 2026.
+Its three test programs, each a front end followed by LaBRADOR
+recursion, ring of degree 64 with a 32-bit modulus; "pack" is the
+complete proof, verified by the program:
+
+| Front end and statement | Witness | Proof | Prove | Verify | Peak memory |
+|---|---|---|---|---|---|
+| Chihuahua: a ternary vector under 2 linear constraints and a norm bound | 2^17 coefficients | **34.65 KB** | 0.02 s | 0.01 s | 23 MB |
+| Dachshund: two vectors, 2 linear constraints, norm bounds | 2^23 coefficients | **61.77 KB** | 2.6 s | 1.5 s | 1.0 GB |
+| Greyhound: an evaluation of a committed polynomial | 2^19 ring elements | **50.63 KB** | 1.0 s | 0.3 s | 2.0 GB |
+
+So the family's "tens of KB" is real on a machine one can rent: the
+proofs are 6–10 × smaller than the smallest hash-based one above, at
+or under the gate, and the prover is fast. What these runs are not:
+
+* not zero knowledge: this code proves knowledge of a short witness
+  and hides nothing; the masking a shielded transfer needs is extra;
+* not R1CS: the statements are linear relations and norm bounds over
+  a small ring. The paper's own R1CS figure is 58 KB for 2^20
+  constraints modulo 2^64 + 1 [BS22]; this code has no such front end,
+  and this relation's Poseidon over a 255-bit field has none either;
+* not a succinct verifier: verification is linear in the witness
+  (1.5 s at 2^23 coefficients), which matters for a replay proof and
+  not for one transfer;
+* an unmaintained research artefact resting on Module-SIS (§5.1b, "The
+  reach of the finding").
+
+The gate, read with all five families: no hash-based system passes it;
+the lattice family would, for a statement redesigned for it, without
+zero knowledge yet, on an assumption younger than hashes.
 
 **Against the gate.** A zero-knowledge transfer proof of 346 KB is
 78 × today's 4 416 B and 7 × the gate's 50 KB. On the witness carrier
@@ -1150,6 +1184,11 @@ Machine's copy, arXiv directly):
   required).
 
 ## 8. Changelog
+
+* **v1.1** (4 December 2026) — §4.0: the lattice family measured on a
+  machine with AVX-512: LaBRADOR's own code gives 35–62 KB proofs in
+  seconds, at or under the gate, without zero knowledge and without an
+  R1CS front end.
 
 * **v1.0** (4 December 2026) — §5.1: Fireblocks' PQB, a second
   no-soft-fork transitional output, about $3 a spend, non-standard
