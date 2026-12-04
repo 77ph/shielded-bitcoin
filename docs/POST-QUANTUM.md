@@ -1,7 +1,7 @@
-# The post-quantum thread: a study before any code (draft v0.2)
+# The post-quantum thread: a study before any code (draft v0.3)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
-§2.3, §5.4, §6, the changelog). No code changes. It answers three
+§1.2, §2.3, §5.4, §6, the changelog). No code changes. It answers three
 questions the owner asked after §22 was closed, and it fixes what "the
 post-quantum part" of this project would mean. Conventions as in
 `REMAINING.md`: **[cited]** with the source, **[measured]** on this
@@ -30,7 +30,7 @@ by surface:
 | Soundness of the transfer, swap and batch proofs | Groth16 over BLS12-381 (pairings, q-type assumptions) | forge proofs: inflation, theft from the pool | no |
 | Zero knowledge of those proofs | Groth16, perfect zero knowledge | nothing: a published proof reveals no witness, to any adversary | **yes** |
 | Note encryption `ct_note`, `ct_out` (§5.2, §7.3) | ECDH on Jubjub, Poseidon/ChaCha20-Poly1305 symmetric part | recover every shared secret from the published `pk_eph` and decrypt the whole history, retroactively | no |
-| Spend authority and addresses (`sk_spend`, `sk_view`, `pk_d`, diversified addresses, §3) | discrete logarithm on Jubjub | derive spending keys from published or shared public keys | no |
+| Spend authority and addresses (`sk_spend`, `sk_view`, `pk_d`, diversified addresses, §3) | discrete logarithm on Jubjub for `pk_d = [sk_view] G_d`; `sk_view`, `sk_nf` and `vk_in` are Poseidon images of `sk_spend` | derive `sk_view` from `pk_d` and read that address's notes; not `sk_spend`, a Poseidon preimage (§1.2, v0.3) — though with row 1 broken it need not, it forges the proof | no, for reading; spending falls with row 1 |
 | Note commitments, nullifiers, `h_body`, the trees | Poseidon over `Fr`, SHA-256 | Grover: 255-bit → ≈ 128-bit preimage work, no structural break | yes (with the usual halving) |
 | The Bitcoin boundary: funding keys, HTLC, fee-vault draw key, a future PIPE | secp256k1 ECDSA / BIP 340 | what it can do to any Bitcoin output | no, and not ours to fix |
 
@@ -71,7 +71,7 @@ follows public signet (`REPLAY-PROOF-A.md`, `RUNS.md`), and, since
 | Zero knowledge of the transfer proof | Halo 2 with blinding | nothing retroactive | **yes** (as for Groth16, §1) |
 | Soundness of the replay proof (`T_q`, `T_p`, the accumulation) | discrete log on both Pasta curves; every step's accumulator is a Pasta commitment | forge one step: a light client accepts any state from the genesis digest | no |
 | Note encryption | ECDH on Pallas (`pk_eph = [sk_eph] G_d`), Poseidon-based symmetric part | decrypt the whole history, retroactively | no |
-| Spend authority and addresses | discrete log on Pallas (`sk_view` used as a Pallas scalar, diversified `G_d`) | as in §1 | no |
+| Spend authority and addresses | discrete log on Pallas for `pk_d = [sk_view] G_d`; `sk_view` a Poseidon image of `sk_spend` | as in §1: `sk_view`, not `sk_spend` (§1.2) | no, for reading; spending falls with the proofs |
 | Note leaves, nullifiers, `h_body`, the trees, the replay state's digests | Poseidon over `Fp` (`P128Pow5T3`) | Grover only | yes (with the usual halving) |
 | The burn's binding of the payout script and amount | under `h_body` (Poseidon) and the transfer proof's balance `v_in = v_out + v_burn` | forge a burn by forging the proof | only as far as the proof is |
 | The backing rule `U ≥ S` | a replayer's rule over Bitcoin outputs (the vault's script, its spends) | nothing to the rule itself; but `S` moves with accepted burns, so a forged burn makes the operator pay it from the vault | the rule yes, its inputs no |
@@ -97,8 +97,8 @@ same `pk_eph` and ciphertext to another key and value. If it cannot,
 Zcash's obstacle is absent here and a post-quantum successor could
 keep today's leaves; a recovery path would then still need a spend
 statement whose secret is a hash preimage rather than a discrete
-logarithm. Both questions are §6, item 8; this study does not answer
-them.
+logarithm. Both questions are §6, item 8; §1.2 argues an answer to
+both.
 
 **The replay proof does not change the picture, it concentrates it.**
 A light client that trusts one step trusts the accumulation's
@@ -128,6 +128,76 @@ So "post-quantum" for a successor is both: a new commitment, and the
 same heuristic re-grounded in the quantum random-oracle model. The
 hashes themselves (Poseidon, the trees, the digests) need neither.
 [from the auditor's review of 3 December]
+
+### 1.2 A recovery path without a change to the notes (v0.3, analysis)
+
+§6, item 8 asked two questions of both families: does the leaf bind a
+note's opening against an adversary who can take discrete logarithms,
+and does a note's owner hold a secret that adversary cannot learn? Both
+answers are read off the profiles and the circuits; this is an
+argument on paper, not a machine-checked proof. The security reviewer
+tried to break it against the constraints of both circuits at
+`0f0672a` and confirmed it (4 December 2026).
+
+**The leaf binds the opening by hashes alone.** The transfer circuit of
+each family rebuilds an input note's leaf from its opening: from the
+note `(v, d, rseed)` and the owner's `pk_d` it computes `G_d =
+DiversifyHash(d)`, `sk_eph` from `rseed`, `pk_eph = [sk_eph] G_d`,
+`ss = [sk_eph] pk_d`, `k = PH(T_KDF, ss, pk_eph)`, the ciphertext
+`c_i = m_i + PH(T_STREAM, k, i)` with `tag = PH(T_MAC, k, c_0, c_1)`,
+and `leaf = PH(T_LEAF, const_salt, h_body, j, pk_eph, c_0, c_1, tag,
+h_aux)` (`crates/sb-circuit/src/gadgets.rs`, `output_channel`,
+`leaf_var`; the same in `sba-circuit`). Suppose an adversary holds two
+different openings of the same leaf. Unless it has found a Poseidon
+collision (two different inputs, one output), their `pk_eph`, `c_0`, `c_1`
+and `tag` are equal; then their `k` are equal (else `tag` collides);
+then their `ss` are equal (else `k` collides); equal `k` and `c_i` give
+equal `m_0` and `m_1`, so equal `v`, `d` and `rseed` (`m_0 = v + 2^64
+· d` with `v` range-checked to 64 bits and `d` of 88 bits is below
+`2^152`, so it unpacks uniquely; `m_1` is `rseed` itself), hence equal
+`sk_eph` and `G_d`; and `pk_d` is the unique point with `[sk_eph] pk_d
+= ss` in a group of prime order. No step needs the hardness of
+discrete logarithms, and none is helped by an adversary who can
+compute them. So the obstacle ZIP 2005 names for Orchard, a note
+commitment that is not post-quantum binding, is absent in both
+families, up to Poseidon's collision resistance (about 128 bits under
+Grover).
+
+**The spend secret is a hash preimage.** The circuit's witness is
+`sk_spend`; it derives `sk_nf = PH(T_SKNF, sk_spend)`, `vk_in =
+PH(T_VKIN, sk_spend)` and `sk_view = PH(T_VIEW, vk_in)` (truncated to
+250 bits in the paper's family), and checks `pk_d = [sk_view] G_d` and
+`nf = PH(T_NF, sk_nf, rho, pos)` (`PROFILE.md` §3, `PROFILE-A.md` §3;
+`transfer.rs` and `sba-circuit`'s `circuit.rs`). An adversary who takes
+discrete logarithms learns `sk_view` from `pk_d`, and with it reads
+every note sent to that address, but not `vk_in`, `sk_nf` or
+`sk_spend`, which are Poseidon preimages.
+
+**So the statement a recovery would prove already exists.** "I know
+`sk_spend` and an opening whose leaf is in the tree, and this is its
+nullifier" is the input half of today's transfer statement. Proven
+under a post-quantum proof system, it lets an owner move a note out of
+a pool whose current proof system has been switched off; an adversary
+with discrete logarithms can neither forge such a proof for someone
+else's note (no `sk_spend`) nor open a leaf to another value or owner
+(the argument above), and the nullifier stops a second recovery. Unlike
+Orchard, neither family needs a change to note derivation first: every
+note already on chain would be recoverable.
+
+**What this does not give, and the exceptions.**
+
+* It is a property of the notes, not a recovery protocol. Using it
+  needs B (a post-quantum proof system for that statement), a
+  deployment rule that switches the old proofs off, and the vault's
+  side of a recovered note; all of that is future work.
+* Privacy is not recovered: the same adversary reads the history
+  (§1, rows 3 and 4).
+* The swap's locked notes are an exception to analyse separately: their
+  nullifier `nf_lock` is keyless by design (`SWAP.md`), and their claim
+  and refund paths involve the HTLC's hash lock and Bitcoin keys.
+* The argument is about the circuits at `0f0672a`; a change to the
+  note channel or the leaf must re-check it.
+
 
 So the levels are:
 
@@ -614,6 +684,14 @@ Added in v0.2 (3 December 2026):
   history of bip-0360.mediawiki.
 
 ## 8. Changelog
+
+* **v0.3** (3 December 2026) — §1.2: the analysis of §6, item 8 for
+  both families: the leaf binds a note's opening by Poseidon alone, the
+  spend secret is a Poseidon preimage, so a post-quantum proof of
+  today's spend statement would recover every existing note without a
+  change to note derivation; the swap's locked notes excepted. An
+  argument on paper, confirmed by the security reviewer against both
+  circuits.
 
 * **v0.2** (3 December 2026) — §1.1: the surfaces of variant A, the
   replay proof and the backing rule, the question of what the
