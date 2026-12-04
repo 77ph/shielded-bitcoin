@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v0.3)
+# The post-quantum thread: a study before any code (draft v0.4)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog). No code changes. It answers three
@@ -492,6 +492,60 @@ is agreed. Nothing in §5.1 (i) has moved in a way that changes §5.3.
 [cited: `bitcoin/bips`, bip-0360.mediawiki and bip-0361.mediawiki
 headers and history]
 
+### 5.1b The joint statement of 3 December and what prompted it (v0.4) [cited]
+
+**The statement.** On 3 December 2026 nine Bitcoin developers (Antoine
+Poinsot, Cory Fields, Greg Sanders, Jonas Nick, Matt Corallo, Michael
+Ford, Murch, Pieter Wuille, Tim Ruffing), signing as individuals,
+published a joint statement on Delving Bitcoin (topic 3166, posted by
+Pieter Wuille): post-quantum signatures are their top priority; they
+"intend to draft a set of proposals by the end of January 2027 for
+transacting safely on Bitcoin without relying solely on elliptic curve
+cryptography", including "a post-quantum signature scheme, its
+integration into Bitcoin Script, and at least one new output type";
+adoption "will depend on Bitcoin's users like any other proposal"; and
+"We are not aware of any concrete attacks, and have no non-public
+information". It is a plan to draft, not a draft: on 4 December
+BIP-360 is still a Draft at 0.12.1 (last edit 2 December), and no
+signature BIP is in `bitcoin/bips`. The work it builds on is public:
+the SHRINCS working group's draft tapscript version with a 6 KB stack
+element limit, and Bitcoin Core PR #36721 (reference-counted stack
+elements), discussed on Delving Bitcoin topic 3128 from 27 November.
+
+**What prompted it.** The statement cites "the discoveries referred to
+by the US government on December 2nd". Read at the primary sources:
+
+* The Cryptography Incident Review Group's assessment of 30 November
+  ("Initial Assessment of Anthropic's Findings on Lattice
+  Cryptography", cirg.org/statements/1) describes a *quantum*,
+  quasi-polynomial-time algorithm for certain module-lattice problems
+  (some versions of Ring- and Module-LWE), with no improvement in
+  classical attacks and none on unstructured lattices; for ML-KEM and
+  ML-DSA it "requires vastly more computation than the best previously
+  known attacks" and "falls far short of compromising the current NIST
+  standards". The papers and a Lean formalisation are public
+  (`anthropics/formal-math`, `lattices/`), and say the results are
+  asymptotic and not practical for those parameter sets.
+* The NSA advisory and press release of 1–2 December, and a joint
+  statement of eight technology companies of 2 December, urge an
+  immediate move to the NIST post-quantum standards. The NSA documents
+  could not be read by this study (the servers refused automated
+  reads); their content is known here only through press quotes, which
+  name no curve and no algorithm.
+
+**What it means here.** No source claims a new attack on elliptic-curve
+discrete logarithms, classical or quantum; §1's surfaces and their
+assumptions are unchanged. The finding concerns structured lattices,
+which this project does not use; it is an argument for the hash-based
+line of B (§2, §4) over a lattice-based one, and for keeping lattice
+schemes out of the commitment of a successor unless hybrid. Bitcoin's
+timeline (§5.3) moved from "no plan" to "drafts promised for January
+2027"; question 3's answer stays: a venue for a drill, not a target,
+until an output type exists on Bitcoin's own signet.
+[cited: delvingbitcoin.org topics 3166 and 3128; cirg.org/statements/1;
+github.com/anthropics/formal-math; `bitcoin/bips`; press reports of the
+NSA advisory (The Register, CBS News, Al Jazeera, 2–3 December)]
+
 ### 5.2 What "a post-quantum Bitcoin with Zcash's properties" means here
 
 Nothing in (i)–(iii) has a shielded layer; the Zcash-like properties
@@ -685,6 +739,12 @@ Added in v0.2 (3 December 2026):
   history of bip-0360.mediawiki.
 
 ## 8. Changelog
+
+* **v0.4** (4 December 2026) — §5.1b: the joint statement of nine
+  Bitcoin developers (drafts by the end of January 2027) and the
+  lattice finding behind the US guidance of 2 December, at their
+  primary sources; nothing in it touches elliptic curves; it favours
+  the hash-based line of B.
 
 * **v0.3** (3 December 2026) — §1.2: the analysis of §6, item 8 for
   both families: the leaf binds a note's opening by Poseidon alone, the
