@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v0.7)
+# The post-quantum thread: a study before any code (draft v0.8)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog). No code changes. It answers three
@@ -791,6 +791,50 @@ crypto.news, 3 December 2026]:
   2026 by crypto.news; CoinDesk describes it as a call for a faster
   switch.
 
+**Re-checked on 4 December 2026 (v0.8): what Zcash has for the
+shielded transactions themselves.** The owner's question: a team at
+this frontier must be making the shielded transactions post-quantum,
+not only recoverable. At the primary sources:
+
+* *Post-quantum privacy of notes: a draft, two days old.* Pull request
+  1499 in `zcash/zips` (2 December 2026, by an editor of the protocol
+  specification, "getting my current draft up given the announcement
+  today that the PQ migration needs to be accelerated") adds two draft
+  ZIPs: "Xiphos: Diversifiable Kopis", a lattice key-encapsulation
+  mechanism (a Saber derivative) with public-key diversification, and
+  "Full Post-Quantum Privacy", hybrid note encryption from the existing
+  ECDH secret and Xiphos (public key 992 B, ciphertext 1 088 B per
+  output). Its own scope: "the note commitment and spending circuit
+  remain unchanged"; it "does not make the underlying spending
+  authorization post-quantum secure, nor protect old outputs". This is
+  this study's C (§4.1), not B.
+* *A post-quantum proof system: announced, not specified.* No ZIP,
+  draft or pull request specifies a post-quantum proof system or pool.
+  The open issue "Fully post-quantum Zcash" (`zcash/zips` 1134, opened
+  in 2016) still lists "a practical PPQ-zk-SNARK" as a missing
+  component. On the community forum on 3 December a protocol designer
+  wrote: "The Ironwood pool is quantum recoverable but it is not fully
+  post-quantum", and "I think it is obvious that there will be a
+  post-quantum shielded pool in the near future. But it isn't specified
+  yet". A separate team (Shielded Labs' "Epoch", announced 1 October
+  2026, three cryptographers) states the goal of "production-ready,
+  high-assurance post-quantum cryptography" for Zcash with formal
+  verification, and says of Ironwood that it "does not make Zcash
+  post-quantum today".
+* *Not a counter-example:* pull request 1107 (a Circle STARK verifier
+  as a transparent extension) is for verifying a second layer's
+  proofs, not for shielded transactions.
+
+So the owner's expectation is right about the direction and the
+intent, and the record is: recoverability deployed; post-quantum
+privacy of notes drafted with a lattice KEM; a post-quantum pool
+expected by its own designers and unspecified. Nobody has published
+the proof system, its proof size or its fee. §4.0's measurements are
+the kind of number that design will have to meet; when Zcash's
+appears, it is the first thing to compare against.
+[cited: `zcash/zips` pull requests 1499 and 1107, issue 1134;
+forum.zcashcommunity.com topics 59895 and 57955]
+
 **What this means here.** Zcash's order is recoverability first (a
 recovery path for existing notes), then post-quantum signatures for
 the transparent side, then post-quantum internals for the next pool.
@@ -891,6 +935,12 @@ Added in v0.2 (3 December 2026):
   history of bip-0360.mediawiki.
 
 ## 8. Changelog
+
+* **v0.8** (4 December 2026) — §5.4 re-checked at the owner's
+  question: Zcash has drafted post-quantum privacy of notes (a hybrid
+  lattice KEM, 2 December) and its designers expect a post-quantum
+  shielded pool, which is not specified; no post-quantum proof system
+  is published.
 
 * **v0.7** (4 December 2026) — §4.0: a second measurement, Plonky3
   with its hiding FRI: 325–600 KB for a narrow trace, 1.2–1.5 MB for a
