@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v0.9)
+# The post-quantum thread: a study before any code (draft v1.0)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog). No code changes. It answers three
@@ -280,8 +280,9 @@ Vesta, about 255 bits) are in that class.
   gives 53 KB evaluation proofs [NS24]. Their knowledge soundness
   against quantum adversaries needed a new technique, quantum rewinding
   across many rounds, shown to apply to "recent Bulletproofs-like
-  protocols based on lattices" [LMS22]. Their assumption is the
-  structured-lattice one of §5.1b.
+  protocols based on lattices" [LMS22]. Their assumption, Module-SIS,
+  is a module-lattice problem; whether §5.1b's finding reaches it is
+  not said by its source (§5.1b, "The reach of the finding").
 * *Algebraic hashes inside the circuits: not studied quantumly.* The
   classical cryptanalysis of Poseidon is active (its designers' own
   Poseidon2 paper closes a round-skipping attack [GKS23]); a search on
@@ -418,9 +419,10 @@ re-read for this version; only §4.0's are measured.
 
 **What the table says.**
 
-* Only family 4 has proofs under the 50 KB gate, and it rests on the
-  structured-lattice assumption that §5.1b's finding concerns
-  (asymptotically, not at standard parameters), has research-grade
+* Only family 4 has proofs under the 50 KB gate, and it rests on a
+  module-lattice assumption (Module-SIS) in the class that §5.1b's
+  finding concerns, though the finding's assessment does not discuss
+  that problem or any proof system; it has research-grade
   code only, and works over small rings: this relation's Poseidon over
   a 255-bit field would have to be redesigned, not ported.
 * Families 1–3 and 6 rest on hashes alone and differ by a small factor
@@ -750,6 +752,24 @@ proof becomes cheaper or necessary.
   "without requiring changes to existing blockchain settlement
   networks". The quantum resistance lives in the node network's
   policy, not in Bitcoin's rules. [cited: Cointelegraph, 4 Sept 2026]
+* **Fireblocks / "Post-Quantum Bitcoin" (PQB), 1 December 2026
+  (v1.0).** The same idea made cheaper, and live: an open-source
+  transaction format that "runs under the consensus rules Bitcoin
+  enforces now, so it needs no soft fork". The lock commits to a table
+  of hashed one-time secrets (153 in the example); a spend reveals
+  some of them (20), bound to the transaction by Binohash's
+  introspection in Script and by three hash puzzles of about 2^46 GPU
+  tries each, and carries an ordinary ECDSA signature as well: "a
+  forger needs both". Claimed: NIST level 1 (2^128 classical, 2^64
+  with Grover, after seeing the spend); a 4 696-byte locking script
+  against QSB's 9 923; "about $3 of GPU grinding per spending
+  transaction, against $59". Like QSB it is valid but non-standard:
+  "ordinary nodes won't pass them along", and inclusion goes through a
+  miner that takes them directly (MARA's Slipstream). Spends are on
+  mainnet. The post calls a soft fork "the best long-term fix". No BIP,
+  specification or audit is linked; the security argument is in a
+  whitepaper this study has not read. [cited: fireblocks.com blog,
+  1 December 2026; `fireblocks-labs/pqb`]
 
 **(iii) Separate chains derived from Bitcoin Core.**
 
@@ -833,7 +853,29 @@ discrete logarithms, classical or quantum; §1's surfaces and their
 assumptions are unchanged. The finding concerns structured lattices,
 which this project does not use; it is an argument for the hash-based
 line of B (§2, §4) over a lattice-based one, and for keeping lattice
-schemes out of the commitment of a successor unless hybrid. Bitcoin's
+schemes out of the commitment of a successor unless hybrid.
+
+**The reach of the finding, read again (v1.0).** The assessment is
+narrower than "lattices" and narrower than the news. It covers
+"certain module-lattice problems, including some versions of Ring- and
+Module-LWE", by a quantum algorithm whose running time is
+quasi-polynomial in the ring degree n for a fixed rank k; ML-KEM and
+ML-DSA raise their security by the rank with n = 256 fixed, which is
+why the attack "requires vastly more computation than the best
+previously known attacks" on them. It names two standards, ML-KEM and
+ML-DSA. It does not discuss Module-SIS, NTRU, FN-DSA, SLH-DSA, HQC,
+any proof system or any zero-knowledge argument; it reports no
+classical improvement and no quantum attack on unstructured lattices.
+Its recommendations are to continue the transition, to "choose the
+highest security level each application can support", to use "hybrids
+that combine schemes based on different mathematical foundations", to
+design "agile systems so that individual schemes can be replaced
+quickly", and for standard bodies to add "public-key cryptosystems
+based on diverse designs, even at some cost in efficiency". For this
+study: the lattice proof systems of §2.4 (Module-SIS over small rings
+of high rank) are neither named nor cleared by it; the two properties
+it recommends, hybrids and agility, are the ones the family boundary
+of §6 item 6 exists for. Bitcoin's
 timeline (§5.3) moved from "no plan" to "drafts promised for January
 2027"; question 3's answer stays: a venue for a drill, not a target,
 until an output type exists on Bitcoin's own signet.
@@ -1066,6 +1108,8 @@ Added in v0.2 (3 December 2026):
   March 2026), Cointelegraph.
 * qBTC: news.bitcoin.com (May 2025), qb.tc (not machine-readable).
 * QuFi Network: Cointelegraph, 4 September 2026.
+* Fireblocks / PQB: fireblocks.com/blog/post-quantum-bitcoin-pqb-launch
+  (1 December 2026), `fireblocks-labs/pqb`.
 * StarkWare / QSB: The Block, 26 August 2026; Cointelegraph; Forklog
   (cost recomputed to $67).
 * NIST FIPS 203 (ML-KEM), 204 (ML-DSA), 205 (SLH-DSA) for key,
@@ -1106,6 +1150,12 @@ Machine's copy, arXiv directly):
   required).
 
 ## 8. Changelog
+
+* **v1.0** (4 December 2026) — §5.1: Fireblocks' PQB, a second
+  no-soft-fork transitional output, about $3 a spend, non-standard
+  relay. §5.1b: the reach of the lattice finding read again — two
+  standards named, Module-SIS and proof systems not discussed; the
+  wording of §1.3 and §2.4 corrected to match.
 
 * **v0.9** (4 December 2026) — §1.3: quantum attacks on zero-knowledge
   proofs apart from signatures, each statement at its source: what is
