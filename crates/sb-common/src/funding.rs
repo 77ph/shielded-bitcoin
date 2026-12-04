@@ -455,7 +455,12 @@ impl Publisher for RpcPublisher {
     }
 
     fn utxos_many(&self, addresses: &[Address]) -> Result<Vec<Vec<Utxo>>> {
-        let descs: Vec<String> = addresses.iter().map(|a| format!("addr({a})")).collect();
+        // `raw(<scriptPubKey>)`, not `addr(<address>)`: a chain that keeps
+        // Bitcoin's scripts under its own address prefix refuses the latter
+        let descs: Vec<String> = addresses
+            .iter()
+            .map(|a| format!("raw({})", hex::encode(a.script_pubkey().as_bytes())))
+            .collect();
         let res = self
             .rpc
             .call("scantxoutset", serde_json::json!(["start", descs]))

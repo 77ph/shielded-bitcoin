@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v1.1)
+# The post-quantum thread: a study before any code (draft v1.2)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog). No code changes. It answers three
@@ -924,8 +924,9 @@ would be *this* metaprotocol, running on such a chain. What that needs:
 
 * **The carrier**: unchanged. OP_RETURN and witness carriers are
   Bitcoin transactions; a Core-derived chain relays them under its own
-  policy (to be checked per chain: BTQ's `datacarrier` and witness
-  limits are not documented in its README).
+  policy. Checked on Bitcoin Quantum's regtest (v1.2, `RUNS.md`, 4
+  December 2026): the OP_RETURN carrier is refused as non-standard
+  (`-datacarriersize` 83), the witness carrier relays and mines.
 * **Funding the carriers**: ML-DSA keys instead of the profile's
   P2WPKH funding wallet. This stack already has the mode that
   sidesteps it: `--no-broadcast` plus the node wallet's
@@ -1184,6 +1185,12 @@ Machine's copy, arXiv directly):
   required).
 
 ## 8. Changelog
+
+* **v1.2** (4 December 2026) — the drill of §7 item 4 run on Bitcoin
+  Quantum's regtest (`RUNS.md`): mint, two transfers, one of them with
+  the commit paid under a Dilithium signature, and a withdrawal to a
+  P2MR output; one change outside the shielded layer (coin lookup by
+  script). The public testnet waits for coins.
 
 * **v1.1** (4 December 2026) — §4.0: the lattice family measured on a
   machine with AVX-512: LaBRADOR's own code gives 35–62 KB proofs in

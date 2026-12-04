@@ -1291,3 +1291,76 @@ ledger and outside the reserve. The follower closed the burn's block in
 70 840 bytes, at a host load of about 6 — the first step of any chain
 whose slot carries a burn statement, and the same size and time as the
 steps before it.
+
+## Bitcoin Quantum regtest, 4 December 2026: the whole cycle on a chain with post-quantum signatures, a withdrawal to a P2MR output
+
+The drill of `POST-QUANTUM.md` §7 item 4, on a local network: Bitcoin
+Quantum's node (`/BTQ:0.6.0/`, the testnet release, started with
+`-regtest`), whose wallet signs with Dilithium 5 (ML-DSA-87) and pays
+to P2MR outputs (witness version 2). Variant A (`--family a-halo2`),
+witness carrier, activation 108, anchor depth 3; the dev boundary with
+the operator's funding address as the vault. A local chain needs no
+coins from anyone; the same steps on the public testnet wait for coins.
+
+What the chain is, measured before the drill: the node's wallet holds
+`pkh`, `sh`, `wpkh` and `tr` descriptors beside its Dilithium keys, and
+P2WPKH and P2TR outputs funded from a P2MR coin were **spent back
+through the mempool and mined** (101 and 99 vB by the node's count).
+Bitcoin's scripts are alive on this chain; what changes is the address
+prefix (`qcrt1…` for `bcrt1…`) and the policy.
+
+Two things had to give before the first envelope was accepted:
+
+* **The OP_RETURN carrier is not standard there.** A mint (89-byte
+  envelope) funded by the node's wallet was refused by
+  `testmempoolaccept` with `scriptpubkey`: the node's
+  `-datacarriersize` default is 83 bytes, Bitcoin Core's of before
+  version 30. Every envelope of either family is larger. The witness
+  carrier is the one that relays.
+* **`scantxoutset "addr(…)"` refuses our addresses** (`Address is not
+  valid`): the wallet's funding addresses carry Bitcoin's prefix. The
+  coin lookup over RPC now asks by script, `raw(<scriptPubKey>)`, which
+  Bitcoin Core answers the same way (`sb-common`, `RpcPublisher`); the
+  fake node of the tests answers both forms. Nothing else in the code
+  changed, and nothing in the shielded layer.
+
+The run, with the fixed binary:
+
+| Step | Height | Carrier | Size (ours) |
+|---|---|---|---|
+| alice mints 30 000, the pair paid from her own P2WPKH coins (funded from the node's P2MR coins) | 111 | commit `3b574b88327bb3a3a59bdb31b1a941c8f7f41b4e392b9d5b5f853f1a7635feae`, reveal `adf528d614628161385f4563994899c4132b6df934d5446ce9c04edbb3064518` | 153 + 171 vB |
+| alice pays bob 7 000, self-funded | 115 | commit `3b11eab031d4cd9cb41d15873d350b91d2ce73b17f8d642df9c707ed0a41f13f`, reveal `05e077edd644324017997ab34c06fdbe4c3b13dbe9b1f3958213a3b88094e9ed` | 153 + 1 356 vB (envelope 4 924 B) |
+| bob pays alice 3 000, built with `--no-broadcast`; **the commit output paid by the node's wallet from a P2MR coin under a Dilithium signature**, the reveal by `sb publish --reveal` | 119, 120 | commit `e256e8de7ff209124d2c437efe933b0d76994dad078fa731118d844b9a581447` (7 372 bytes: one post-quantum input), reveal `3220a847bf657ba2f9c21ede43913b6ff098ff338734133a6b19bf5807184c2c` | reveal 1 356 vB |
+| alice withdraws 5 000 **to a P2MR address** of the node's wallet (the address re-encoded under Bitcoin's prefix for our parser, the script unchanged) | 124 | commit `825ec7b5756d57417a1b5611ddadbcf48e5d284d5435b6c93c1b2376794be972`, reveal `e63b370a140e0eafb4c789793475b5e0cba902f26e598d7c4c35947c4200706d` | 153 + 1 367 vB (envelope 4 967 B) |
+| the operator's `payouts` pays the 5 000 from the vault | 128 | `4cfcf0dc04e14c1569a506b0543633451c706e6fc41851c82f0e80a9a648e663` | 235 bytes |
+
+End state at 128: *accepted 4, rejected 0; minted 30 000, burned 5 000,
+in the pool 25 000; vault backed; 0 pending payouts*; alice 21 000, bob
+4 000; the node's wallet reports 5 000 sat received at the P2MR address
+`qcrt1z4rtl0qhsg2pyth95wj0srlrynaej4wwzsml06dwp3ss6achjdx0qqgzavd`. The
+first `payouts` deferred the payment, as it must: the vault held exactly
+the pool's 30 000 and the fee would have left it short; after a 2 000
+top-up of the vault script it paid.
+
+What the run shows and what it does not:
+
+* The shielded layer ran unchanged on a chain whose own coins are held
+  under a post-quantum signature, entered from such coins and left to
+  such an output. The carrier's taproot script-path spend relays and
+  mines there.
+* The carriers' own keys are still secp256k1 (P2WPKH inputs, a taproot
+  commit): the chain accepts them, so the drill did not need the
+  node-funded mode for every step, and a chain that retired those
+  scripts would. The third row is that mode: the only signature on the
+  funding side is Dilithium's; the reveal still signs with a Schnorr
+  key inside the tapscript.
+* Two gaps found in our CLI, both small: under the witness carrier
+  variant A's `--no-broadcast` does not write the commit address and
+  value into the outbox entry (taken here from `publish --reveal`'s
+  message), and addresses of a chain with another prefix have to be
+  re-encoded by hand in both directions.
+* The node counts sizes its own way (its `vsize` for the 5 177-byte
+  reveal is 401, ours 1 356); fees here were set by our count and were
+  accepted. Fee comparisons with Bitcoin do not carry over.
+* A local network of one node says nothing about the public testnet's
+  relay between nodes or its miners.

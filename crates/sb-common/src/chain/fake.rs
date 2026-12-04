@@ -465,7 +465,7 @@ fn rpc(s: &Shared, req: &Value) -> (u16, Value) {
         }
         Some("scantxoutset") => {
             drop(chain);
-            // every `addr(...)` descriptor, like Core: each unspent names
+            // every `raw(...)` or `addr(...)` descriptor, like Core: each unspent names
             // its scriptPubKey so the caller can tell them apart
             let descs: Vec<String> = params
                 .get(1)
@@ -478,11 +478,17 @@ fn rpc(s: &Shared, req: &Value) -> (u16, Value) {
                 .unwrap_or_default();
             let mut unspents: Vec<Value> = Vec::new();
             for desc in descs {
-                let addr = desc.trim_start_matches("addr(").trim_end_matches(')');
-                let script = addr
-                    .parse::<bitcoin::Address<bitcoin::address::NetworkUnchecked>>()
-                    .map(|a| a.assume_checked().script_pubkey())
-                    .unwrap_or_default();
+                let script = match desc.strip_prefix("raw(") {
+                    Some(h) => hex::decode(h.trim_end_matches(')'))
+                        .map(bitcoin::ScriptBuf::from_bytes)
+                        .unwrap_or_default(),
+                    None => desc
+                        .trim_start_matches("addr(")
+                        .trim_end_matches(')')
+                        .parse::<bitcoin::Address<bitcoin::address::NetworkUnchecked>>()
+                        .map(|a| a.assume_checked().script_pubkey())
+                        .unwrap_or_default(),
+                };
                 unspents.extend(
                     s.utxos(&script)
                         .into_iter()
