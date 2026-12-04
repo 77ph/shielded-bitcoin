@@ -245,7 +245,8 @@ enum Cmd {
         name: String,
         #[arg(long)]
         amount: u64,
-        /// Destination Bitcoin address on the deployment's network.
+        /// Destination: a Bitcoin address on the deployment's network, or
+        /// `script:<hex>`, the output script itself.
         #[arg(long)]
         to: String,
         #[arg(long, default_value = "1")]
@@ -1391,10 +1392,8 @@ pub fn run(args: Vec<String>) -> Result<()> {
                     funding::DUST_LIMIT
                 );
             }
-            let dest: bitcoin::Address = to
-                .parse::<bitcoin::Address<bitcoin::address::NetworkUnchecked>>()?
-                .require_network(ctx.btc_network())?;
-            let script = dest.script_pubkey();
+            let script = funding::destination_script(&to, ctx.btc_network())?;
+            let dest = &to;
             if hex::encode(script.as_bytes()) == boundary.vault_script_hex {
                 bail!(
                     "the destination is the vault itself: a payment to it is change, never a release"
@@ -1653,12 +1652,10 @@ pub fn run(args: Vec<String>) -> Result<()> {
             fee_rate,
         } => {
             let mut w = ctx.wallet(&name)?;
-            let dest: bitcoin::Address = to
-                .parse::<bitcoin::Address<bitcoin::address::NetworkUnchecked>>()?
-                .require_network(ctx.btc_network())?;
+            let dest = &to;
             let out = bitcoin::TxOut {
                 value: bitcoin::Amount::from_sat(amount),
-                script_pubkey: dest.script_pubkey(),
+                script_pubkey: funding::destination_script(&to, ctx.btc_network())?,
             };
             let tx = ctx.pay(&mut w, &name, vec![out], fee_rate)?;
             println!(

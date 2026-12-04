@@ -1367,9 +1367,21 @@ What the run shows and what it does not:
   `f419123e8ad8a0502c607d0de2424f573a3bf0a53d57fc67075bfbad4509e1e9`
   accepted at 133 (*accepted 5, rejected 0*; alice 22 000, bob 3 000).
   The template carries a script, so it needs no address of either
-  prefix. Still open: a withdrawal's `--to` takes an address of
-  Bitcoin's prefix, so one of a chain with another prefix is
-  re-encoded by hand.
+  prefix. The other gap was the destination: `--to` took an address
+  of Bitcoin's prefix alone, so the P2MR address of the fourth row was
+  re-encoded by hand. `withdraw` and `fund-send` of both families now
+  also take `script:<hex>`, the output script itself, and the
+  withdrawal was repeated: the node's address
+  `qcrt1zzze6nh0st5wxajntxhqh8c6fh77nt8kjuy872xcpzq89r3fuppxsfy6sg7`
+  is refused as before (*unknown hrp: qcrt*), its script
+  `522010b3a9ddf05d1c6eca6b35c173e349bfbd359ed2e10fe51b01100e51c53c084d`
+  from the node's `validateaddress` is taken: alice's burn of 4 000
+  accepted at 137 (reveal
+  `77c4285d9eaf16583ae40dee185d710e542ecf8f8a3349df53af42d553c45c81`),
+  paid by the operator in
+  `1a8af8001046320f3fe8d8e2727ca7d833723e2fe751196611177cb2e9ca9829`,
+  and the node's wallet reports 4 000 sat received at that address
+  (*accepted 6, rejected 0; in the pool 21 000; vault backed*).
 * The node counts sizes its own way (its `vsize` for the 5 177-byte
   reveal is 401, ours 1 356); fees here were set by our count and were
   accepted. Fee comparisons with Bitcoin do not carry over.

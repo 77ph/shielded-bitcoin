@@ -514,6 +514,24 @@ pub fn unfunded_hex(outputs: &[bitcoin::TxOut]) -> String {
     hex::encode(v)
 }
 
+/// A transparent destination as the command line takes it: an address of
+/// `network`, or `script:<hex>`, the output script itself. The script form
+/// is for a chain that keeps Bitcoin's scripts under its own address
+/// prefix, and for output types this build's address parser does not know.
+pub fn destination_script(to: &str, network: bitcoin::Network) -> Result<ScriptBuf> {
+    if let Some(h) = to.strip_prefix("script:") {
+        let bytes = hex::decode(h).map_err(|_| anyhow!("script:<hex>: not hex"))?;
+        if bytes.is_empty() {
+            bail!("script:<hex>: an empty script");
+        }
+        return Ok(ScriptBuf::from_bytes(bytes));
+    }
+    Ok(to
+        .parse::<Address<bitcoin::address::NetworkUnchecked>>()?
+        .require_network(network)?
+        .script_pubkey())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -537,6 +555,36 @@ mod tests {
             self.1.borrow_mut().push(tx.clone());
             Ok(tx.compute_txid())
         }
+    }
+
+    #[test]
+    fn a_destination_is_an_address_of_the_network_or_a_script() {
+        let addr = "bcrt1qevt4t9l5m9ag4ler7hrkm5fl2lt53tver0qf55";
+        let spk = "0014cb175597f4d97a8aff23f5c76dd13f57d748ad99";
+        let by_addr = destination_script(addr, bitcoin::Network::Regtest).unwrap();
+        assert_eq!(hex::encode(by_addr.as_bytes()), spk);
+        let by_script =
+            destination_script(&format!("script:{spk}"), bitcoin::Network::Regtest).unwrap();
+        assert_eq!(by_script, by_addr);
+        // a witness version the address parser has no name for
+        let v2 = format!("script:5220{}", "ab".repeat(32));
+        assert_eq!(
+            destination_script(&v2, bitcoin::Network::Bitcoin)
+                .unwrap()
+                .len(),
+            34
+        );
+        assert!(destination_script(addr, bitcoin::Network::Bitcoin).is_err());
+        assert!(destination_script("script:", bitcoin::Network::Regtest).is_err());
+        assert!(destination_script("script:zz", bitcoin::Network::Regtest).is_err());
+        // an address of another prefix is refused, not guessed at
+        assert!(
+            destination_script(
+                "qcrt1qevt4t9l5m9ag4ler7hrkm5fl2lt53tvedqtpqe",
+                bitcoin::Network::Regtest
+            )
+            .is_err()
+        );
     }
 
     fn utxo(n: u8, value: u64, confirmed: bool) -> Utxo {
