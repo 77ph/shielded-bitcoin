@@ -786,8 +786,9 @@ impl Ctx {
         let coins = publisher.utxos(&c.address)?;
         let coin = coins.iter().max_by_key(|u| u.value).ok_or_else(|| {
             anyhow!(
-                "nothing at the commit address {} yet (label {label})",
-                c.address
+                "nothing at the commit address {} (script {}) yet (label {label})",
+                c.address,
+                hex::encode(c.script_pubkey().as_bytes())
             )
         })?;
         let st = Self::funding_state(wallet);
@@ -858,7 +859,44 @@ impl Ctx {
             json_path.display()
         );
         if outbox_only {
-            println!("not broadcast (--no-broadcast)");
+            // the unfunded template any wallet can pay: the commit output
+            // under the witness carrier, the carrier's outputs otherwise
+            let tx_path = outbox.join(format!("{label}.tx"));
+            match self.deployment.carrier {
+                CarrierMode::Witness => {
+                    let key = self.funding(wallet)?.key(funding::Chain::Receive, 0)?;
+                    let c = witness::Commitment::new(
+                        &envelope,
+                        &key.keypair().x_only_public_key().0,
+                        self.btc_network(),
+                    )?;
+                    let value = c.required_value(&entry.extra_outputs()?, None, fee_rate);
+                    std::fs::write(
+                        &tx_path,
+                        funding::unfunded_hex(&[bitcoin::TxOut {
+                            value: bitcoin::Amount::from_sat(value),
+                            script_pubkey: c.script_pubkey(),
+                        }]),
+                    )?;
+                    println!(
+                        "not broadcast (--no-broadcast); witness carrier: commit output {value} sat to {} (script {}, template in {})",
+                        c.address,
+                        hex::encode(c.script_pubkey().as_bytes()),
+                        tx_path.display()
+                    );
+                    println!(
+                        "fund that output with at least {value} sat from any wallet, then reveal from this one:"
+                    );
+                    println!("  sb publish {label} --name {name} --reveal");
+                }
+                CarrierMode::OpReturn => {
+                    std::fs::write(&tx_path, funding::unfunded_hex(&entry.outputs()?))?;
+                    println!(
+                        "not broadcast (--no-broadcast); unfunded carrier (no inputs) in {}",
+                        tx_path.display()
+                    );
+                }
+            }
             return Ok(());
         }
         if let Some(url) = relay {

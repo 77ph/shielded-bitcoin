@@ -851,12 +851,12 @@ impl Ctx {
         match &commit {
             Some((c, value)) => std::fs::write(
                 &tx_path,
-                unfunded_hex(&[bitcoin::TxOut {
+                funding::unfunded_hex(&[bitcoin::TxOut {
                     value: bitcoin::Amount::from_sat(*value),
                     script_pubkey: c.script_pubkey(),
                 }]),
             )?,
-            None => std::fs::write(&tx_path, unfunded_hex(&outputs))?,
+            None => std::fs::write(&tx_path, funding::unfunded_hex(&outputs))?,
         }
         println!(
             "envelope ({} bytes) written to {}",
@@ -1065,25 +1065,6 @@ impl Ctx {
         );
         Ok(txid)
     }
-}
-
-/// A transaction with these outputs and no inputs, framed the way Bitcoin
-/// Core's `createrawtransaction` writes it (legacy framing: version, empty
-/// input list, outputs, lock time). The segwit framing would put a marker
-/// and flag where Core expects the input count, and Core rejects it.
-fn unfunded_hex(outputs: &[bitcoin::TxOut]) -> String {
-    use bitcoin::consensus::Encodable;
-    let mut v = Vec::new();
-    v.extend_from_slice(&2i32.to_le_bytes());
-    v.push(0);
-    bitcoin::VarInt(outputs.len() as u64)
-        .consensus_encode(&mut v)
-        .expect("vec");
-    for o in outputs {
-        o.consensus_encode(&mut v).expect("vec");
-    }
-    v.extend_from_slice(&0u32.to_le_bytes());
-    hex::encode(v)
 }
 
 /// `--carrier` of `profile-new`.
@@ -2170,7 +2151,7 @@ mod tests {
     #[test]
     fn unfunded_template_uses_legacy_framing() {
         let out = sb_indexer::carrier::carrier_output(&[0xab; 10]);
-        let hex = unfunded_hex(std::slice::from_ref(&out));
+        let hex = funding::unfunded_hex(std::slice::from_ref(&out));
         let mut expect = String::from("02000000") + "00" + "01";
         expect += &hex::encode(bitcoin::consensus::encode::serialize(&out));
         expect += "00000000";

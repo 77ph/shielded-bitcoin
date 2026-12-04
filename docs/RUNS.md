@@ -1354,11 +1354,22 @@ What the run shows and what it does not:
   scripts would. The third row is that mode: the only signature on the
   funding side is Dilithium's; the reveal still signs with a Schnorr
   key inside the tapscript.
-* Two gaps found in our CLI, both small: under the witness carrier
-  variant A's `--no-broadcast` does not write the commit address and
-  value into the outbox entry (taken here from `publish --reveal`'s
-  message), and addresses of a chain with another prefix have to be
-  re-encoded by hand in both directions.
+* Two gaps found in our CLI. Under the witness carrier variant A's
+  `--no-broadcast` did not write the commit output into the outbox
+  entry (taken in the third row from `publish --reveal`'s message). It
+  now writes the unfunded template `<label>.tx` as the paper family
+  does and prints the output's script beside its address, and the run
+  was repeated with it: bob's transfer of 1 000 to alice, the template
+  funded by `fundrawtransaction` with P2MR change and signed by the
+  node's wallet (commit
+  `d7dc046bcb8026dbe8983c43917c39a6bf020b1b04125fa72612b818f6b1803d`,
+  block 132), the reveal
+  `f419123e8ad8a0502c607d0de2424f573a3bf0a53d57fc67075bfbad4509e1e9`
+  accepted at 133 (*accepted 5, rejected 0*; alice 22 000, bob 3 000).
+  The template carries a script, so it needs no address of either
+  prefix. Still open: a withdrawal's `--to` takes an address of
+  Bitcoin's prefix, so one of a chain with another prefix is
+  re-encoded by hand.
 * The node counts sizes its own way (its `vsize` for the 5 177-byte
   reveal is 401, ours 1 356); fees here were set by our count and were
   accepted. Fee comparisons with Bitcoin do not carry over.

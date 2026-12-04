@@ -495,6 +495,25 @@ impl Publisher for RpcPublisher {
     }
 }
 
+/// A transaction with these outputs and no inputs, framed the way Bitcoin
+/// Core's `createrawtransaction` writes it (legacy framing: version, empty
+/// input list, outputs, lock time). The segwit framing would put a marker
+/// and flag where Core expects the input count, and Core rejects it.
+pub fn unfunded_hex(outputs: &[bitcoin::TxOut]) -> String {
+    use bitcoin::consensus::Encodable;
+    let mut v = Vec::new();
+    v.extend_from_slice(&2i32.to_le_bytes());
+    v.push(0);
+    bitcoin::VarInt(outputs.len() as u64)
+        .consensus_encode(&mut v)
+        .expect("vec");
+    for o in outputs {
+        o.consensus_encode(&mut v).expect("vec");
+    }
+    v.extend_from_slice(&0u32.to_le_bytes());
+    hex::encode(v)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
