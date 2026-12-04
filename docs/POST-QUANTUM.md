@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v0.6)
+# The post-quantum thread: a study before any code (draft v0.7)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog). No code changes. It answers three
@@ -301,9 +301,9 @@ re-read for this version; only §4.0's are measured.
 | # | Family | Rests on | Proof size at this relation's scale | Implementations and their state | ZK shipped |
 |---|---|---|---|---|---|
 | 1 | **FRI STARKs over an AIR** | hash collision resistance, random-oracle model | 50–200 KB at 100 conjectured bits (§2.1) | **Plonky3** (869★, 157 contributors, pushed Oct 2026, release candidates; the base of SP1 and OpenVM); **Stwo** (511★, v1.0.0, in production under Starknet's prover); Winterfell (914★, no push since July 2025); Plonky2 (archived) | Plonky3: yes (`HidingFriPcs`); Stwo: no; Winterfell: no |
-| 2 | **Multilinear arguments with newer proximity tests** (WHIR, STIR, BaseFold, binary-field Binius) | the same | 195–350 KB at a proven 128 bits [measured, §4.0]; less at conjectured security | **WHIR** (227★, pushed daily) with **ProveKit** (149★); `p3-whir` and `p3-stir` inside Plonky3; **Binius64** (209★, 27 contributors, no release); STIR's own repository (77★, research) | ProveKit: yes; `p3-whir`: at the commitment layer only; `p3-stir`: no; Binius64: claimed |
+| 2 | **Multilinear arguments with newer proximity tests** (WHIR, STIR, BaseFold, binary-field Binius) | the same | 195–350 KB at a proven 128 bits [measured, §4.0]; less at conjectured security | **WHIR** (227★, pushed daily) with **ProveKit** (149★); `p3-whir` and `p3-stir` inside Plonky3; **Binius64** (209★, 27 contributors, no release; zero knowledge through its second system, "Iron Spartan" over GF(2^128), and a `--zk` configuration); STIR's own repository (77★, research) | ProveKit: yes; `p3-whir`: at the commitment layer only; `p3-stir`: no; Binius64: claimed |
 | 3 | **Linear-code arguments** (Ligero and descendants: Brakedown, Orion, Ligerito) | the same; no FFT-friendly field needed | O(√n): hundreds of KB *lit.* | **Longfellow** (Google, 1 342★, v0.9, independent reviews, a Lean development, an IETF draft); **Ligetron** (Ligero Inc., 69★, v1.7.0, a WASM zkVM); `lcpc` (stale); Ligerito (work in progress) | Longfellow: yes; Ligetron: yes |
-| 4 | **Lattice arguments** (LaBRADOR, Greyhound, LatticeFold) | Module-SIS over structured lattices | **tens of KB** (LaBRADOR ≈ 58 KB for 2^20 constraints *lit.*) with a linear-time verifier | **LaZer** (IBM, C with Python, 78★, needs AVX-512 and SageMath); **lattirust** (68★, "not audited nor fit for real-world deployment"); LatticeFold (Nethermind, 131★, proof of concept, no push since May 2026) | LaZer: yes; lattirust: research |
+| 4 | **Lattice arguments** (LaBRADOR, Greyhound, LatticeFold) | Module-SIS over structured lattices | **tens of KB** (LaBRADOR ≈ 58 KB for 2^20 constraints *lit.*) with a linear-time verifier | **LaZer** (IBM, C with Python, 78★, needs AVX-512 and SageMath; the project's server has no AVX-512); **lattirust** (68★, "not audited nor fit for real-world deployment"; its LaBRADOR is a separate repository, 12★, no push since April 2025); LatticeFold (Nethermind, 131★, proof of concept, no push since May 2026) | LaZer: yes; lattirust: research |
 | 5 | **MPC- and VOLE-in-the-head** (FAEST, Limbo, QuickSilver) | symmetric primitives only | linear in the circuit: megabytes here *lit.* | signature candidates (FAEST) and interactive, designated-verifier libraries (`emp-zk`, 110★) | yes, but not succinct, and the interactive ones cannot be replayed from a chain |
 | 6 | **First-generation IOP SNARKs** (Aurora, Fractal) | hashes | 100–250 KB *lit.* | `libiop` (182★, no push since January 2024) | yes, unmaintained |
 | 7 | **Hash-based accumulation and folding** (Arc, WARP, [BCFW25]) | hashes | concerns the replay proof, not the transfer | papers; no maintained implementation found | — |
@@ -479,6 +479,30 @@ the real relation may differ with the density of its matrices.
 SHA-256 Merkle trees; proofs as written by the tool (its file format
 compresses with zstd); every proof verified; the project's server
 (8 cores), not the laptop.
+
+**A second system, family 1 of §2.4 (v0.7).** Plonky3 at `0d80373`:
+its zero-knowledge Poseidon2 example (`HidingFriPcs` with a hiding
+Merkle tree, BabyBear with a degree-4 extension, Keccak; its
+"benchmark" parameters: blow-up 4, 100 queries, 16 bits of proof of
+work), with the trace length made a parameter and the proof serialised
+with `postcard`. Again a stand-in: Poseidon2 permutations over a 31-bit
+field, not this relation, whose curve arithmetic would be non-native
+there.
+
+| Trace | Permutations | Proof | Prove | Peak memory |
+|---|---|---|---|---|
+| 2^10 rows, one permutation per row | 1 024 | 324 542 B | 0.2 s | — |
+| 2^13 rows, one per row | 8 192 | 450 936 B | 1.5 s | 132 MB |
+| 2^16 rows, one per row | 65 536 | 601 813 B | 15.0 s | 1.0 GB |
+| 2^10 rows, eight per row | 8 192 | 1 197 629 B | 1.7 s | 90 MB |
+| 2^13 rows, eight per row | 65 536 | 1 327 070 B | 13.6 s | 669 MB |
+| 2^16 rows, eight per row | 524 288 | 1 463 896 B | 80.8 s | 5.3 GB |
+
+The size follows the trace's width more than its length (every query
+opens every column): the same 8 192 permutations cost 451 KB narrow
+and 1 198 KB wide. A trace too short cannot hide at all (2^6 rows:
+`HidingBudgetExceeded` for 100 queries). At these parameters family 1
+is not smaller than family 2: 325–600 KB against 346 KB.
 
 **Against the gate.** A zero-knowledge transfer proof of 346 KB is
 78 × today's 4 416 B and 7 × the gate's 50 KB. On the witness carrier
@@ -867,6 +891,11 @@ Added in v0.2 (3 December 2026):
   history of bip-0360.mediawiki.
 
 ## 8. Changelog
+
+* **v0.7** (4 December 2026) — §4.0: a second measurement, Plonky3
+  with its hiding FRI: 325–600 KB for a narrow trace, 1.2–1.5 MB for a
+  wide one; family 1 is not smaller than family 2 at these parameters.
+  §2.4: the lattice implementations are thinner than first written.
 
 * **v0.6** (4 December 2026) — §2.4: a taxonomy of eight families of
   post-quantum proof systems, what each rests on, the state of their
