@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v0.4)
+# The post-quantum thread: a study before any code (draft v0.5)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog). No code changes. It answers three
@@ -386,6 +386,75 @@ only, at a fee 26–85 × today's, and it is worth doing only together
 with the analysis of C, because B alone leaves every note readable by
 the adversary it is meant to resist.
 
+### 4.0 A first measurement of B (v0.5) [measured]
+
+The owner agreed to the experiment on 4 December 2026, with the gate
+proposed above: at most 50 KB per transfer and at most 30 × today's fee
+on the witness carrier.
+
+**The system.** ProveKit (`worldfnd/provekit` at `893f6d5`, MIT): a
+Spartan-style argument for R1CS with the WHIR polynomial commitment
+(ePrint 2024/1586) over Merkle trees, a zero-knowledge mode, 128 bits
+under the Johnson bound (a proven bound, not a conjectured one), rate
+1/2, 10 bits of proof of work, over the BN254 scalar field. It was the
+only candidate of this section that takes an R1CS of this size with
+zero knowledge today; its prover is generic over the field, so this
+project's own relation over the BLS12-381 scalar field could be fed to
+it by adding a field, which was not done (below).
+
+**The relation measured is a stand-in**, not the transfer circuit: a
+chain of 369 Poseidon hashes, 84 501 constraints after ProveKit's
+elimination pass against the transfer relation's 84 427. The proof size
+of this system depends on the dimensions of the R1CS (both round up to
+2^17) and on the field's size (254 against 255 bits), not on what the
+constraints say, so the stand-in gives the size; the proving time of
+the real relation may differ with the density of its matrices.
+
+| Relation | Mode | Proof | Prove | Peak memory |
+|---|---|---|---|---|
+| 231 constraints | zero knowledge | 229 497 B | 0.07 s | 15 MB |
+| 231 constraints | not hiding | 68 482 B | — | — |
+| **84 501 constraints** | **zero knowledge** | **346 232 B** | **1.0 s** | **148 MB** |
+| 84 501 constraints | not hiding | 194 576 B | 0.9 s | 154 MB |
+| 2 290 000 constraints | zero knowledge | 485 525 B | 29 s | 3.0 GB |
+
+SHA-256 Merkle trees; proofs as written by the tool (its file format
+compresses with zstd); every proof verified; the project's server
+(8 cores), not the laptop.
+
+**Against the gate.** A zero-knowledge transfer proof of 346 KB is
+78 × today's 4 416 B and 7 × the gate's 50 KB. On the witness carrier
+it is ≈ 86 700 vB against today's 1 509 vB pair, 57 × the fee against
+the gate's 30 ×, and about 11 transfers fill a Bitcoin block; the
+OP_RETURN carrier is out of reach. The floor is not the relation: 231
+constraints already cost 229 KB with zero knowledge, so shrinking the
+circuit does not help. **B, in this system at a proven 128 bits, does
+not pass the gate.** Proving is not the obstacle (one second, 148 MB).
+
+**What this does not settle.**
+
+* Conjectured-security parameters (the "capacity" regime behind the
+  smaller figures of §2.1) were not measured: ProveKit's zero-knowledge
+  mode requires the Johnson bound. They would shrink the proof by a
+  small factor, not by the factor of seven the gate needs.
+* The AIR systems (Plonky3, Stwo) were not measured; they need the
+  relation rewritten with non-native curve arithmetic, and their
+  shipping proof sizes (§2.1) are of the same order.
+* One step of a hash-based replay proof (§6, item 7) was not measured:
+  it needs a verifier of this system inside the relation, which
+  ProveKit offers only through a pairing-based wrapper.
+* The transfer relation itself over BLS12-381 was not ported; given
+  the factor above, the port would refine the proving time, not the
+  verdict.
+
+**Reading.** The footprint estimate of this section (26–85 × today's
+fee) is confirmed at its upper half by a measurement: 57 ×. A
+post-quantum backend remains possible on Bitcoin as it is, and remains
+a cost the layer's users would pay on every transfer. Together with
+§1.2 (today's notes are recoverable later without a change) this
+argues for waiting: nothing has to be decided before a post-quantum
+proof becomes cheaper or necessary.
+
 ### 4.1 What C adds, as analysis
 
 * Note encryption: ML-KEM-768 (FIPS 203) has 1 184-byte encapsulation
@@ -665,7 +734,8 @@ post-quantum one.
    one or two hash-based systems with zero knowledge at 128 bits, proof
    size and proving time on this laptop, and the carrier arithmetic of
    §2.2 applied to the result; a decision gate on footprint set by the
-   owner beforehand.
+   owner beforehand. *Status (4 December 2026): a first
+   measurement is in §4.0; the gate is not passed.*
 3. **C: analysed in the same document**, with the envelope and address
    sizes of §4.1 made exact for this profile and the
    ciphertext-consistency question settled, because B without C is a
@@ -739,6 +809,12 @@ Added in v0.2 (3 December 2026):
   history of bip-0360.mediawiki.
 
 ## 8. Changelog
+
+* **v0.5** (4 December 2026) — §4.0: a first measurement of B.
+  ProveKit (Spartan with WHIR, zero knowledge, 128 bits under the
+  Johnson bound) on a stand-in relation of the transfer's size: a
+  346 KB proof in 1.0 s, 57 × today's fee on the witness carrier; the
+  gate (50 KB, 30 ×) is not passed.
 
 * **v0.4** (4 December 2026) — §5.1b: the joint statement of nine
   Bitcoin developers (drafts by the end of January 2027) and the
