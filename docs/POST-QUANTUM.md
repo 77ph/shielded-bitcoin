@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v0.8)
+# The post-quantum thread: a study before any code (draft v0.9)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog). No code changes. It answers three
@@ -211,6 +211,113 @@ So the levels are:
 * **C: post-quantum privacy.** B plus post-quantum note encryption and
   ownership. Independently of A/B/C, the Bitcoin boundary becomes
   post-quantum only if Bitcoin does (§5).
+
+### 1.3 Quantum attacks on zero-knowledge proofs, apart from signatures (v0.9)
+
+News reports put "post-quantum signatures" and "post-quantum shielded
+transactions" in one basket. They are three different problems, studied
+to different depths. Every statement below was read at the source named
+(abstracts, and the full text where a section is cited) on 4 December
+2026.
+
+**Three things a quantum computer attacks.**
+
+| What is protected | Broken by | When the damage happens | The replacement and its maturity |
+|---|---|---|---|
+| A signature (the right to spend) | Shor's algorithm on a published public key | on the day the machine exists, key by key | standardised: FIPS 204 (ML-DSA) and FIPS 205 (SLH-DSA) |
+| Note encryption (privacy) | Shor's algorithm on the recipient's address key | retroactively: recorded today, read later | a standardised KEM (FIPS 203), which lacks the diversified addresses a shielded protocol needs; hence Zcash's own draft KEM (§5.4) |
+| A zero-knowledge proof (soundness: nobody creates money) | Shor's algorithm on the proof system's public parameters | on the day the machine exists, for the whole system at once | no standard and no selection process; research systems (§2.4) |
+
+**What is the same as for signatures.** The attack on today's proof
+systems is Shor's algorithm [Shor95], and nothing subtler: Groth16
+rests on pairings [Gro16], Bulletproofs and Halo on discrete logarithms
+[BBBPWM17; BGH19]. The resource estimates are the ones made for keys:
+at most 9n + 2⌈log₂ n⌉ + 10 logical qubits for an n-bit prime curve in
+2017 [RNSL17], and in March 2026 under 1 200 logical qubits and 90
+million Toffoli gates, or under 1 450 and 70 million, for a 256-bit
+curve [BZG+26]. The curves of this project's proofs (BLS12-381, Pallas,
+Vesta, about 255 bits) are in that class.
+
+**What is different.**
+
+* *The consequence.* A broken signature key loses one owner's coins. A
+  broken commitment key or reference string lets the attacker prove
+  false statements, which in a shielded pool is inflation that nobody
+  can see (§1, row 1).
+* *The target is always exposed.* A signature's public key can stay
+  behind an address hash until it is spent from; a proof system's
+  parameters are public by construction.
+* *Privacy is not what the proof loses.* The proofs hide their witness
+  statistically, not computationally; Zcash's draft says of its own:
+  the proofs "have statistical privacy, not computational", and the
+  witness "is unrecoverable to a quantum adversary" (§5.4). What a
+  quantum adversary reads is the note encryption and the address
+  structure (§1, rows 3 and 4).
+
+**How well the replacements are studied against quantum adversaries.**
+
+* *Hash-based arguments: proven in the quantum random-oracle model.*
+  The Micali construction is "unconditionally secure in the *quantum*
+  random oracle model", with zero knowledge and proof of knowledge
+  inherited from the underlying proof, and the same paper treats the
+  BCS construction behind interactive-oracle-proof systems such as
+  STARKs [CMS19, §8]. Kilian's interactive argument is post-quantum
+  secure in the standard model from collapsing hash functions
+  [CMSZ21]. Fiat–Shamir itself is secure against quantum adversaries
+  for sigma-protocols under mild conditions [DFMS19; LZ19].
+* *The known quantum attacks on them are the generic ones*: Grover's
+  search in O(√N) [Gro96] and the collision algorithm in O(N^{1/3})
+  evaluations [BHT97], both answered by the hash's output length.
+* *Their short parameters are a classical question, and it moved.*
+  The proximity-gap conjectures that justified the smallest FRI, STIR
+  and WHIR proofs were disproved in their stated form: "we prove that
+  the following conjectures are false" [CS25], with a further
+  counterexample near capacity [KKH26]. This is why §4.0 separates a
+  proven bound from a conjectured one, and why the proven sizes are the
+  ones to plan with.
+* *Lattice arguments: smaller, and less settled.* LaBRADOR proves an
+  R1CS of 2^20 constraints in 58 KB under Module-SIS [BS22]; Greyhound
+  gives 53 KB evaluation proofs [NS24]. Their knowledge soundness
+  against quantum adversaries needed a new technique, quantum rewinding
+  across many rounds, shown to apply to "recent Bulletproofs-like
+  protocols based on lattices" [LMS22]. Their assumption is the
+  structured-lattice one of §5.1b.
+* *Algebraic hashes inside the circuits: not studied quantumly.* The
+  classical cryptanalysis of Poseidon is active (its designers' own
+  Poseidon2 paper closes a round-skipping attack [GKS23]); a search on
+  4 December 2026 found no paper on quantum attacks specific to
+  Poseidon. The generic bounds above are all there is. This project's
+  notes and §1.2's recovery argument rest on Poseidon.
+* *Recursion and accumulation: heuristic even classically.* The
+  theorem that turns an accumulation scheme into proof-carrying data
+  preserves post-quantum security, but "does not carry over to the
+  random oracle model", so the constructions "are heuristic as they
+  involve instantiating the random oracle" [BCMS20, §1]. Fractal gives
+  a post-quantum, transparent recursion from hashes [COS19]; a later
+  line builds proof-carrying data in a model that avoids the heuristic
+  [CCGOS23]. No source was found proving an accumulation-based
+  recursion secure in the quantum random-oracle model. The replay
+  proof is such a recursion.
+* *The Fiat–Shamir heuristic has a practical counter-example.* For a
+  standard succinct argument based on GKR, "for every choice of FS hash
+  function" an instantiation is not adaptively sound [KRS25]. It is a
+  classical attack; it bears on every system above, post-quantum or
+  not.
+
+**What follows for this project.**
+
+1. The order of urgency is privacy, then soundness: note encryption
+   fails retroactively, the proofs only once the machine exists. It is
+   the order Zcash follows (§5.4), and §1.2 already gives this layer
+   the first step.
+2. For the proofs, the hash-based line is the one with security proofs
+   against quantum adversaries; its price is §4.0's. The lattice line
+   is smaller and stands on newer arguments and on a structured
+   assumption.
+3. The open spot nobody has closed is recursion in the quantum
+   random-oracle model. A post-quantum light client inherits it.
+4. Poseidon's quantum security is assumed, not studied; a 256-bit
+   output against the generic bounds is the whole argument.
 
 ## 2. The proof-system landscape, with numbers
 
@@ -503,6 +610,43 @@ opens every column): the same 8 192 permutations cost 451 KB narrow
 and 1 198 KB wide. A trace too short cannot hide at all (2^6 rows:
 `HidingBudgetExceeded` for 100 queries). At these parameters family 1
 is not smaller than family 2: 325–600 KB against 346 KB.
+
+**Two more systems (v0.9).** Their own example circuits, not
+stand-ins sized to this relation; each proof verified by the tool.
+
+*Family 3, Longfellow* (`longfellow-zk` at `fde2947`, the Rust
+implementation, its own benchmarks): the deployed version 1 (sumcheck
+with Ligero) proves its identity-credential circuit (an ECDSA P-256
+signature and SHA-256 hashing) in **360 276 B**; version 2 ("still
+evolving and is not final", Ligero replaced by its successor) proves
+the same statement in **138 272 B**, prover 0.22 s. Its commitment
+kernel alone, 8 192 witnesses: 63 080 B over GF(2^128), 110 568 B over
+the P-256 field, printed with the tool's own warning "UNCERTIFIED
+PROTOTYPE PARAMETERS".
+
+*Family 2, Binius64* (`binius64` at `487127b`, its example binary with
+and without `--zk`, SHA-256 Merkle trees, rate 1/2):
+
+| Circuit | Not hiding | Zero knowledge |
+|---|---|---|
+| SHA-256 | 75 KiB | 355 KiB |
+| secp256k1 multi-scalar multiplication (112 197 AND, 20 524 integer-multiplication and 23 632 binary-multiplication constraints) | 314 KiB | 499 KiB |
+| Bitcoin P2PKH: knowledge of the key behind an address | — | 498 KiB |
+| a hash-based multi-signature (XMSS) | — | 391 KiB |
+
+Each run took 5–11 s and under 1 GB. Zero knowledge here is a second
+proof wrapped around the first, and costs 180–280 KiB by itself.
+
+**All four together.** Zero-knowledge proofs for statements of this
+kind, from hashes alone, measured on the project's server on
+4 December 2026: 138 KB (Longfellow's unfinished version 2), 346 KB
+(ProveKit), 325–600 KB (Plonky3), 360 KB (Longfellow as deployed),
+355–499 KiB (Binius64). The smallest is 2.8 × the gate and comes from
+a version its authors call not final; nothing is within the gate.
+Family 4 (lattices) could not be measured: both complete LaBRADOR
+implementations need AVX-512, which neither the server nor the laptop
+has, and lattirust's is the core protocol without R1CS or zero
+knowledge.
 
 **Against the gate.** A zero-knowledge transfer proof of 346 KB is
 78 × today's 4 416 B and 7 × the gate's 50 KB. On the witness carrier
@@ -934,7 +1078,42 @@ Added in v0.2 (3 December 2026):
   signing time to 24 seconds", 3 December 2026; `bitcoin/bips`
   history of bip-0360.mediawiki.
 
+Added in v0.9 (read on 4 December 2026; ePrint through the Wayback
+Machine's copy, arXiv directly):
+
+* [Shor95] arXiv quant-ph/9508027. [Gro96] arXiv quant-ph/9605043.
+  [BHT97] arXiv quant-ph/9705002.
+* [RNSL17] Roetteler, Naehrig, Svore, Lauter, arXiv 1706.06752.
+  [BZG+26] Babbush et al., arXiv 2603.28846.
+* [Gro16] ePrint 2016/260. [BBBPWM17] ePrint 2017/1066. [BGH19] ePrint
+  2019/1021.
+* [CMS19] Chiesa, Manohar, Spooner, ePrint 2019/834. [DFMS19] Don,
+  Fehr, Majenz, Schaffner, ePrint 2019/190. [LZ19] Liu, Zhandry, ePrint
+  2019/262. [CMSZ21] Chiesa, Ma, Spooner, Zhandry, ePrint 2021/334.
+  [LMS22] Lai, Malavolta, Spooner, ePrint 2022/889.
+* [CS25] Crites, Stewart, ePrint 2025/2046. [KKH26] Krachun, Kazanin,
+  Haböck, ePrint 2026/782.
+* [BS22] Beullens, Seiler, ePrint 2022/1341. [NS24] Nguyen, Seiler,
+  ePrint 2024/1293.
+* [GKS23] Grassi, Khovratovich, Schofnegger, ePrint 2023/323 (through
+  a search summary, not read in full).
+* [BCMS20] Bünz, Chiesa, Mishra, Spooner, ePrint 2020/499. [COS19]
+  Chiesa, Ojha, Spooner, ePrint 2019/1076. [CCGOS23] Chen, Chiesa, Gur,
+  O'Connor, Spooner, ePrint 2023/587.
+* [KRS25] Khovratovich, Rothblum, Soukhanov, ePrint 2025/118.
+* `longfellow-zk/longfellow-zk`, `binius-zk/binius64`,
+  `lattirust/labrador`, `lattice-dogs/labrador` (README: AVX-512
+  required).
+
 ## 8. Changelog
+
+* **v0.9** (4 December 2026) — §1.3: quantum attacks on zero-knowledge
+  proofs apart from signatures, each statement at its source: what is
+  the same (Shor), what differs (the consequence, the exposure, privacy
+  untouched), and how far each replacement is proven against quantum
+  adversaries. §4.0: Longfellow (138 KB and 360 KB) and Binius64
+  (355–499 KiB); the lattice family cannot be measured on this
+  hardware.
 
 * **v0.8** (4 December 2026) — §5.4 re-checked at the owner's
   question: Zcash has drafted post-quantum privacy of notes (a hybrid
