@@ -1387,3 +1387,57 @@ What the run shows and what it does not:
   accepted. Fee comparisons with Bitcoin do not carry over.
 * A local network of one node says nothing about the public testnet's
   relay between nodes or its miners.
+
+## Public signet, 3–6 December 2026: the third deployment's first 119 steps at the tip, the light client beside the proving follower under the third key set (deployment `signet-a-3`)
+
+The follower started on 3 December has not stopped. Its state on
+6 December 2026 at 20:33 UTC, from its own log (binary and key set
+unchanged since the start; the log has no error line and no rejected
+event):
+
+* **118 steps**, blocks 333570–334053: 484 blocks, each step's first
+  block the one after the step before it, in 79 h 5 min — 6.1 blocks an
+  hour, the network's rate; the network's tip was 334059 when the log
+  was read, and step 119 (blocks 334054–334058) followed at 21:09.
+  Steps hold one to nine blocks, three to five in 76 of the 118.
+* **Every step 70 840 bytes.**
+* **Proving:** median **284.8 s**, quartiles 274.3 and 413.2, extremes
+  259.7 and 842.8 (N = 118). 44 steps took over 300 s; eleven of the
+  twelve steps 77–88 took 601–843 s. The host's load is not recorded per
+  step and the server is shared, so those hours are reported, not
+  explained. By blocks in the step the medians are 282.0, 278.4, 286.8
+  and 284.1 s for two to five blocks (N = 19, 32, 23, 21).
+* **Deciding on the server**, inside the follower: median 2.16 s,
+  extremes 1.56 and 8.28.
+* **A step file every** 2 375 s median (quartiles 2 140 and 2 681,
+  longest 3 551): the 1 800 s settle and the proof.
+* **Events:** the mint, the transfer and the burn of 3 December (steps
+  1, 3 and 4), none since.
+
+**The light client on the server, beside the follower** (6 December,
+20:47–21:09 UTC). A fresh directory with the decider's part of the key
+set, seven files, 36 896 289 bytes, and the newest step file, step 118;
+`sb replay-decide --latest` from a cold process each time, at `nice 5`,
+each run labelled by the follower's processor share measured over the
+five seconds before it:
+
+| Follower | Host load (1 min) | Keys read | Step 118 accepted alone from the genesis | Wall clock | Resident |
+|---|---|---|---|---|---|
+| waiting (0 %) | 13.5 | 29.2 s | 4.16 s | 57.3 s | 243 MB |
+| waiting (0 %) | 15.2 | 26.5 s | 5.06 s | 52.9 s | 243 MB |
+| waiting (0 %) | 14.1 | 23.5 s | 3.31 s | 52.2 s | 243 MB |
+| waiting (0 %) | 12.4 | 15.7 s | 1.89 s | 28.0 s | 243 MB |
+| proving (268 %) | 4.0 | 31.8 s | 6.12 s | 57.3 s | 243 MB |
+| proving (366 %) | 8.0 | 21.5 s | 4.41 s | 47.7 s | 243 MB |
+| proving (168 %) | 7.9 | 27.8 s | 5.04 s | 52.6 s | 243 MB |
+| proving (378 %) | 8.6 | 23.4 s | 6.28 s | 52.7 s | 243 MB |
+
+Beside the proving follower the client reads its keys in **21.5–31.8 s**
+and accepts the step in **4.4–6.3 s**; with the follower waiting and the
+host under another project's load of 12–15, 15.7–29.2 s and 1.9–5.1 s.
+The host's load decides as much as the follower does: the two groups
+overlap, and no run here is on a quiet machine (the laptop's figures of
+3 December, 8.3–8.6 s and 0.51–0.70 s, are the quiet ones). The wall
+clock holds about twenty seconds beyond the two parts that the client
+does not itemise. One process a run, four runs a group: ranges, not
+distributions.
