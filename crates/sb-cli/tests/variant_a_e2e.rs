@@ -151,7 +151,7 @@ fn cycle(carrier: &str, tag: &str, full: bool) {
         "--network",
         "regtest",
         "--activation",
-        "12",
+        "13",
     ]);
     let op = cli.ok(&["wallet-new", "--name", "operator"]);
     let op_funding = field(&op, "funding address:").to_string();
@@ -166,7 +166,7 @@ fn cycle(carrier: &str, tag: &str, full: bool) {
         "--network",
         "regtest",
         "--activation",
-        "12",
+        "13",
         "--vault-script",
         &hex::encode(script_of(&op_funding).as_bytes()),
         "--operator-address",
@@ -186,7 +186,7 @@ fn cycle(carrier: &str, tag: &str, full: bool) {
             "--network",
             "regtest",
             "--activation",
-            "12",
+            "13",
         ],
         "unknown family",
     );
@@ -219,8 +219,13 @@ fn cycle(carrier: &str, tag: &str, full: bool) {
     );
 
     assert!(cli.ok(&["status"]).contains("family a-halo2"));
-    mine(1); // 12 = activation
-    assert!(cli.ok(&["sync"]).contains("replayed to Some(12)"));
+    // a coin on the vault script from before the activation: replay's ledger
+    // never holds it, so a payout must not spend it (the release would not
+    // show); it is the largest coin the operator will have
+    let early = shared.fund(&script_of(&op_funding), 250_000);
+    mine(1); // 12, with that coin
+    mine(1); // 13 = activation
+    assert!(cli.ok(&["sync"]).contains("replayed to Some(13)"));
     cli.fails(
         &["mint", "--name", "alice", "--amount", "5000"],
         "no confirmed coins",
@@ -335,6 +340,13 @@ fn cycle(carrier: &str, tag: &str, full: bool) {
         .map(|(_, v, _)| v)
         .collect();
     assert!(got.contains(&600), "{got:?}");
+    assert!(
+        shared
+            .utxos(&script_of(&op_funding))
+            .iter()
+            .any(|(op, v, _)| op.txid == early && *v == 250_000),
+        "the payout spent the coin from before the activation"
+    );
     assert!(
         cli.ok(&["payouts", "--name", "operator"])
             .contains("0 pending")

@@ -125,9 +125,12 @@ The rule gates the two places value moves:
   `F` is what this wallet has signed and the chain does not show yet (the
   **in-flight** reserve: a payout is recorded with its outflow and its
   signed bytes before it is broadcast, and re-broadcast until the chain
-  confirms it). The payment spends the vault's coins alone and returns the
-  change to the vault script, so the ledger sees exactly one release and
-  `U` falls by `v` and the fee; the fee wallet's other payments never
+  confirms it). The payment spends the vault's coins alone — those the
+  ledger holds: a coin on the vault script from before the activation
+  height, or change not replayed yet, is outside `U`, and a payment from
+  it would show no release, so with no other coin the payout is deferred
+  — and returns the change to the vault script, so the ledger sees
+  exactly one release and `U` falls by `v` and the fee; the fee wallet's other payments never
   spend the vault's coins. One run at a time per operator wallet (a lock
   file in the data directory). A burn the ledger already shows released is
   not paid again whatever the operator's file says; one below `S + fee` of

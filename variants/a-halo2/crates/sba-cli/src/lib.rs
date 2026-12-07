@@ -684,9 +684,10 @@ impl Ctx {
         &self,
         wallet: &Wallet,
         vault: &bitcoin::ScriptBuf,
+        ledger: &sba_indexer::vault::VaultLedger,
         outputs: Vec<bitcoin::TxOut>,
         fee_rate: u64,
-    ) -> Result<(bitcoin::Transaction, u64)> {
+    ) -> Result<Option<(bitcoin::Transaction, u64)>> {
         let publisher = self.publisher()?;
         let funding = self.funding(wallet)?;
         let st = Self::funding_state(wallet);
@@ -704,6 +705,16 @@ impl Ctx {
                 "this wallet holds no coins on the vault script; the vault must be one of the operator wallet's funding addresses"
             );
         }
+        // the ledger's coins alone: one the replay does not hold (paid before
+        // the activation height, or change not replayed yet) is outside `U`,
+        // and a payment from it would not show as this burn's release
+        let coins: Vec<funding::Coin> = coins
+            .into_iter()
+            .filter(|c| ledger.holds(&c.utxo.outpoint))
+            .collect();
+        if coins.is_empty() {
+            return Ok(None);
+        }
         let (tx, _) = funding.build_tx_to(&coins, st, outputs, fee_rate, vault.clone())?;
         let spent: u64 = tx
             .input
@@ -717,7 +728,7 @@ impl Ctx {
             .filter(|o| o.script_pubkey == *vault)
             .map(|o| o.value.to_sat())
             .sum();
-        Ok((tx, spent.saturating_sub(returned)))
+        Ok(Some((tx, spent.saturating_sub(returned))))
     }
 
     /// Commit and reveal from the wallet's fee coins (`docs/WITNESS-CARRIER.md` §3).
@@ -1128,7 +1139,13 @@ pub fn run(args: Vec<String>) -> Result<()> {
                 "shielded address: {}",
                 w.default_address().encode(ctx.deployment.network)
             );
-            println!("funding address:  {}", ctx.funding_address(&w)?);
+            let funding = ctx.funding_address(&w)?;
+            println!("funding address:  {funding}");
+            // a chain with another address prefix pays the script itself
+            println!(
+                "funding script:   {}",
+                hex::encode(funding.script_pubkey().as_bytes())
+            );
         }
         Cmd::WalletEncrypt { name } => {
             let mut w = ctx.wallet(&name)?;
@@ -1149,7 +1166,13 @@ pub fn run(args: Vec<String>) -> Result<()> {
                 w.default_address()
             };
             println!("shielded address: {}", addr.encode(ctx.deployment.network));
-            println!("funding address:  {}", ctx.funding_address(&w)?);
+            let funding = ctx.funding_address(&w)?;
+            println!("funding address:  {funding}");
+            // a chain with another address prefix pays the script itself
+            println!(
+                "funding script:   {}",
+                hex::encode(funding.script_pubkey().as_bytes())
+            );
         }
         Cmd::Sync => {
             let (mut idx, mut store) = ctx.indexer()?;
@@ -1511,9 +1534,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
             let mut available = backing.vault.saturating_sub(in_flight);
             for p in pending {
                 let spk = bitcoin::ScriptBuf::from_bytes(p.script_pubkey.clone());
-                let dest = bitcoin::Address::from_script(&spk, ctx.btc_network())
-                    .map(|a| a.to_string())
-                    .unwrap_or_else(|_| hex::encode(spk.as_bytes()));
+                let dest = funding::destination_label(&spk, ctx.btc_network());
                 println!("  {} sat to {} (burn in {})", p.amount, dest, p.txid);
                 if p.amount < funding::DUST_LIMIT {
                     println!(
@@ -1534,7 +1555,14 @@ pub fn run(args: Vec<String>) -> Result<()> {
                     value: bitcoin::Amount::from_sat(p.amount),
                     script_pubkey: spk,
                 };
-                let (tx, outflow) = ctx.vault_payment(&w, &vault, vec![out], fee_rate)?;
+                let Some((tx, outflow)) =
+                    ctx.vault_payment(&w, &vault, &idx.state.vault, vec![out], fee_rate)?
+                else {
+                    println!(
+                        "  deferred: this wallet's coins on the vault script are not in the replayed vault ledger (paid before the activation height, or change not replayed yet); sync, or fund the vault after the activation"
+                    );
+                    continue;
+                };
                 if !backing.covers(outflow, backing.vault - available) {
                     println!(
                         "  deferred: {outflow} sat (with the fee) would leave the vault at {} sat against a pool of {} sat",

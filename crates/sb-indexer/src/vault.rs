@@ -149,6 +149,14 @@ impl VaultLedger {
         self.spends.iter().map(|s| txid_hex(&s.txid)).collect()
     }
 
+    /// Is `op` an unspent output of the ledger? A coin on the vault script
+    /// that is not — one paid before the activation height, or in a block
+    /// not replayed yet — is outside `U`, and a payment from it would not
+    /// show here as a spend.
+    pub fn holds(&self, op: &OutPoint) -> bool {
+        self.unspent_index(op).is_some()
+    }
+
     fn unspent_index(&self, op: &OutPoint) -> Option<usize> {
         let txid = op.txid.to_byte_array();
         self.outputs

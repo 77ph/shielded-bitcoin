@@ -1491,9 +1491,10 @@ What this adds to the regtest record, and what it leaves:
   about twenty minutes of an idle network (blocks of a few
   transactions): nothing here says how the carrier fares when blocks
   are full.
-* **The OP_RETURN carrier was not tried again.** The node's default
-  that refused it on regtest (`-datacarriersize` 83) is the same
-  binary's here.
+* **The OP_RETURN carrier is refused here as on regtest.** A mint's
+  89-byte envelope in an OP_RETURN output, funded and signed by the
+  node's wallet, was put to `testmempoolaccept` and not broadcast:
+  *scriptpubkey*, the same default (`-datacarriersize` 83).
 * **The node's own fee estimate is far above its floor.** Its wallet
   paid 0.0547 BTQ for the 7 422-byte funding transaction at its default
   estimate (0.085 BTQ/kvB by `estimatesmartfee`, against a relay floor
@@ -1509,7 +1510,30 @@ What this adds to the regtest record, and what it leaves:
   `--network signet` (the funding addresses are `tb1…` either way and
   were paid by their scripts); the check now compares the prefix, with
   a unit test.
+* **The payout spent a coin the vault ledger does not hold.** The
+  operator's funding script, which is the vault, had been paid 300 000
+  sat at 15597, before the activation height; replay's ledger starts at
+  the activation and never saw that coin (hence *vault 30 000* above
+  and the deferral, with 330 000 on the script). `payouts` then chose
+  it as the input. The destination was paid and the change returned to
+  the vault script, where the ledger counts it as a funding (*vault
+  326 847 sat in 3 unspent outputs*), but a transaction that spends no
+  output of the ledger is not a spend to it, so it shows **no release
+  for the burn**: this deployment's `status` will report the burn
+  overdue after a day of blocks though it was paid, and an operator
+  restored without the wallet file would pay it again. The same
+  happened unnoticed with the first payout of the regtest run (its
+  second spent the first's change, which the ledger held, and shows as
+  a release). `payouts` of both families now spends
+  only coins the ledger holds and defers otherwise, saying why
+  (`docs/BOUNDARY.md`, "Supply"); the end-to-end test of variant A
+  carries a larger coin from before the activation and checks it stays
+  unspent.
 * The address prefixes differ as before (`tbtq1…` for `tb1…`): the
   wallets' funding addresses were re-encoded for the node's
-  `sendmany`, the withdrawal took the script. The carriers' own keys
-  are still secp256k1, as noted for the regtest run.
+  `sendmany`, the withdrawal took the script. Two changes so that
+  neither needs a hand: `address` now prints the funding script
+  beside the address, and `payouts` names a destination Bitcoin has no
+  address for as `script:<hex>` (it printed the P2MR output above as
+  `tb1z…`, an address no node of that chain takes). The carriers' own
+  keys are still secp256k1, as noted for the regtest run.

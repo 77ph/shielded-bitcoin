@@ -532,6 +532,19 @@ pub fn destination_script(to: &str, network: bitcoin::Network) -> Result<ScriptB
         .script_pubkey())
 }
 
+/// How a destination script is shown: its address on the network, or
+/// `script:<hex>` when Bitcoin has no address for it — a witness version
+/// above 1 (a P2MR output of a post-quantum chain) would print as an address
+/// that no node of that chain accepts. What this prints, `destination_script`
+/// reads back.
+pub fn destination_label(spk: &bitcoin::Script, network: bitcoin::Network) -> String {
+    let known = spk.witness_version().is_none_or(|v| v.to_num() <= 1);
+    match Address::from_script(spk, network) {
+        Ok(a) if known => a.to_string(),
+        _ => format!("script:{}", hex::encode(spk.as_bytes())),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -554,6 +567,28 @@ mod tests {
         fn broadcast(&self, tx: &Transaction) -> Result<Txid> {
             self.1.borrow_mut().push(tx.clone());
             Ok(tx.compute_txid())
+        }
+    }
+
+    #[test]
+    fn a_destination_is_shown_as_an_address_or_as_the_script_it_reads_back() {
+        let net = bitcoin::Network::Signet;
+        for hexspk in [
+            // P2WPKH: an address
+            "00146a2e24cf04e2a0077bda27faf94badb227ac12bf",
+            // witness version 2 (P2MR): the script
+            "522062b0c62ffe2e8464b928002dc7034f2c6807afb9ad2b2d8268b02c4221d3095a",
+            // no address at all: the script
+            "6a0468656c6c6f",
+        ] {
+            let spk = ScriptBuf::from_bytes(hex::decode(hexspk).unwrap());
+            let shown = destination_label(&spk, net);
+            assert_eq!(
+                shown.starts_with("script:"),
+                !hexspk.starts_with("0014"),
+                "{shown}"
+            );
+            assert_eq!(destination_script(&shown, net).unwrap(), spk);
         }
     }
 
