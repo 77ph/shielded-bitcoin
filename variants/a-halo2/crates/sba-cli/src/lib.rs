@@ -1050,10 +1050,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
             other => bail!("unknown network {other}"),
         };
         if let Some(a) = operator_address {
-            let (net, _) = PaymentAddress::decode(a).context("operator address")?;
-            if net != network {
-                bail!("operator address is for {net:?}, profile is {network:?}");
-            }
+            operator_address_fits(a, network)?;
         }
         eprintln!(
             "deriving the verifying key (k = {}) to pin its identifier…",
@@ -1721,5 +1718,30 @@ mod cli_tests {
             Ok(_) => panic!("parsed"),
         };
         assert!(e.contains("cannot be used with"), "{e}");
+    }
+}
+
+/// The operator's shielded address must be of the profile's address family.
+/// Testnet and signet share one prefix, so an address decodes as either.
+fn operator_address_fits(a: &str, network: SbNetwork) -> Result<()> {
+    let (net, _) = PaymentAddress::decode(a).context("operator address")?;
+    if !net.shares_hrp(network) {
+        bail!("operator address is for {net:?}, profile is {network:?}");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_operator_address_fits_testnet_and_signet_alike() {
+        // an address of a wallet made under a testnet profile
+        let a = "tsba1xlzq6qyx55rptj2dzzlf64karfydh7x25g02s6lpka8ne668xukmuap6psp0q9hrzapr2hwxrr2";
+        operator_address_fits(a, SbNetwork::Testnet).unwrap();
+        operator_address_fits(a, SbNetwork::Signet).unwrap();
+        let e = operator_address_fits(a, SbNetwork::Regtest).unwrap_err();
+        assert!(e.to_string().contains("profile is Regtest"), "{e}");
     }
 }

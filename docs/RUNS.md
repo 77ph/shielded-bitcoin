@@ -1300,7 +1300,8 @@ Quantum's node (`/BTQ:0.6.0/`, the testnet release, started with
 to P2MR outputs (witness version 2). Variant A (`--family a-halo2`),
 witness carrier, activation 108, anchor depth 3; the dev boundary with
 the operator's funding address as the vault. A local chain needs no
-coins from anyone; the same steps on the public testnet wait for coins.
+coins from anyone; the same steps on the public testnet followed on
+7 December (below).
 
 What the chain is, measured before the drill: the node's wallet holds
 `pkh`, `sh`, `wpkh` and `tr` descriptors beside its Dilithium keys, and
@@ -1441,3 +1442,74 @@ overlap, and no run here is on a quiet machine (the laptop's figures of
 clock holds about twenty seconds beyond the two parts that the client
 does not itemise. One process a run, four runs a group: ranges, not
 distributions.
+
+## Bitcoin Quantum public testnet, 7 December 2026: the cycle of the regtest drill, relayed and mined by others
+
+The steps of the regtest drill of 4 December, on the public test
+network of the same node (`/BTQ:0.6.0/`, chain `test`, genesis
+`000000e99ba14ab7b5feb7f2f290931e22472a69714c7081a2c6fe82b0d48ee2`).
+The network has no faucet; the coins (10 BTQ to a P2MR address of the
+node's wallet, transaction
+`b29ed9fa1631b67cd84da8ccd27276c5fc476beccf834ec2e0be4c9b740e72b6`,
+block 15587) were sent by a member of that project's community at the
+co-author's request. Variant A (`--family a-halo2`), witness carrier,
+activation 15600, anchor depth 3, the dev boundary with the operator's
+funding script as the vault; our node with six outbound peers and none
+inbound, so every transaction below left through the peer-to-peer
+network and came back in a block of the network's pool (coinbase tag
+`Miningcore`). 14:19–14:34 UTC, blocks a little under a minute apart.
+
+| Step | Height | Carrier | Size |
+|---|---|---|---|
+| the node's wallet funds the three wallets' P2WPKH scripts from its P2MR coin | 15597 | `bc7446cfd3702bb8e2c710b338cad3849d230fa1eb39d9561b4de318e7299e69` | 7 422 bytes |
+| alice mints 30 000, the pair paid from her own coins | 15601 | commit `4e7024cfe4b081cf7d74ae30716c7cd6531e667e3afea186f7aa5c4586694523`, reveal `e43b0b6a02e23b312ee3f905a0102b5a9becc1d27bfa51d1496cdc2ef43e499c` | 235 + 344 bytes (153 + 171 vB) |
+| alice pays bob 7 000, self-funded | 15607 | commit `b99dde1ab42458386e51d7eca788e01f20a8b05931235afc6c34a8d2de2de407`, reveal `4346f7318a65c3621826a8ba67529f661324d9a2542ebe8221aa5e8ab6abc165` | 235 + 5 177 bytes (153 + 1 356 vB; envelope 4 924 B) |
+| bob pays alice 3 000, built with `--no-broadcast`; **the commit template funded and signed by the node's wallet from a P2MR coin under a Dilithium signature**, the reveal by `sb publish --reveal` | 15611, 15612 | commit `6ea9eaf53dab2735db88a657100b65eddd490c91b081f4e28d30a96afdd2389f`, reveal `56d3b3084056b5ee6ad1680e52d2b610b606cfb85f3b8bd4b5d6ad8d45b75807` | 7 372 + 5 177 bytes |
+| alice withdraws 5 000 **to a P2MR address** of the node's wallet, given as `script:<hex>` | 15614 | commit `d6b9a5c9aad68abc6958780ad0d1f91a413775c0861b55ca944299b73b3b5b8a`, reveal `b5f2a03fe8fbd530b9c4bf8435679060d1648aa0ad0fe0a44ae246725d067a94` | 235 + 5 221 bytes (153 + 1 367 vB; envelope 4 967 B) |
+| the operator's `payouts` pays the 5 000 from the vault | 15619 | `7dd5071685f88c4f6ec162987e0ce4bd60a8914080421bedfa8cdbf3d3aaf5de` | 235 bytes |
+
+End state at 15620: *accepted 4, rejected 0; minted 30 000, burned
+5 000, in the pool 25 000; vault backed; 0 pending payouts*; alice
+21 000, bob 4 000; the node's wallet reports 5 000 sat received at
+`tbtq1zv2cvvtl796zxfwfgqqkuwq60935q0tae454jmqngkqkyygwnp9dqcu69g2`
+(script
+`522062b0c62ffe2e8464b928002dc7034f2c6807afb9ad2b2d8268b02c4221d3095a`).
+As on regtest the first `payouts` deferred the payment (the fee would
+have left the vault 153 sat under the pool) and paid after a 2 000 sat
+top-up of the vault script
+(`f7928eb2a0861bfe9f46d371dc6efdf5a98c0ebfba7add9277d3a82ae7f77db9`,
+block 15617).
+
+What this adds to the regtest record, and what it leaves:
+
+* **The witness carrier relays between the network's nodes and its
+  pool mines it.** Each pair was in the first or second block after its
+  broadcast, at our fee rate of 2 sat/vB by our count — the node's
+  count of the same reveal is 401 vB for 5 177 bytes, so its own floor
+  of 1 sat per its vB was cleared several times over. This is the
+  question the local network could not answer. It is one pool and
+  about twenty minutes of an idle network (blocks of a few
+  transactions): nothing here says how the carrier fares when blocks
+  are full.
+* **The OP_RETURN carrier was not tried again.** The node's default
+  that refused it on regtest (`-datacarriersize` 83) is the same
+  binary's here.
+* **The node's own fee estimate is far above its floor.** Its wallet
+  paid 0.0547 BTQ for the 7 422-byte funding transaction at its default
+  estimate (0.085 BTQ/kvB by `estimatesmartfee`, against a relay floor
+  of 0.00001); with `fee_rate` 10 set by hand the 7 372-byte commit
+  cost 5 900 sat and was mined in the next block. A post-quantum input
+  is about 7.2 KB whatever the fee; at the estimate's rate that one
+  transaction cost what some 1 800 of our transfer pairs paid here.
+* **One gap in our CLI.** `profile-new --network testnet` of variant A
+  refused the operator's shielded address (*operator address is for
+  Signet, profile is Testnet*): testnet and signet share the address
+  prefix, the decoder names signet, and this one check compared the
+  networks exactly where every other compares the prefix. The run used
+  `--network signet` (the funding addresses are `tb1…` either way and
+  were paid by their scripts); the check now compares the prefix, with
+  a unit test.
+* The address prefixes differ as before (`tbtq1…` for `tb1…`): the
+  wallets' funding addresses were re-encoded for the node's
+  `sendmany`, the withdrawal took the script. The carriers' own keys
+  are still secp256k1, as noted for the regtest run.

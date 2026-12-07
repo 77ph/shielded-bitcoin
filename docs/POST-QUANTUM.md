@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v1.2)
+# The post-quantum thread: a study before any code (draft v1.3)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog). No code changes. It answers three
@@ -926,7 +926,9 @@ would be *this* metaprotocol, running on such a chain. What that needs:
   Bitcoin transactions; a Core-derived chain relays them under its own
   policy. Checked on Bitcoin Quantum's regtest (v1.2, `RUNS.md`, 4
   December 2026): the OP_RETURN carrier is refused as non-standard
-  (`-datacarriersize` 83), the witness carrier relays and mines.
+  (`-datacarriersize` 83), the witness carrier relays and mines; on
+  its public testnet (v1.3, `RUNS.md`, 7 December 2026) the witness
+  carrier was relayed between nodes and mined by the network's pool.
 * **Funding the carriers**: ML-DSA keys instead of the profile's
   P2WPKH funding wallet. This stack already has the mode that
   sidesteps it: `--no-broadcast` plus the node wallet's
@@ -1185,6 +1187,14 @@ Machine's copy, arXiv directly):
   required).
 
 ## 8. Changelog
+
+* **v1.3** (7 December 2026) — the same drill on Bitcoin Quantum's
+  public testnet (`RUNS.md`), with coins from that project's
+  community: every carrier relayed and mined by the network's pool,
+  the commit paid under a Dilithium signature and the withdrawal to a
+  P2MR output included; the node's own fee estimate found far above
+  its relay floor. One fix in our CLI (`profile-new --network testnet`
+  of variant A).
 
 * **v1.2** (4 December 2026) — the drill of §7 item 4 run on Bitcoin
   Quantum's regtest (`RUNS.md`): mint, two transfers, one of them with
