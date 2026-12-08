@@ -1537,3 +1537,52 @@ What this adds to the regtest record, and what it leaves:
   address for as `script:<hex>` (it printed the P2MR output above as
   `tb1z…`, an address no node of that chain takes). The carriers' own
   keys are still secp256k1, as noted for the regtest run.
+
+## Bitcoin Quantum public testnet, 8 December 2026: a P2MR output spent by a signature made outside the node
+
+What a wallet of ours would have to do to hold and spend this chain's
+post-quantum coins itself, instead of asking the node's wallet
+(`POST-QUANTUM.md` §5.2, "Funding the carriers"). Read from the node's
+source at the tag `v0.6.0-testnet` and then checked on the network;
+no code of this repository changed and none was added.
+
+What the source says (`src/script/interpreter.cpp`,
+`src/crypto/dilithium/`):
+
+* The signature is **ML-DSA-87 of FIPS 204** under the older name
+  Dilithium5: the reference implementation of pq-crystals with the
+  standard's context string; the node signs deterministically and
+  verifies hedged signatures as well.
+* A P2MR output is witness version 2 over a 32-byte Merkle root of a
+  script tree, with **no key path**: the witness is the stack, the leaf
+  script and a control block of one byte plus the path (`c1` for a
+  single leaf; no internal key). The default leaf is
+  `<2 592-byte key> OP_CHECKSIGDILITHIUM` (opcode `0xbb`), 2 596 bytes.
+* The message signed is **the signature hash of BIP 341 for a script
+  path, unchanged** (leaf hash, key version 0), with one difference:
+  the hash-type byte is mandatory, so a signature on the stack is
+  4 627 + 1 bytes and "all" is written `0x01`. ML-DSA signs those 32
+  bytes with an **empty context**.
+* The network's rule that Dilithium spends must be P2MR is not
+  scheduled on this testnet; P2MR itself is always on.
+
+What was checked:
+
+| Check | Result |
+|---|---|
+| The node-signed commit of 7 December (`6ea9eaf53dab2735db88a657100b65eddd490c91b081f4e28d30a96afdd2389f`): leaf hash, signature hash and signature recomputed outside the node (rust-bitcoin's `taproot_script_spend_signature_hash`; crate `fips204` 0.5.0) | leaf hash equals the witness program; signature hash `0526615b24078c77e2c9d3791d64d4117ad7e19d8c69d383f313c308769a02bb`; the signature verifies with the empty context, and neither with another message nor with a non-empty context |
+| A P2MR address computed outside the node from a fresh ML-DSA-87 key, then put to the node's `verifymessagewithdilithium` with the key | *true*: the node rebuilds the same address from the key |
+| 0.05 BTQ sent to that address, then **spent by a transaction built and signed outside the node** (crate `ml-dsa` 0.1.2, deterministic, empty context; one input, one output back to the node's wallet, fee 6 000 sat) | `testmempoolaccept` *allowed* (7 329 bytes, 547 vB by the node's count); mined in block 17276 as `8481ef3d813f3417c8be571243c38adaca64d874514587b4e4f87f1aa77b6a7a` (funded by `252a061893e53890afe2ecf7ecc732f0a798ad998544e8a2e06a441f1ec0bef6`) |
+| Signatures of two independent Rust crates over a message, by the node's message rule (context `BTQ-DILITHIUM-MSG-V1`), and a transaction-style signature under that rule | the two accepted, the third refused |
+| The node's PSBT calls on a P2MR coin (regtest): `walletcreatefundedpsbt`, `walletprocesspsbt`, `finalizepsbt` | the P2MR fields are filled (leaf script, control block, Merkle root; types `0x19`–`0x1b`), signing twice gives the same bytes, the final transaction is accepted |
+
+What it shows: a P2MR coin of this chain can be held and spent with
+rust-bitcoin's own signature-hash code and a FIPS 204 crate, nothing
+of the node's. For this project that is the size of the step from the
+node-funded mode to a funding wallet with post-quantum keys: a key
+type, a leaf and a control block, one extra byte on the signature; no
+new hash. It is not built here. What it does not show: the carrier
+itself in a P2MR leaf. The node runs P2MR leaves as tapscript, so the
+envelope's script should fit beside `OP_CHECKSIGDILITHIUM` as it fits
+beside `OP_CHECKSIG` today, at about 7.2 KB more per reveal; that is a
+reading of the code, not a run.

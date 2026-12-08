@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v1.3)
+# The post-quantum thread: a study before any code (draft v1.4)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog). No code changes. It answers three
@@ -934,7 +934,13 @@ would be *this* metaprotocol, running on such a chain. What that needs:
   sidesteps it: `--no-broadcast` plus the node wallet's
   `fundrawtransaction` / `signrawtransactionwithwallet` (`BOUNDARY.md`
   model 2, run on signet in `RUNS.md`); the chain's own wallet signs
-  with whatever it has.
+  with whatever it has. What a wallet of our own would need on Bitcoin
+  Quantum is small (v1.4, `RUNS.md`, 8 December 2026): the signature is
+  ML-DSA-87 of FIPS 204 over BIP 341's script-path signature hash with
+  a mandatory hash-type byte, in a one-leaf P2MR output; a transaction
+  signed that way outside the node, with rust-bitcoin and a FIPS 204
+  crate, was mined there. Whether the witness carrier's own reveal can
+  sit in a P2MR leaf is read from the node's code, not run.
 * **The boundary**: the HTLC of `SWAP.md` is a hash-lock plus a
   signature, so it is whatever signature the chain has; the fee vault
   signs draws with a key of the profile's choosing (`FEE-VAULT.md` §3,
@@ -1187,6 +1193,12 @@ Machine's copy, arXiv directly):
   required).
 
 ## 8. Changelog
+
+* **v1.4** (8 December 2026) — §5.2: what spending Bitcoin Quantum's
+  post-quantum coins takes outside its node, read from its source and
+  checked on its testnet (`RUNS.md`): FIPS 204 ML-DSA-87, BIP 341's
+  signature hash, a one-leaf P2MR output; an externally signed spend
+  mined. No code here.
 
 * **v1.3** (7 December 2026) — the same drill on Bitcoin Quantum's
   public testnet (`RUNS.md`), with coins from that project's
