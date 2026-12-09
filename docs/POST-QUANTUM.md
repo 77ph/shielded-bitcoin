@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v1.5)
+# The post-quantum thread: a study before any code (draft v1.6)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog) and 9 December 2026 (§5.1c). No code changes. It answers three
@@ -923,9 +923,10 @@ NSA advisory (The Register, CBS News, Al Jazeera, 2–3 December)]
 Read at the sources on 9 December 2026: the Delving Bitcoin topics
 3338 (the design and its first 100 posts), 3288 (leaf versions) and 3454
 (signature sizes); the SHRINCS specification at the commit the design
-links; BIP 360's text; the joint statement of two laboratories. Not
-read: the NSA advisory (its server refused again) and the mailing-list
-post on Tripwire.
+links; BIP 360's text; the joint statement of two laboratories; and
+(v1.6) the NSA's advisory and the two government press releases of
+2 December, from copies the owner downloaded at the publisher. Not
+read: the mailing-list post on Tripwire.
 
 **The design.** Ten developers (the nine of §5.1b's statement and one
 more), posting as a group, gave "a concrete high level design" ahead of
@@ -993,6 +994,45 @@ another would deploy no new curve "until the attack's severity is at
 least proven". The choice of P-521 is the most contested part of the
 design.
 
+**What the government documents say (v1.6).** §5.1b knew them through
+press quotes only. Read now, they name no attack and no algorithm
+broken either:
+
+* The NSA's press release (2 December): laboratories disclosed "recent
+  discoveries that impact the security of some cryptographic systems
+  currently in use. This threat, alongside the existing concerns about
+  quantum computing, presents a significant threat". The discoveries
+  are set beside quantum computing, not under it.
+* The joint statement of three agencies (same day): the assessment is
+  that the advances "do not present an immediate and widespread threat
+  to that cryptography".
+* The advisory ("Immediate Actions to Push Toward Post-Quantum",
+  PP-26-4956, version 1.0, 7 pages) is a list of actions. Its
+  inventory step asks to record "algorithms not approved in CNSA 2.0
+  or CNSA 1.0 (e.g., DSA, elliptic curves other than P-384 or P-521
+  for ECDH or ECDSA, EdDSA, deprecated Diffie-Hellman groups,
+  pairing-based cryptography)"; its TLS step asks for "removing all
+  weaker elliptic-curve and deprecated DH options"; where
+  post-quantum algorithms are not yet available it accepts "the
+  strongest approved classical options" as an interim, which its
+  appendix gives as P-384 and 3072-bit RSA and Diffie-Hellman. Its
+  post-quantum signature is ML-DSA-87; its hash is SHA-384 or SHA-512.
+
+What that does and does not show. The list of what to flag is the
+suites' own boundary: the appendix dates the P-384 requirement to
+2016, and its tables hold no pairing-based scheme, so the list by
+itself is not news about what was found. What is consistent with the
+developers' reading is the interim advice: larger classical
+parameters remain acceptable for now, smaller curves are to be
+removed, and the threat is described as other than the quantum one.
+That is the ground P-521 stands on, and it is an inference. For this
+stack the two flagged classes are exactly its two: curves of about
+255 bits (Pasta, Jubjub, secp256k1) and pairings (BLS12-381 in the
+paper's family). And the two chains part ways on the document itself:
+Bitcoin Quantum's ML-DSA-87 is this suite's signature, while Bitcoin's
+design declines it for SHRINCS, whose 128-bit hashes over SHA-256 are
+not in the suite.
+
 **What it means here.**
 
 1. *A second threat, if the reading is right, and it is not a quantum
@@ -1043,7 +1083,12 @@ design.
    the reveal's inert branch fit the new leaf, and what does a
    SHRINCS signature cost a payout.
 
-[cited: delvingbitcoin.org topics 3338, 3288 and 3454;
+[cited: delvingbitcoin.org topics 3338, 3288 and 3454; NSA,
+"Immediate Actions to Push Toward Post-Quantum", PP-26-4956, December
+2026; nsa.gov press releases of 2 December 2026 ("NSA Advises
+Immediate Transition to Post-Quantum Cryptography to Protect National
+Security Systems"; "Joint Statement from ONCD, NSA, and CISA on Recent
+Advances in Cryptographic and Cybersecurity Capabilities");
 github.com/SHRINCS/shrincs-bip, `SHRINCS.md` at commit f6ec72b;
 `bitcoin/bips`, bip-0360.mediawiki; anthropic.com, "Joint statement
 from Anthropic and OpenAI on recent advances in cryptography",
@@ -1333,6 +1378,13 @@ Machine's copy, arXiv directly):
   required).
 
 ## 8. Changelog
+
+* **v1.6** (9 December 2026) — §5.1c: the NSA's advisory and the two
+  government press releases of 2 December read in full. They name no
+  attack; the advisory flags curves other than P-384 and P-521 and
+  pairing-based cryptography as outside its suites, and accepts larger
+  classical parameters as an interim. §5.1b's note that they were
+  known only through press quotes is answered there.
 
 * **v1.5** (9 December 2026) — §5.1c: the design Bitcoin's developers
   posted on 7 December (a P2MR-like output with separate leaf versions
