@@ -1,7 +1,7 @@
-# The post-quantum thread: a study before any code (draft v1.4)
+# The post-quantum thread: a study before any code (draft v1.5)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
-§1.2, §2.3, §5.4, §6, the changelog). No code changes. It answers three
+§1.2, §2.3, §5.4, §6, the changelog) and 9 December 2026 (§5.1c). No code changes. It answers three
 questions the owner asked after §22 was closed, and it fixes what "the
 post-quantum part" of this project would mean. Conventions as in
 `REMAINING.md`: **[cited]** with the source, **[measured]** on this
@@ -884,7 +884,8 @@ by the US government on December 2nd". Read at the primary sources:
 
 **What it means here.** No source claims a new attack on elliptic-curve
 discrete logarithms, classical or quantum; §1's surfaces and their
-assumptions are unchanged. The finding concerns structured lattices,
+assumptions are unchanged. (As read on 4 December. A statement of
+5 December and the reading Bitcoin's developers gave it are in §5.1c.) The finding concerns structured lattices,
 which this project does not use; it is an argument for the hash-based
 line of B (§2, §4) over a lattice-based one, and for keeping lattice
 schemes out of the commitment of a successor unless hybrid.
@@ -916,6 +917,137 @@ until an output type exists on Bitcoin's own signet.
 [cited: delvingbitcoin.org topics 3166 and 3128; cirg.org/statements/1;
 github.com/anthropics/formal-math; `bitcoin/bips`; press reports of the
 NSA advisory (The Register, CBS News, Al Jazeera, 2–3 December)]
+
+### 5.1c Bitcoin's design of 7 December, and the claim it answers (v1.5) [cited]
+
+Read at the sources on 9 December 2026: the Delving Bitcoin topics
+3338 (the design and its first 100 posts), 3288 (leaf versions) and 3454
+(signature sizes); the SHRINCS specification at the commit the design
+links; BIP 360's text; the joint statement of two laboratories. Not
+read: the NSA advisory (its server refused again) and the mailing-list
+post on Tripwire.
+
+**The design.** Ten developers (the nine of §5.1b's statement and one
+more), posting as a group, gave "a concrete high level design" ahead of
+the BIP drafts with code they promised for January. It is not a BIP and
+names no activation.
+
+* *One new output type*: "an output type that commits to the root of a
+  Merkle tree of scripts (like P2MR), with two different leaf versions
+  available"; a single new segwit version, no key path, as many leaves
+  as a wallet wants.
+* *Two leaf versions.* PQC leaves take SHRINCS, a hybrid SHRINCS+P-521,
+  or (added on 8 December) SHRINCS+P-521+secp256k1. ECC leaves take
+  P-521, or (same edit) P-521+secp256k1. No leaf takes secp256k1 alone.
+  The split by leaf, instead of by opcode, is argued in topic 3288: a
+  script that mixes the two kinds has no clear meaning once one kind
+  is disabled.
+* *ECC leaves are expected to be disabled.* "ECC leaves may be disabled
+  in a later soft fork if/when funds secured solely by P-521 are at
+  imminent risk of being stolen", an expectation written into consensus
+  by a Tripwire on a P-521 point; "wallets must provide a SHRINCS
+  spending path". Of the Tripwire its author says it "is not intended
+  as a security feature".
+* *Existing outputs are out of scope*: "We do not take a stance as a
+  group on the orthogonal question of 'freezing' or burning vulnerable
+  coins."
+* *ML-DSA is declined*: after "the recent breakthrough in lattice-based
+  cryptography", "picking a system and parameters for it today that we
+  expect to be secure long into the future feels impractical".
+* *SHRINCS* [cited: the specification at commit f6ec72b]: hash-based,
+  SHA-256 only, NIST category 1 ("128 bits of classical and 64 bits of
+  quantum security"), with "a work-in-progress security proof". A
+  48-byte public key. Two ways to sign under it: stateless, 5 777
+  bytes, by FIPS 205's algorithms under a parameter set that is not one
+  of FIPS 205's (a budget of 2⁴⁰ signatures a key instead of 2⁶⁴);
+  stateful, 548 to 4 619 bytes, the smallest for the first signatures
+  of a key whose signer keeps count. Verification costs up to 2 792
+  SHA-256 compressions, against about 127 equivalent for BIP 340 by the
+  specification's own benchmark.
+* *Not said yet*: the opcodes, the signature hash, any change to the
+  witness discount, the leaf-version numbers, the stack-element limit,
+  P-521's signature format.
+
+BIP 360 itself moved to 0.13.0 on 4 December (a tree of one leaf is
+executed again; 0.12.0 had made it anyone-can-spend) and is still a
+Draft. The one-leaf P2MR output of `RUNS.md` (8 December) is that case.
+
+**The claim it answers.** This is new since §5.1b. On 5 December two
+laboratories published a joint statement: testing unreleased models,
+each "separately found weaknesses in some of the cryptography that
+protects the internet. The weaknesses are in the underlying mathematics
+and have always existed. These findings do not affect NIST's
+post-quantum standards and they aren't an immediate threat to the
+public"; they are "unrelated to" the lattice papers of §5.1b; the
+methods are not published. The statement names no primitive. The
+design reads it as about elliptic curves of Bitcoin's size: confidence
+in "secp256k1's ECDLP, seems to be eroding today", the proposal
+addresses "immediate concerns about the security of 256-bit elliptic
+curves", and it plans for "a scenario where secp256k1 security is
+weakened through classical cryptanalysis". That is the developers'
+reading, not a published result. In the thread nobody shows a break;
+one participant sums up the two primary documents as recommending the
+move to post-quantum cryptography while "neither proves that 256-bit
+curves are uniquely broken while 521-bit NIST curves remain safe";
+another would deploy no new curve "until the attack's severity is at
+least proven". The choice of P-521 is the most contested part of the
+design.
+
+**What it means here.**
+
+1. *A second threat, if the reading is right, and it is not a quantum
+   one.* §1 and §1.3 are written for Shor's algorithm. A classical
+   weakening of discrete logarithms on curves of about 256 bits would
+   reach the same surfaces, with no machine to wait for: soundness of
+   variant A's proofs and of the replay proof (discrete logarithms on
+   Pallas and Vesta, 255 bits), note encryption and address keys
+   (Pallas; Jubjub in the paper's family), and the boundary
+   (secp256k1). Whether it reaches the pairings of the paper's family
+   (BLS12-381) nobody can say from what is public; neither can anyone
+   say how much is lost. §1.3's order of urgency, privacy before
+   soundness, rested on soundness failing only "on the day the machine
+   exists"; under this reading the two are not ordered. Nothing here
+   can be checked and nothing in the code changes on a reading; the
+   families are labelled pre-quantum (§6 item 6) and that label now
+   also stands for "rests on 255-bit curves".
+2. *Bitcoin's hedge has no counterpart in this layer.* Bitcoin can add
+   a larger standard curve beside a hash-based scheme. Halo 2's
+   recursion needs a cycle of curves, and Pasta at 255 bits is the one
+   in production; a larger cycle is not a parameter change but a new
+   proof stack. For this layer the hedge against both threats is the
+   same one: B on hashes (§4), including the replay step (§6 item 7).
+   The developers chose as §5.1b argued: hashes, not lattices.
+3. *The venue's signature is not Bitcoin's.* Bitcoin Quantum signs
+   with ML-DSA-87; Bitcoin's own design declines ML-DSA. What v1.4
+   sized (§5.2, a wallet of our own on that chain) is a fact about
+   that chain. What carries over is the output's shape: a Merkle root
+   of scripts, a leaf, a control block, no key path.
+4. *The boundary's price, when it comes* [computed, from the sizes
+   above; witness bytes at a quarter of a vbyte, which the design does
+   not say it keeps]. A signature of 5 777 bytes in place of BIP 340's
+   64 adds 5 713 witness bytes, about 1 428 vB, to every input that
+   signs statelessly: a payout from the vault, an HTLC leg, a funding
+   input. The witness carrier's reveal checks one signature
+   (`WITNESS-CARRIER.md` §2); a 700-byte transfer's pair, 447 vB
+   today, would be about 1 875 vB with a stateless signature and about
+   570 vB with the smallest stateful one. A reveal key that signs once
+   is the case the stateful path is smallest for; a vault key that
+   signs every payout is the case its specification warns about
+   (state to keep, a budget to count).
+5. *Nothing to build against.* There is no BIP, no code, no signet
+   with the output type, and the parts a carrier depends on (the
+   element limit, the signature hash, the leaf versions) are not said.
+   §5.3 and §6 item 4 stand: the next step of question 3 is a drill on
+   Bitcoin's own test network when one carries the type, and before
+   that a reading of the BIP drafts for the two questions above: does
+   the reveal's inert branch fit the new leaf, and what does a
+   SHRINCS signature cost a payout.
+
+[cited: delvingbitcoin.org topics 3338, 3288 and 3454;
+github.com/SHRINCS/shrincs-bip, `SHRINCS.md` at commit f6ec72b;
+`bitcoin/bips`, bip-0360.mediawiki; anthropic.com, "Joint statement
+from Anthropic and OpenAI on recent advances in cryptography",
+5 December 2026]
 
 ### 5.2 What "a post-quantum Bitcoin with Zcash's properties" means here
 
@@ -963,7 +1095,9 @@ draft without post-quantum signatures and without an activation plan;
 BIP-361 waits on a signature BIP that does not exist; the mainnet
 demonstration is non-standard and costs GPU-hours per spend; the
 external layers move the trust into a node network. The forks are
-testnets of companies with a mainnet "upcoming".
+testnets of companies with a mainnet "upcoming". (9 December: a design
+for an output type and a hash-based signature is public, §5.1c; still
+no BIP, no code and no network that carries it.)
 
 As a venue for a drill, yes, and cheaply: the metaprotocol as it is
 today should run on Bitcoin Quantum's testnet through the node-funded
@@ -1101,6 +1235,12 @@ post-quantum one.
 5. **Not now**: anything that waits on BIP-360/361 activation, on a PQ
    signature BIP, or on PIPEs over post-quantum keys.
 
+Added in v1.5 (9 December 2026): none of the items changes. Bitcoin's
+design (§5.1c) gives items 2 and 7 a second reason, since a proof
+system on hashes is also the answer to a weakening of 255-bit curves
+that needs no quantum computer; and it fixes what item 4 waits for: an
+output type on Bitcoin's own test network, with SHRINCS, not ML-DSA.
+
 Added in v0.2 (3 December 2026):
 
 6. **The current families stay as they are.** Variant A and the
@@ -1193,6 +1333,14 @@ Machine's copy, arXiv directly):
   required).
 
 ## 8. Changelog
+
+* **v1.5** (9 December 2026) — §5.1c: the design Bitcoin's developers
+  posted on 7 December (a P2MR-like output with separate leaf versions
+  for SHRINCS and for P-521, ML-DSA declined), the SHRINCS sizes read
+  in its specification, and the unpublished claim the design answers,
+  which its authors read as a classical weakening of 256-bit curves;
+  what that reading would reach in this stack, and what a SHRINCS
+  signature would cost the carrier and the boundary. No code here.
 
 * **v1.4** (8 December 2026) — §5.2: what spending Bitcoin Quantum's
   post-quantum coins takes outside its node, read from its source and
