@@ -1,7 +1,8 @@
-# The post-quantum thread: a study before any code (draft v1.6)
+# The post-quantum thread: a study before any code (draft v1.7)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
-§1.2, §2.3, §5.4, §6, the changelog) and 9 December 2026 (§5.1c). No code changes. It answers three
+§1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
+(§5.1d). No code changes. It answers three
 questions the owner asked after §22 was closed, and it fixes what "the
 post-quantum part" of this project would mean. Conventions as in
 `REMAINING.md`: **[cited]** with the source, **[measured]** on this
@@ -1094,6 +1095,189 @@ github.com/SHRINCS/shrincs-bip, `SHRINCS.md` at commit f6ec72b;
 from Anthropic and OpenAI on recent advances in cryptography",
 5 December 2026]
 
+### 5.1d The carrier and the boundary under the drafts of 9–11 December (v1.7)
+
+§5.1c ended on two questions to put to the BIP drafts. Drafts now
+exist, though not from the design's ten authors and not as BIPs: they
+are forum posts and repository files, read here on 11 December 2026 as
+the nearest thing to a specification. The owner's rule for this
+section: the forum is treated as a pre-BIP for choosing what to test;
+nothing in it is a fact about Bitcoin. Every size below is
+**[computed]** from this project's measured transactions and the
+drafts' stated sizes; nothing was run, because no node implements any
+of it.
+
+**What was posted** [cited].
+
+* *The main thread* (topic 3338, 204 posts). Support for a smaller
+  first step, "P2MR with SHRINCS only". One of the authors on how the
+  two leaf types choose a scheme: per public key, for instance by a
+  prefix byte, a hybrid key expecting a hybrid signature in which
+  every component must verify. The Tripwire is the spend of an output
+  on a chosen nothing-up-my-sleeve point. A P-521 verification is
+  estimated at 3–10 × a secp256k1 one, so its budget per block is
+  open. Variable witness weighting is called desirable "as a
+  longer-term thing".
+* *CHECKSIGMUX* (`pqc-workgroup/CHECKSIGMUX` at `81bcdb2`, a draft by
+  four authors of the SHRINCS group, version 0.0.1, no reference
+  implementation). A tapscript dialect, leaf version `0xc2`: a public
+  key is `flag ‖ key`, the flag selects the scheme, an unassigned flag
+  succeeds; a signature is `signature ‖ hash_type` with the hash type
+  mandatory and `SIGHASH_DEFAULT` invalid; the signature message is
+  BIP 341's with BIP 342's extension, `key_version` set to the flag;
+  stack elements up to 6 000 bytes; the per-input budget stays 50 plus
+  the witness size, each scheme stating its own cost. Everything else
+  is BIP 342's. Flag `0x02` is drafted for BIP 340; none for SHRINCS
+  or P-521 yet.
+* *P2ST* (topic 3552, a draft by one author, 11 December, offered as a
+  replacement of BIP 360). A Merkle root of scripts with no leaf
+  version, no annex and no control block (a bare Merkle path); scripts
+  limited to 10 000 bytes and elements to 10 000, "restoring
+  pre-Taproot" limits; the leaf's rules left to another document.
+* *Large elements* (topic 3128). The alternatives to a general raise
+  of the element limit: elements over 520 bytes only from the witness,
+  copying and hashing opcodes refusing them, or a separate stack for
+  signatures.
+* *SHRINCS* (`SHRINCS/shrincs-bip` at `9a04e76`). Sizes as in §5.1c.
+  New to this study: in the unbalanced stateful tree the first
+  signature is 548 bytes and each later one is 16 or 17 bytes longer,
+  up to 4 619; a balanced tree gives a constant size, 16 bytes more
+  per level. A draft security proof and two formalisations are
+  announced as work in progress, and an independent implementation in
+  C reproduces the test vectors.
+* *A P-521 Schnorr signature* encoded as BIP 340's would be 132 bytes
+  (topic 3493); the public key's encoding is not fixed anywhere.
+  Below it is taken as 67 bytes **[estimate]**.
+
+**Question 1: does the reveal's inert branch fit the new leaf?** The
+reveal's script is `<key> OP_CHECKSIG OP_FALSE OP_IF <chunks> OP_ENDIF`
+(`WITNESS-CARRIER.md` §2). Read against each draft:
+
+| | Today, P2TR leaf `0xc0` | P2MR with a CHECKSIGMUX leaf | P2ST |
+|---|---|---|---|
+| The inert branch | allowed | allowed: BIP 342's rules apart from signatures and limits | not said: the leaf's rules are deferred |
+| The live instruction | `OP_CHECKSIG`, 32-byte key, 64-byte signature | the same opcode; key `flag ‖ key`; signature with a hash-type byte | not said |
+| Chunks of 520 bytes | the largest a script may push | still valid; up to 6 000 allowed, which would save 2 bytes of a 700-byte envelope and 26 of a 4 924-byte one | still valid |
+| Script size | no limit | no limit | 10 000 bytes: an envelope of at most 9 888 |
+| Proof of the committed leaf | control block, 33 bytes | control block, 1 byte for a single leaf | an empty Merkle path |
+| Key path | closed by a point of unknown logarithm | none | none |
+
+Three consequences.
+
+1. *Both families' envelopes fit either draft.* The scripts are 759
+   bytes (the paper's family, a 700-byte transfer) and 5 007 bytes
+   (variant A, 4 924 bytes) with a 48-byte key.
+2. *P2ST would close the witness carrier to variant B.* The
+   hash-based proofs measured in §4.0 are 138–600 KB. Today they fit
+   one reveal, up to the standard transaction weight (§2.2). Under a
+   10 000-byte script limit they would need 14 to 61 inputs, each with
+   its own script and signature, and the carrier rule reads exactly
+   one revealing input (`WITNESS-CARRIER.md` §4). Of everything posted
+   this is the one rule that decides whether B has a carrier, and it
+   is the difference between the two output-type drafts: BIP 360 keeps
+   tapscript's absence of a script limit, P2ST removes it.
+3. *The commit's argument gets simpler, and today's version of it
+   rests on the curve in question.* The commit output is unspendable
+   by key because its internal key is BIP 341's point `H`, whose
+   discrete logarithm on secp256k1 nobody knows
+   (`WITNESS-CARRIER.md` §3). Under the reading of §5.1c, whoever
+   could compute that logarithm could spend a commit output without
+   revealing its envelope. That takes the output's value, a fee and
+   dust or a mint's payment, and creates nothing: an envelope not
+   revealed is not a carrier. An output type with no key path removes
+   the assumption instead of repairing it.
+
+What changes in code when an output type exists, none of it now: the
+shape the indexer accepts (a flagged key of another length; a rule
+change, so a new profile and a new deployment), the signer (a
+mandatory hash type, another signature message), the control block,
+and the annex clause of the carrier rule if the type has no annex.
+The chunk size should stay 520: it is valid under every draft and
+keeps one canonical form.
+
+**Question 2: what does a signature cost?** Witness bytes at a
+quarter of a vbyte, which no draft changes. The reveal of a single
+leaf under a P2MR-like output, against today's measured 294 vB (the
+paper's family) and 1 356 vB (variant A):
+
+| The reveal's signature | Reveal, 700-byte envelope | Reveal, 4 924-byte envelope |
+|---|---|---|
+| BIP 340, today | 294 vB | 1 356 vB |
+| P-521 alone, an ECC leaf | 312 vB | 1 374 vB |
+| SHRINCS stateful, a key's first signature | 412 vB | 1 474 vB |
+| SHRINCS stateful + P-521 | 462 vB | 1 524 vB |
+| SHRINCS stateful + P-521 + secp256k1 | 486 vB | 1 548 vB |
+| SHRINCS stateless | 1 719 vB | 2 781 vB |
+| SHRINCS stateless + P-521 | 1 769 vB | 2 831 vB |
+
+And any input that spends a wallet's own coin, a commit's funding
+input or a payout from the vault, against 68 vB for today's P2WPKH
+input:
+
+| The input's signature | One input |
+|---|---|
+| P-521 alone | 93 vB |
+| SHRINCS stateful, first signature | 193 vB |
+| SHRINCS stateful + P-521 | 243 vB |
+| SHRINCS stateless | 1 500 vB |
+| SHRINCS stateless + P-521 | 1 550 vB |
+
+Read together:
+
+* *A transfer's pair.* The commit is 153 vB today with one P2WPKH
+  input. With stateful first signatures on both transactions the pair
+  is 278 + 412 = 690 vB for the paper's family (447 today, × 1.5) and
+  278 + 1 474 = 1 752 vB for variant A (1 509 today, × 1.2). With
+  stateless signatures on both it is 1 585 + 1 719 = 3 304 vB and
+  1 585 + 2 781 = 4 366 vB (× 7.4 and × 2.9). §5.1c's 570 and
+  1 875 vB counted the reveal's signature only; these count the
+  commit's input as well.
+* *The reveal key is the favourable case, but not as the code has
+  it.* Today every reveal of a wallet is signed by one key, the fee
+  wallet's receive key 0. Under a stateful scheme that key would be a
+  counter to keep for the wallet's life, its signatures growing by 16
+  or 17 bytes each (about 2 180 bytes at the hundredth). A key derived
+  per envelope signs once and always at 548 bytes. One case signs
+  twice: a reveal re-signed at a higher fee is a second message under
+  the same key, so a fee bump must take the key's next one-time leaf
+  and record that it did. The outbox already persists each entry;
+  the leaf index would be one more field of it.
+* *The vault is the unfavourable case.* A payout spends a vault coin,
+  and the vault's script is one for the deployment's life
+  (`BOUNDARY.md`): one key, one signature per payout. Unbalanced, the
+  key is spent after 256 payouts and its last signatures are over
+  4 KB; balanced, a tree of 2²⁰ signatures costs about 320 bytes more
+  per signature **[estimate, from the 16 bytes per level]** and a
+  counter that must never go back. A payout of one input and two
+  outputs, 141 vB today, would be about 266 vB stateful and 1 573 vB
+  stateless.
+* *The reveal as a short exposure.* The reveal's key is public only
+  from the reveal's broadcast to its confirmation, and guards the
+  commit output's value alone. If a deployment could choose, the
+  cheapest leaf the type offers is defensible there; the vault and the
+  wallet's coins are long exposures and are not.
+
+**What to test, in order, when there is something to run.**
+
+1. The reveal under each leaf a test network offers: accepted by the
+   node, relayed under its default policy, and read by an indexer with
+   the changed shape. Until then this section's tables are the test's
+   expected values.
+2. A reveal key per envelope and the fee-bump rule above, which can be
+   written and tested against the SHRINCS reference code without any
+   node.
+3. Whether the output type that goes forward keeps a script without a
+   size limit. If it does not, §6 item 2 gains a precondition: B needs
+   a carrier before it needs a smaller proof.
+
+[cited: delvingbitcoin.org topics 3338 (posts 104–204), 3128, 3288,
+3493 and 3552, read 11 December 2026;
+github.com/pqc-workgroup/CHECKSIGMUX,
+`leaf-version-0xc2.mediawiki` and `schnorr-bip340.mediawiki` at
+`81bcdb2`; github.com/SHRINCS/shrincs-bip, `SHRINCS.md` at `9a04e76`;
+`bitcoin/bitcoin` v30.0, `src/script/interpreter.cpp`, for the push
+limit]
+
 ### 5.2 What "a post-quantum Bitcoin with Zcash's properties" means here
 
 Nothing in (i)–(iii) has a shielded layer; the Zcash-like properties
@@ -1286,6 +1470,14 @@ system on hashes is also the answer to a weakening of 255-bit curves
 that needs no quantum computer; and it fixes what item 4 waits for: an
 output type on Bitcoin's own test network, with SHRINCS, not ML-DSA.
 
+Added in v1.7 (11 December 2026): no item changes. §5.1d reads the
+drafts posted since and answers the two questions §5.1c left: the
+witness carrier fits either drafted output type for both families,
+and a signature's cost is tabulated per scheme. Item 2 gains a
+dependency it did not have: one of the two drafted output types limits
+a script to 10 000 bytes, and under it no hash-based proof measured in
+§4.0 has a carrier.
+
 Added in v0.2 (3 December 2026):
 
 6. **The current families stay as they are.** Variant A and the
@@ -1378,6 +1570,18 @@ Machine's copy, arXiv directly):
   required).
 
 ## 8. Changelog
+
+* **v1.7** (11 December 2026) — §5.1d: the drafts posted since the
+  design (the CHECKSIGMUX leaf, the P2ST output, the threads on large
+  stack elements and on P-521 signatures) read as a pre-BIP. The
+  reveal's script fits both drafted output types for both families;
+  P2ST's 10 000-byte script limit would leave variant B without a
+  witness carrier; the commit's unspendable key path rests on
+  secp256k1 and an output without a key path removes that. The cost of
+  a reveal and of an input under each candidate signature, computed;
+  the reveal key and the vault as the favourable and the unfavourable
+  case of a stateful scheme. §5.1c's two figures counted the reveal
+  only and are completed there.
 
 * **v1.6** (9 December 2026) — §5.1c: the NSA's advisory and the two
   government press releases of 2 December read in full. They name no

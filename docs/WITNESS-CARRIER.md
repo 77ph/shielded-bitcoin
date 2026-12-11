@@ -1,4 +1,4 @@
-# Witness carrier profile (draft v0.1)
+# Witness carrier profile (draft v0.3)
 
 The alternative publication carrier the paper names in §22.1 and sizes in
 §A.4: the envelope bytes travel in transaction **witness** data, at one
@@ -41,8 +41,9 @@ may sit in the same block or an earlier one.
   exactly 520 bytes (the largest push Bitcoin script allows), the last the
   remainder, none empty, none over 520. A 700-byte base envelope is
   `520 ‖ 180`; a 764-byte swap envelope `520 ‖ 244`; an 89-byte mint one
-  push. (An unexecuted branch could carry a longer push; the rule reads
-  the canonical form only. The indexer accepted a 521-byte chunk until 21
+  push. (Bitcoin refuses a longer push in an unexecuted branch as well:
+  the interpreter checks a push's size before it asks whether the
+  branch runs. The indexer accepted a 521-byte chunk until 21
   November 2026, when the fuzz target `carrier_script` found it against
   the canonical-form invariant; `fuzz/README.md`.)
 * `OP_FALSE OP_IF … OP_ENDIF` never executes: the branch is inert data.
@@ -184,6 +185,12 @@ deployment assumption, not a consensus guarantee.
 
 ## 8. Changelog
 
+* **v0.3** (11 December 2026) — §2: the note on a longer push in the
+  inert branch corrected. Bitcoin refuses it whether or not the branch
+  runs (`src/script/interpreter.cpp`, the size check precedes the
+  execution test), so 520 bytes is a consensus limit on a chunk and
+  not only this rule's canonical form. No change to the rule or the
+  code.
 * **v0.2** (21 November 2026) — a chunk over 520 bytes refused (the rule
   stated it, the code did not check it; found by fuzzing), §2.
 * **v0.1** — initial draft: tapscript shape, NUMS internal key, exactly-one
