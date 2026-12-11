@@ -1,0 +1,28 @@
+--- a/src/policy/policy.cpp
++++ b/src/policy/policy.cpp
+@@ -341,8 +341,24 @@
+                 if ((control_block[0] & TAPROOT_LEAF_MASK) == TAPROOT_LEAF_TAPSCRIPT) {
+                     // Leaf version 0xc0 (aka Tapscript, see BIP 342)
+                     // Ignore the script and control block.
++                    // Local experiment, not upstream: a leaf that contains an OP_CHECKSHRINCS* opcode may take
++                    // witness items up to a stateless SHRINCS signature with its hash type byte. Without this
++                    // the 80-byte limit below makes every SHRINCS spend non-standard.
++                    size_t item_limit{MAX_STANDARD_TAPSCRIPT_STACK_ITEM_SIZE};
++                    {
++                        const auto& leaf = stack[stack.size() - 2];
++                        const CScript leaf_script{leaf.begin(), leaf.end()};
++                        CScript::const_iterator pc{leaf_script.begin()};
++                        opcodetype op;
++                        while (pc < leaf_script.end() && leaf_script.GetOp(pc, op)) {
++                            if (op == OP_CHECKSHRINCS || op == OP_CHECKSHRINCSVERIFY || op == OP_CHECKSHRINCSADD) {
++                                item_limit = 5777 + 1;
++                                break;
++                            }
++                        }
++                    }
+                     for (const auto item : stack | std::views::take(stack.size() - 2)) {
+-                        if (item.size() > MAX_STANDARD_TAPSCRIPT_STACK_ITEM_SIZE) return false;
++                        if (item.size() > item_limit) return false;
+                     }
+                 }
+             } else if (stack.size() == 1) {

@@ -5,7 +5,11 @@ Bitcoin Core branch that implements P2MR (BIP 360) with OP_CHECKSHRINCS
 
 Backs docs/POST-QUANTUM.md §5.1f. Standard library only.
 
-    python3 regtest_hashcover.py <shrincs-bip checkout> <dir of bitcoind and bitcoin-cli> <empty data dir>
+    python3 regtest_hashcover.py <shrincs-bip checkout> <dir of bitcoind and bitcoin-cli> <empty data dir> [--stateless] [--relay]
+
+With --relay a second node is started and the reveal must reach its mempool
+over the peer connection; that needs a node whose policy admits SHRINCS
+signatures (hashcover-relay.patch beside this file).
 
 The script starts its own regtest node, funds a wallet, and for each case
 builds a commit to a single-leaf P2MR output whose leaf is
@@ -66,7 +70,20 @@ def main():
         except ValueError: return o
 
     subprocess.run([os.path.join(bindir, "bitcoind"), "-regtest", "-datadir=" + datadir, "-daemon", "-fallbackfee=0.0001",
-                    "-txindex=1", "-listen=0"], check=True, capture_output=True)
+                    "-txindex=1", "-listen=1", "-bind=127.0.0.1:18555", "-rpcport=18556"], check=True, capture_output=True)
+    base.append("-rpcport=18556")
+    relay = "--relay" in sys.argv
+    d2 = datadir.rstrip("/") + "-peer"
+    def cli2(*a):
+        r = subprocess.run([os.path.join(bindir, "bitcoin-cli"), "-regtest", "-datadir=" + d2, "-rpcport=18558"] + [str(x) for x in a],
+                           capture_output=True, text=True)
+        try: return json.loads(r.stdout)
+        except ValueError: return r.stdout.strip() or {"error": r.stderr.strip()}
+    if relay:
+        # A second node of the same build, connected to the first, with no wallet: it only relays.
+        os.makedirs(d2, exist_ok=True)
+        subprocess.run([os.path.join(bindir, "bitcoind"), "-regtest", "-datadir=" + d2, "-daemon", "-listen=0",
+                        "-connect=127.0.0.1:18555", "-rpcport=18558"], check=True, capture_output=True)
     for _ in range(60):
         if isinstance(cli("getblockcount", wallet=False, ok=False), int): break
         time.sleep(1)
@@ -143,6 +160,14 @@ def main():
             c["reveal_mempool"] = "allowed" if t.get("allowed") else "refused by policy: " + str(t.get("reject-reason"))
             if t.get("allowed"):
                 c["reveal_txid"] = cli("sendrawtransaction", R.ser_tx(good).hex())
+                if relay:
+                    seen = False
+                    for _ in range(60):
+                        e = cli2("getmempoolentry", c["reveal_txid"])
+                        if isinstance(e, dict) and "vsize" in e: seen = True; break
+                        time.sleep(1)
+                    c["reached_the_peer_mempool"] = seen
+                    assert seen
                 blk = cli("generatetoaddress", 1, mine_to)[0]
             else:
                 # Not relayed by this node's policy: put both in a block directly, which is the consensus check.
@@ -170,6 +195,7 @@ def main():
             out["cases"].append(c)
     finally:
         cli("stop", wallet=False, ok=False)
+        if relay: cli2("stop")
     print(json.dumps(out, indent=1))
 
 if __name__ == "__main__":

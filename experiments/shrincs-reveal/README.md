@@ -56,3 +56,9 @@ tampered signatures, and prints what the node reports. The node's
 mempool refuses these reveals as non-standard (an 80-byte limit on
 tapscript stack items in that branch), so the script hands them to
 block assembly.
+
+With `hashcover-relay.patch` applied to the node's source (`git apply`,
+then rebuild) the limit is lifted for leaves that use the new opcodes,
+and `--relay` adds a second node and requires each reveal to reach its
+mempool over the peer connection. The patch is a local experiment and
+was not proposed upstream.

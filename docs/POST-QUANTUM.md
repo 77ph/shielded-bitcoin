@@ -1439,6 +1439,19 @@ the consensus limit for exactly these elements. Until it changes, a
 publisher under this path needs a miner's cooperation; the row to
 watch is this limit.
 
+**A local fix, and relay with it.** The limit is lifted for a leaf
+that contains one of the three opcodes, up to a stateless signature
+with its hash-type byte (5 778 bytes): eighteen lines in
+`policy.cpp`, kept as `experiments/shrincs-reveal/hashcover-relay.patch`
+and not sent upstream. Two nodes of the patched build, the second
+with no wallet and connected to the first: each of the four reveals
+is accepted by the first node's mempool, reaches the second node's
+mempool over the peer connection, and is mined from the mempool at
+the sizes above. The four tampered signatures are refused as before.
+So the carrier needs nothing from this path beyond what its draft
+already intends; the standardness rule is the one gap between the
+draft and its first branch.
+
 **The one-message rule, end to end.** The commit is funded first with
 a placeholder program, which fixes its inputs and change; the reveal
 key is derived from that skeleton, the reveal's outputs and the
@@ -1446,7 +1459,7 @@ envelope (§5.1e); only then is the program written and the commit
 signed. The wallet's ordinary funding call is enough.
 
 **Still not shown.** A public test network with these rules (none
-exists); relay; the stateful path past its first signature on a
+exists); relay by an unpatched node; the stateful path past its first signature on a
 node; P-521 or the larger curves of the same post's second tier; the
 other draft (CHECKSIGMUX), which has no implementation.
 
@@ -1681,7 +1694,7 @@ version of the study that moves a row says so in the changelog.
 
 | # | Question | State on 11 December 2026 | Where |
 |---|---|---|---|
-| 1 | Does the witness carrier fit Bitcoin's next output type? | yes for both families, on the drafts; **a node built from one draft mined the reveal** (regtest); that node does not relay it | §5.1d, §5.1f |
+| 1 | Does the witness carrier fit Bitcoin's next output type? | yes for both families, on the drafts; **a node built from one draft mined the reveal** (regtest); that node relays it only with a local policy fix | §5.1d, §5.1f |
 | 2 | What does a signature cost the carrier and the boundary? | computed; the reveal's SHRINCS rows measured against the reference; the P-521 and hybrid rows wait for an encoding | §5.1d, §5.1e |
 | 3 | How does a reveal key keep its state? | it keeps none: one key, one message, by derivation; run in the experiment, not in the wallet | §5.1e |
 | 4 | How does the vault's key keep its state, one key signing every payout? | open | §5.1d |
@@ -1770,7 +1783,8 @@ Machine's copy, arXiv directly):
   (P2MR with `OP_CHECKSHRINCS`): four reveals at §5.1d's sizes, four
   tampered signatures refused by block validation; the branch's
   mempool refuses every SHRINCS spend under tapscript's 80-byte
-  stack-item limit. The owner's instruction of 11 December widens the
+  stack-item limit; with a local fix of that rule the reveals relay
+  between two nodes. The owner's instruction of 11 December widens the
   thread: hypotheses are formed and tested here, not waited for.
 
 * **v1.8** (11 December 2026) — §5.1e: §5.1d's reveal rows run
