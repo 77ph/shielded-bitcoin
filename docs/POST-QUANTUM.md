@@ -1099,9 +1099,10 @@ from Anthropic and OpenAI on recent advances in cryptography",
 ### 5.1d The carrier and the boundary under the drafts of 9–11 December (v1.7)
 
 §5.1c ended on two questions to put to the BIP drafts. Drafts now
-exist, though not from the design's ten authors and not as BIPs: they
-are forum posts and repository files, read here on 11 December 2026 as
-the nearest thing to a specification. The owner's rule for this
+exist, though not from the design's ten authors: forum posts,
+repository files and, for the signature scheme alone, a pull request
+to the BIP repository (§5.1e, "In the BIP repository"). They are read
+here on 11 December 2026 as the nearest thing to a specification. The owner's rule for this
 section: the forum is treated as a pre-BIP for choosing what to test;
 nothing in it is a fact about Bitcoin. Every size below is
 **[computed]** from this project's measured transactions and the
@@ -1348,6 +1349,25 @@ instead of 3 s. Such a key has no fallback, and under the rule above
 it needs none. This is an observation about the verifier, not a
 recommendation: the specification defines a key as carrying both
 roots.
+
+**In the BIP repository** [cited], read after the run:
+
+* *SHRINCS is a pull request there since 10 December*
+  (`bitcoin/bips` #2407 at `7bfbd44`, version 0.2.0, six authors). It
+  specifies the scheme and nothing about scripts: no flag, no cost, no
+  context string. Its reference code is byte for byte the file this
+  section ran.
+* *BIP 360 at version 0.13.0 confirms three things assumed above*: a
+  control block of one byte plus 32 per level, the signature message
+  of BIP 342 unchanged, and a single-leaf tree whose script is
+  executed. It adds that policy "may discourage" single-leaf trees,
+  which version 0.12.0 had made spendable by anyone for a privacy
+  reason. The commit of §5.1d is a single leaf. With one dummy sibling
+  it is 32 witness bytes, 8 vB, more; every reveal row above should be
+  read with that margin.
+* *A wallet-layer draft* (#2409) derives post-quantum keys by hardened
+  paths only, since these schemes have no public derivation. A key per
+  envelope derived from the wallet's secret is of that kind.
 
 **Not shown.** No node accepted anything. The flag byte for SHRINCS
 is this script's placeholder; the signature message is BIP 341's as
@@ -1677,7 +1697,10 @@ Machine's copy, arXiv directly):
   message, so that it keeps no counter and a restored wallet re-signs
   the same bytes; a key without a stateless half verifies. §6.1: the
   thread's open questions as a table, on the owner's instruction to
-  work through all of them.
+  work through all of them. The BIP repository read: SHRINCS is a pull
+  request there since 10 December, its code identical to the file run;
+  BIP 360 0.13.0 confirms the output's shape and warns that policy may
+  discourage a single-leaf tree (8 vB more with a sibling).
 
 * **v1.7** (11 December 2026) — §5.1d: the drafts posted since the
   design (the CHECKSIGMUX leaf, the P2ST output, the threads on large
