@@ -1,8 +1,9 @@
-# The post-quantum thread: a study before any code (draft v1.7)
+# The post-quantum thread: a study before any code (draft v1.8)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
-(§5.1d). No code changes. It answers three
+(§5.1d, §5.1e, §6.1). No changes to the product's code; one experiment added
+(`experiments/shrincs-reveal`). It answers three
 questions the owner asked after §22 was closed, and it fixes what "the
 post-quantum part" of this project would mean. Conventions as in
 `REMAINING.md`: **[cited]** with the source, **[measured]** on this
@@ -1278,6 +1279,82 @@ github.com/pqc-workgroup/CHECKSIGMUX,
 `bitcoin/bitcoin` v30.0, `src/script/interpreter.cpp`, for the push
 limit]
 
+### 5.1e The reveal signed with the reference code (v1.8) [measured]
+
+§5.1d's reveal rows were arithmetic. This section runs them
+(`experiments/shrincs-reveal`): the SHRINCS reference implementation
+at `9a04e76`, whose own 20 integration tests pass at that commit, on
+the project's server on 11 December 2026, one core, in a container
+without network. The reference is pure Python; its times are its own.
+
+**The check behind the rest.** The script computes BIP 341's signature
+message and leaf hash itself. Both are checked against consensus
+first: for this project's reveal mined in signet block 328973 (the
+4 924-byte envelope of 1 November, `RUNS.md`) the mined BIP 340
+signature verifies under the computed message, and the commit output
+is the tweak of the computed leaf.
+
+**The pair rebuilt.** The same commit and reveal with a P2MR-like
+commit output over a single leaf, leaf version `0xc2`, the key
+`flag ‖ 48-byte SHRINCS key`, the signature followed by `SIGHASH_ALL`:
+
+| | Signature | Reveal, measured | §5.1d |
+|---|---|---|---|
+| variant A, stateful, a key's first | 548 B | 1 474 vB | 1 474 vB |
+| variant A, stateless | 5 777 B | 2 781 vB | 2 781 vB |
+| the paper's family (700 bytes), stateful | 548 B | 412 vB | 412 vB |
+| the paper's family, stateless | 5 777 B | 1 719 vB | 1 719 vB |
+
+Every signature verifies under the reference. With its hash-type byte
+a stateless signature is 5 778 bytes, 222 under the drafted element
+limit of 6 000; a concatenated P-521 signature of 132 bytes would
+leave 90 and a secp256k1 one beside it 26 **[computed]**: the limit is
+drawn close to the largest hybrid. The stateful signature grows by 16
+bytes per use at these depths: 548, 564, … 660 for a key of depth 8,
+the last two equal, as the specification says.
+
+**Times of the reference**, one core: a key in 3.0–3.6 s, of which
+the stateless half's root is nearly all; a stateful signature in
+0.01 s, verified in 2–3 ms; a stateless signature in 19–21 s, verified
+in 17–18 ms.
+
+**A reveal key needs no state.** The specification asks for a counter
+in storage that cannot be rolled back and says a file system is not
+one. For the reveal the counter can be removed instead of kept:
+
+* The key's seed is derived from the wallet's secret and from
+  everything that fixes the reveal's signature message apart from the
+  key: the commit without its first output's script, the reveal
+  without its outpoint, the envelope, the scheme's constants.
+* The commit's txid follows from those and the key, so the message
+  does too. One key can meet only one message.
+* The stateful path is deterministic. Signing again, from a restored
+  copy of the wallet's files or after a crash, gives the same bytes.
+
+Run: the same inputs gave the same key, message and signature; a fee
+changed in the reveal, another funding coin, another envelope, another
+sequence number and another lock time each gave another key and so
+another commit address. What the rule costs: a reveal is never
+re-signed at a higher fee. A fee is raised by a child transaction, or
+by a new pair under a new key. What it asks of the wallet: the
+reveal's outputs chosen before the commit is built, which the
+publisher already does (`WITNESS-CARRIER.md` §3), and the reveal
+rebuilt from the same recorded fields on a retry.
+
+**A key with no stateless half.** The stateful verifier recomputes
+only the stateful root. A key whose stateless root is arbitrary bytes
+signed and verified at 548 bytes, and took 0.01–0.02 s to generate
+instead of 3 s. Such a key has no fallback, and under the rule above
+it needs none. This is an observation about the verifier, not a
+recommendation: the specification defines a key as carrying both
+roots.
+
+**Not shown.** No node accepted anything. The flag byte for SHRINCS
+is this script's placeholder; the signature message is BIP 341's as
+the CHECKSIGMUX draft has it, and BIP 360 may define its own; the
+context string is empty; no scheme's cost against the per-input
+budget is drafted; P-521 was not exercised.
+
 ### 5.2 What "a post-quantum Bitcoin with Zcash's properties" means here
 
 Nothing in (i)–(iii) has a shielded layer; the Zcash-like properties
@@ -1500,6 +1577,28 @@ Added in v0.2 (3 December 2026):
    A study item, not code. *Answered in §1.2 (v0.3): yes to both, in
    both families; the swap's locked notes excepted.*
 
+### 6.1 The open questions and where each stands (v1.8)
+
+The owner's instruction of 11 December 2026: work through every
+unsolved question of this thread as information arrives, follow the
+drafts as they change, postpone nothing. This table is the list; a
+version of the study that moves a row says so in the changelog.
+
+| # | Question | State on 11 December 2026 | Where |
+|---|---|---|---|
+| 1 | Does the witness carrier fit Bitcoin's next output type? | yes for both families, on the drafts; to re-read when they change | §5.1d |
+| 2 | What does a signature cost the carrier and the boundary? | computed; the reveal's SHRINCS rows measured against the reference; the P-521 and hybrid rows wait for an encoding | §5.1d, §5.1e |
+| 3 | How does a reveal key keep its state? | it keeps none: one key, one message, by derivation; run in the experiment, not in the wallet | §5.1e |
+| 4 | How does the vault's key keep its state, one key signing every payout? | open | §5.1d |
+| 5 | Does variant B have a carrier if scripts are limited to 10 000 bytes? | open; a reveal over several inputs is not designed | §5.1d |
+| 6 | Is there a hash-based zero-knowledge proof within the footprint gate? | no: the smallest measured is 2.8 × the gate | §4.0 |
+| 7 | What does one replay step cost in a hash-based system? | not measured | §6 item 7 |
+| 8 | Can today's notes be claimed after a change of proof system? | analysed: yes in both families, the swap's locked notes excepted | §1.2 |
+| 9 | What replaces note encryption and addresses on 255-bit curves? | analysed as sizes, not designed | §4.1 |
+| 10 | The swap's hash-locked legs and the fee vault's authorisation keys under another signature scheme | not analysed | — |
+| 11 | The commit's key path rests on secp256k1 | noted; an output type without a key path removes it | §5.1d |
+| 12 | A test network of Bitcoin's own with the output type | none exists | §5.3 |
+
 ## 7. Sources
 
 * This repository: `PROFILE.md`, `WITNESS-CARRIER.md` §6,
@@ -1570,6 +1669,15 @@ Machine's copy, arXiv directly):
   required).
 
 ## 8. Changelog
+
+* **v1.8** (11 December 2026) — §5.1e: §5.1d's reveal rows run
+  against the SHRINCS reference code on this project's mined reveal
+  (`experiments/shrincs-reveal`): the sizes agree to the vbyte; the
+  reference's timings; a reveal key bound by derivation to its one
+  message, so that it keeps no counter and a restored wallet re-signs
+  the same bytes; a key without a stateless half verifies. §6.1: the
+  thread's open questions as a table, on the owner's instruction to
+  work through all of them.
 
 * **v1.7** (11 December 2026) — §5.1d: the drafts posted since the
   design (the CHECKSIGMUX leaf, the P2ST output, the threads on large
