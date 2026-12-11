@@ -1,9 +1,9 @@
-# The post-quantum thread: a study before any code (draft v1.8)
+# The post-quantum thread: a study before any code (draft v1.9)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
-(§5.1d, §5.1e, §6.1). No changes to the product's code; one experiment added
-(`experiments/shrincs-reveal`). It answers three
+(§5.1d, §5.1e, §5.1f, §6.1). No changes to the product's code; experiments
+added under `experiments/`. It answers three
 questions the owner asked after §22 was closed, and it fixes what "the
 post-quantum part" of this project would mean. Conventions as in
 `REMAINING.md`: **[cited]** with the source, **[measured]** on this
@@ -1375,6 +1375,81 @@ the CHECKSIGMUX draft has it, and BIP 360 may define its own; the
 context string is empty; no scheme's cost against the per-input
 budget is drafted; P-521 was not exercised.
 
+### 5.1f A node accepts the reveal: P2MR with OP_CHECKSHRINCS on regtest (v1.9) [measured]
+
+§5.1e ended on "no node accepted anything". On 11 December 2026 a
+second path was posted on the developers' forum ("Hashcover", topics
+3559 and 3567 [cited]), and it comes with a Bitcoin Core branch. That
+branch is run here.
+
+**What Hashcover is, against §5.1d's drafts.** Two changes and no
+more: BIP 360's output and three opcodes (`OP_CHECKSHRINCS`,
+`…VERIFY`, `…ADD`, replacing `OP_SUCCESS210–212`) inside ordinary
+tapscript.
+
+| | CHECKSIGMUX draft (§5.1d) | Hashcover (`bip-checkshrincs` at `4419bc3`) |
+|---|---|---|
+| leaf version | a new one, `0xc2` | `0xc0`, unchanged |
+| key in the script | `flag ‖ key` | the bare 48-byte key |
+| signature message | BIP 342's, `key_version` = flag | BIP 342's, `key_version` = `0x03` |
+| context string | not drafted | `bitcoin/tapscript` |
+| hash type byte | mandatory, `0x00` invalid | optional, `0x00` invalid when explicit |
+| large elements | 6 000 bytes | over 520 only from the witness, in a script that contains the opcode; none may be created |
+| cost against the input's budget | per scheme, not drafted for SHRINCS | 75 stateful, 750 stateless |
+| an implementation | none | Bitcoin Core branch, a second in Rust, 86 shared vectors |
+
+**The run** (`experiments/shrincs-reveal/regtest_hashcover.py`). Core
+built from `bitcoin-hashcover/bitcoin` at `81b42da` on the project's
+server; a regtest node with the deployment `p2mr` active; the SHRINCS
+reference code as in §5.1e. For each case the wallet funds a commit to
+a single-leaf P2MR output whose leaf is
+`<key> OP_CHECKSHRINCS OP_FALSE OP_IF <envelope> OP_ENDIF`; the reveal
+spends it with one signature; both are mined; the reveal is read back
+from the block and the envelope out of its witness.
+
+| Case | Signature | Reveal as mined | §5.1d | Commit |
+|---|---|---|---|---|
+| variant A (4 924 bytes), stateful | 548 B | 5 893 WU, **1 474 vB** | 1 474 vB | 165 vB |
+| the paper's family (700 bytes), stateful | 548 B | 1 645 WU, **412 vB** | 412 vB | 165 vB |
+| variant A, stateless | 5 777 B | 11 122 WU, **2 781 vB** | 2 781 vB | 165 vB |
+| the paper's family, stateless | 5 777 B | 6 874 WU, **1 719 vB** | 1 719 vB | 165 vB |
+
+The node reports the spent output as `witness_v2_p2mr`. The sizes
+equal §5.1d's although the encoding differs: this draft drops the
+flag byte and the hash-type byte, two witness bytes, which a
+virtual byte's rounding absorbs.
+
+**What the node refuses, at consensus.** The same block with the
+reveal's signature changed is refused by block validation, with the
+script's own error: one bit flipped, a signature under an empty
+context, a signature over `key_version` 0 ("Invalid SHRINCS
+signature"), and an explicit hash type `0x00` ("Invalid SHRINCS
+signature hash type"). The same block with the good signature is
+valid.
+
+**A finding about relay.** The node's mempool refuses every one of
+these reveals, the good ones included: `bad-witness-nonstandard`. The
+cause is in the branch's `policy.cpp`: a P2MR spend is held to
+tapscript's standardness limit of 80 bytes per witness stack item,
+and the smallest SHRINCS signature is 548. So at this commit a
+SHRINCS spend is valid in a block and relayed by no node; the
+reveals above were mined by handing them to block assembly. It reads
+as an omission of a first branch, since the draft's own text relaxes
+the consensus limit for exactly these elements. Until it changes, a
+publisher under this path needs a miner's cooperation; the row to
+watch is this limit.
+
+**The one-message rule, end to end.** The commit is funded first with
+a placeholder program, which fixes its inputs and change; the reveal
+key is derived from that skeleton, the reveal's outputs and the
+envelope (§5.1e); only then is the program written and the commit
+signed. The wallet's ordinary funding call is enough.
+
+**Still not shown.** A public test network with these rules (none
+exists); relay; the stateful path past its first signature on a
+node; P-521 or the larger curves of the same post's second tier; the
+other draft (CHECKSIGMUX), which has no implementation.
+
 ### 5.2 What "a post-quantum Bitcoin with Zcash's properties" means here
 
 Nothing in (i)–(iii) has a shielded layer; the Zcash-like properties
@@ -1606,7 +1681,7 @@ version of the study that moves a row says so in the changelog.
 
 | # | Question | State on 11 December 2026 | Where |
 |---|---|---|---|
-| 1 | Does the witness carrier fit Bitcoin's next output type? | yes for both families, on the drafts; to re-read when they change | §5.1d |
+| 1 | Does the witness carrier fit Bitcoin's next output type? | yes for both families, on the drafts; **a node built from one draft mined the reveal** (regtest); that node does not relay it | §5.1d, §5.1f |
 | 2 | What does a signature cost the carrier and the boundary? | computed; the reveal's SHRINCS rows measured against the reference; the P-521 and hybrid rows wait for an encoding | §5.1d, §5.1e |
 | 3 | How does a reveal key keep its state? | it keeps none: one key, one message, by derivation; run in the experiment, not in the wallet | §5.1e |
 | 4 | How does the vault's key keep its state, one key signing every payout? | open | §5.1d |
@@ -1617,7 +1692,7 @@ version of the study that moves a row says so in the changelog.
 | 9 | What replaces note encryption and addresses on 255-bit curves? | analysed as sizes, not designed | §4.1 |
 | 10 | The swap's hash-locked legs and the fee vault's authorisation keys under another signature scheme | not analysed | — |
 | 11 | The commit's key path rests on secp256k1 | noted; an output type without a key path removes it | §5.1d |
-| 12 | A test network of Bitcoin's own with the output type | none exists | §5.3 |
+| 12 | A test network of Bitcoin's own with the output type | no public one; a regtest of a Core branch is run here | §5.1f |
 
 ## 7. Sources
 
@@ -1689,6 +1764,14 @@ Machine's copy, arXiv directly):
   required).
 
 ## 8. Changelog
+
+* **v1.9** (12 December 2026) — §5.1f: the commit and the reveal mined
+  by a regtest node built from the Hashcover branch of Bitcoin Core
+  (P2MR with `OP_CHECKSHRINCS`): four reveals at §5.1d's sizes, four
+  tampered signatures refused by block validation; the branch's
+  mempool refuses every SHRINCS spend under tapscript's 80-byte
+  stack-item limit. The owner's instruction of 11 December widens the
+  thread: hypotheses are formed and tested here, not waited for.
 
 * **v1.8** (11 December 2026) — §5.1e: §5.1d's reveal rows run
   against the SHRINCS reference code on this project's mined reveal

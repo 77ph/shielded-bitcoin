@@ -21,8 +21,8 @@ What it does:
 4. Prints the reference's timings and the stateful signature's size by
    counter.
 
-What it is not: nothing here was accepted by a node, because no node
-implements these drafts. The flag byte for SHRINCS is a placeholder of
+What `reveal_check.py` is not: nothing in it was accepted by a node
+(for that, see "On a node" below). The flag byte for SHRINCS is a placeholder of
 this script; no draft assigns one. P-521 is not exercised.
 
 ## Running
@@ -37,3 +37,22 @@ python3 -I reveal_check.py /path/to/shrincs-bip --stateless # about a minute
 
 The times are the pure-Python reference's on one core and say nothing
 about an optimised implementation.
+
+## On a node
+
+`regtest_hashcover.py` has a node accept the pair: a regtest of the
+Bitcoin Core branch that implements P2MR with `OP_CHECKSHRINCS`
+(`github.com/bitcoin-hashcover/bitcoin` at `81b42da`, built with
+`cmake -B build -DBUILD_GUI=OFF -DBUILD_TESTS=OFF -DENABLE_IPC=OFF`
+and the targets `bitcoind bitcoin-cli`).
+
+```sh
+python3 -I regtest_hashcover.py /path/to/shrincs-bip /path/to/build/bin /an/empty/datadir --stateless
+```
+
+It starts its own node, mines the commit and the reveal for a 4 924-
+and a 700-byte envelope, checks that block validation refuses four
+tampered signatures, and prints what the node reports. The node's
+mempool refuses these reveals as non-standard (an 80-byte limit on
+tapscript stack items in that branch), so the script hands them to
+block assembly.
