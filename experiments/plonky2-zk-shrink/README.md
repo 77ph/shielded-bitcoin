@@ -1,0 +1,26 @@
+# One small hash-based proof for a batch of shielded transfers
+
+Backs `docs/POST-QUANTUM.md` §4.0a. An experiment with Plonky2 1.1.0
+(FRI over Goldilocks, Poseidon, native recursion); nothing here is
+product code, and the transfer relation in `src/bin/transfer.rs` is
+this experiment's own and unreviewed.
+
+```sh
+# <transfers> <rate_bits> <queries> <pow_bits> [plain]
+cargo +nightly run --release --bin transfer -- 8 8 26 16 plain
+# a chain of <hashes> hashes in place of the transfer: <hashes> <proofs> <rate_bits> <queries> <pow_bits> [zk|plain]
+cargo +nightly run --release -- 4000 8 8 13 16 zk
+```
+
+`plain` keeps zero knowledge in the transfers' own proofs and drops it
+from the proofs that verify them. Without it every proof is zero
+knowledge, the last circuit grows with the number of queries, and the
+runs with many queries need more than 20 GB.
+
+Each run prints the size of every proof on the way, the last proof's
+size per transfer, and the query-phase bits under two readings: every
+query counted in full (a conjecture, disproved near capacity in its
+original forms) and counted at half (the Johnson radius).
+
+Plonky2 needs a nightly Rust toolchain. Memory: 14 GB for the runs in
+the study's table, on two threads.

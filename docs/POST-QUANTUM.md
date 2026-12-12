@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v1.9)
+# The post-quantum thread: a study before any code (draft v2.0)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -716,8 +716,161 @@ fee) is confirmed at its upper half by a measurement: 57 ×. A
 post-quantum backend remains possible on Bitcoin as it is, and remains
 a cost the layer's users would pay on every transfer. Together with
 §1.2 (today's notes are recoverable later without a change) this
-argues for waiting: nothing has to be decided before a post-quantum
+argues for waiting (superseded on 11 December 2026: §4.0a tests a way
+through instead): nothing has to be decided before a post-quantum
 proof becomes cheaper or necessary.
+
+### 4.0a A hypothesis tested: one small proof for many transfers (v2.0) [measured]
+
+§4.0 ended on "B does not pass the gate" and on waiting. The owner's
+instruction of 11 December 2026 ends the waiting: this project looks
+for the solution itself, and may be wrong. This section states a
+hypothesis, tests it, and reports what held.
+
+**The hypothesis.** §4.0 measured one proof per transfer. Two things
+were not tried there:
+
+1. *Recursion shrinks.* A hash-based proof verified inside another
+   proof of the same system can be re-proved at a higher blow-up, where
+   each query is worth more bits and fewer are needed.
+2. *One proof for a batch.* A proof that verifies N transfer proofs is
+   no larger than a proof that verifies one. Published once, it costs
+   each transfer 1/N of itself. The statements still go on chain in
+   full, so replay from Bitcoin alone is kept; the N inner proofs do
+   not.
+
+**The vehicle.** Plonky2 1.1.0 (FRI over the 64-bit Goldilocks field
+with a quadratic extension, Poseidon, native recursion, a
+zero-knowledge configuration), `experiments/plonky2-zk-shrink`, on the
+project's server, two threads, 11–12 December 2026. Plonky2 is
+archived by its authors in favour of Plonky3; it is used here because
+its recursion is complete and small, as an instrument and not as a
+choice of backend.
+
+**The relation is real this time, and has no elliptic curve.** A
+2-in-2-out shielded transfer from hashes alone (`src/bin/transfer.rs`),
+with H = Poseidon over Goldilocks and four field elements out:
+
+| | |
+|---|---|
+| owner's key | `pk = H(1, sk)`: a hash preimage, no curve |
+| note commitment | `cm = H(2, value, pk, rho)`, a leaf of a note tree of depth 32 |
+| nullifier | `nf = H(3, sk, rho)` |
+| an output's `rho` | `H(4, nf_1, nf_2, j)`, unique by the nullifiers |
+| checked | both inputs under the anchor (a zero-value input is exempt), values under 2^62, inputs = outputs + fee |
+| public | the anchor, two nullifiers, two output commitments, the fee, a body hash: 25 field elements |
+
+A witness that creates one unit of value is refused in every run. The
+relation is this experiment's. It is not the product's: it has no
+note encryption and no diversified addresses, and nobody has reviewed
+it.
+
+**Result 1: zero knowledge belongs in the transfer's own proof only.**
+A proof that verifies a zero-knowledge proof has that proof as its
+witness, and that proof already hides the notes. Making the outer
+proofs zero knowledge as well is what made the first runs large and
+slow: the blinding rows grow with the number of queries and pushed the
+last circuit from 2^14 rows to 2^17–2^18. With zero knowledge in the
+transfers' proofs only, the outer circuits are 2^12 rows and the last
+proof takes 30 s. The argument is a composition argument and is
+stated here, not proven; it is the first thing a reviewer of this
+section should attack.
+
+**Result 2: the sizes.** The last proof, compressed as the library
+writes it, with a 32-byte digest of the batch's statements as its only
+public input. "Conjectured" counts log2(1/rate) bits per query;
+"Johnson" counts half of that, the radius up to which FRI's soundness
+is proven. Each adds 16 bits of proof of work.
+
+| Batch | Outer proofs | Rate, queries | Bits: conjectured / Johnson | Last proof | Per transfer |
+|---|---|---|---|---|---|
+| 1 | not hiding | 1/256, 13 | 120 / 68 | 68 909 B | 68 909 B |
+| 8 | not hiding | 1/256, 13 | 120 / 68 | 69 069 B | 8 633 B |
+| 8 | not hiding | 1/256, 26 | 224 / **120** | 123 666 B | **15 458 B** |
+| 32 | not hiding | 1/256, 26 | 224 / **120** | 125 426 B | **3 919 B** |
+| 8 | not hiding | 1/512, 23 | 223 / 119 | 115 719 B | 14 464 B |
+| 8 | not hiding | 1/64, 35 | 226 / 121 | 151 283 B | 18 910 B |
+| 8 | zero knowledge | 1/256, 13 | 120 / 68 | 77 770 B | 9 721 B |
+| 32 | zero knowledge | 1/256, 13 | 120 / 68 | 77 962 B | 2 436 B |
+| 8 | zero knowledge | 1/32, 42 | 226 / 121 | 230 284 B | 28 785 B |
+
+One transfer's own zero-knowledge proof is 133 KB and takes 6–7 s; it
+never goes on chain. Verifying 8 of them in one proof takes 25–28 s,
+32 of them 77–106 s (a circuit of 2^18 rows); each shrinking step
+1.3 s; the last proof 30 s at rate 1/256. The last proof verifies in
+3–6 ms. Three earlier runs with zero-knowledge outer proofs were
+killed at 20 GB; none of the runs above came near it.
+
+**Against the gate** (50 KB per transfer, 30 × today's fee on the
+witness carrier; §2.2's carrier arithmetic, 272 vB plus a quarter of
+a vB per envelope byte, with today's 508-byte body per transfer):
+
+| Batch, security | Envelope | Carrier | Per transfer | Against today's 447 vB |
+|---|---|---|---|---|
+| 1, conjectured | 69 417 B | 17 626 vB | 17 626 vB | 39 × — fails both gates |
+| 2, conjectured | 69 925 B | 17 753 vB | 8 877 vB | 20 × — passes |
+| 8, conjectured | 73 133 B | 18 555 vB | 2 319 vB | 5.2 × |
+| 8, Johnson | 127 730 B | 32 205 vB | 4 026 vB | 9.0 × |
+| 32, conjectured (zero-knowledge outer proofs, the run made) | 94 218 B | 23 827 vB | 745 vB | 1.7 × |
+| 32, Johnson | 141 682 B | 35 693 vB | 1 115 vB | 2.5 × |
+
+The batch-of-2 row is computed from the batch-of-1 proof's size, which
+the table above shows does not move with the batch. For comparison,
+variant A's pair today is 1 509 vB: **a batch of 32 hash-based
+transfers costs each transfer less than variant A does now, at either
+security reading.** B passes the gate from a batch of two.
+
+**What the hypothesis costs: an aggregator.** Someone must collect N
+transfer proofs and make the outer proof. What that party is trusted
+for, as designed here and not yet built:
+
+* *Soundness: nothing.* The outer proof is checked by replay; a wrong
+  batch has no proof.
+* *Privacy: what goes on chain anyway.* It receives statements and
+  zero-knowledge proofs. It also sees who sent them and when, which a
+  self-published transfer does not reveal to anyone in particular.
+* *Liveness: nothing it can keep.* Anyone can aggregate. A user alone
+  is a batch of one, at 39 × today's fee; two users, or one user's two
+  transfers, are a batch of two.
+* *A spent note in the batch.* The nullifier check is replay's and is
+  per statement, so a statement whose note was spent while the batch
+  waited is skipped and the rest apply. The proof stays valid: it
+  attests the proofs, not the nullifier set.
+
+Open in this design: how the aggregator is paid (the relation has a
+public fee and no rule yet for who collects it); the batch's anchor
+when its transfers used different ones; ordering inside a batch.
+
+**What it says about a replay step** (§6.1 row 7). A hash-based replay
+step is the same object: a proof that verifies the previous step and
+a batch. Here that is a 2^18-row circuit proved in 77–106 s on two
+threads for 32 transfers, against variant A's 270 s on four cores
+for its step, and a last proof of 69–125 KB against 70 840 bytes. The
+state transition itself (inserting into the trees) is not in these
+circuits.
+
+**What this does not establish.**
+
+* *The security level is two numbers, and neither is "128 proven".*
+  The conjecture that every query counts in full has been disproved
+  near capacity in its original forms [CS25, KKH26]; what replaces it
+  is unsettled. The Johnson figure counts the query phase only: the
+  other terms of FRI's soundness are bounded by the 128-bit extension
+  field and are not computed here.
+* *The hash.* Poseidon over Goldilocks is younger than SHA-256, and a
+  256-bit digest gives about 128 bits against classical collision
+  search and about 85 against the known quantum one.
+* *The library* is archived and unaudited in this configuration.
+* *The body.* 508 bytes is today's; note encryption that resists a
+  quantum adversary (§4.1) makes it larger, per transfer, and no batch
+  divides that.
+* *The carrier.* A 70–142 KB envelope fits today's witness carrier
+  and not a script limited to 10 000 bytes (§5.1d).
+
+**Reading.** §4.0's verdict stands for one proof per transfer and is
+reversed for batches: the footprint is not a property of hash-based
+proofs but of publishing one per transfer. The next steps are in
+§6.1.
 
 ### 4.1 What C adds, as analysis
 
@@ -1699,12 +1852,16 @@ version of the study that moves a row says so in the changelog.
 | 3 | How does a reveal key keep its state? | it keeps none: one key, one message, by derivation; run in the experiment, not in the wallet | §5.1e |
 | 4 | How does the vault's key keep its state, one key signing every payout? | open | §5.1d |
 | 5 | Does variant B have a carrier if scripts are limited to 10 000 bytes? | open; a reveal over several inputs is not designed | §5.1d |
-| 6 | Is there a hash-based zero-knowledge proof within the footprint gate? | no: the smallest measured is 2.8 × the gate | §4.0 |
-| 7 | What does one replay step cost in a hash-based system? | not measured | §6 item 7 |
+| 6 | Is there a hash-based zero-knowledge proof within the footprint gate? | not one per transfer (69 KB at best); **yes for a batch of two or more under one recursive proof**, 2.4–15 KB per transfer measured | §4.0, §4.0a |
+| 7 | What does one replay step cost in a hash-based system? | the proof-verifying part measured (32 transfers: 77–106 s, last proof 69–125 KB); the state transition not yet | §4.0a |
 | 8 | Can today's notes be claimed after a change of proof system? | analysed: yes in both families, the swap's locked notes excepted | §1.2 |
 | 9 | What replaces note encryption and addresses on 255-bit curves? | analysed as sizes, not designed | §4.1 |
 | 10 | The swap's hash-locked legs and the fee vault's authorisation keys under another signature scheme | not analysed | — |
 | 11 | The commit's key path rests on secp256k1 | noted; an output type without a key path removes it | §5.1d |
+| 13 | Who aggregates, how it is paid, and what a batch's anchor is | designed in outline, not built | §4.0a |
+| 14 | Is "zero knowledge only in the inner proof" sound as a composition? | argued, not proven | §4.0a |
+| 15 | The hash-only transfer relation: review, note encryption, addresses | an experiment's relation, unreviewed | §4.0a |
+| 16 | The same batch in a maintained system (Plonky3 recursion) and at a stated full soundness | not started | §4.0a |
 | 12 | A test network of Bitcoin's own with the output type | no public one; a regtest of a Core branch is run here | §5.1f |
 
 ## 7. Sources
@@ -1776,7 +1933,28 @@ Machine's copy, arXiv directly):
   `lattirust/labrador`, `lattice-dogs/labrador` (README: AVX-512
   required).
 
+* [CS25] E. Crites, A. Stewart, IACR ePrint 2025/2046 (the
+  up-to-capacity conjectures for correlated agreement, for WHIR's
+  mutual correlated agreement and for DEEP-FRI's list decoding are
+  false); [KKH26] Krachun, Kazanin, Haböck, IACR ePrint 2026/782 (a
+  counterexample near capacity over prime fields). Both through their
+  abstracts, not read in full.
+* Plonky2 1.1.0 (crates.io), as built in `experiments/plonky2-zk-shrink`.
+* `bitcoin-hashcover/bips` at `4419bc3` (`bip-checkshrincs.md`);
+  `bitcoin-hashcover/bitcoin` at `81b42da`; Delving Bitcoin topics
+  3559 and 3567, read 11–12 December 2026.
+
 ## 8. Changelog
+
+* **v2.0** (12 December 2026) — §4.0a: a hypothesis tested. A shielded
+  transfer relation from hashes alone, proved in zero knowledge, any
+  number of them verified in one recursive proof whose size does not
+  grow with the batch: 69–125 KB for the batch, 2.4–15 KB per transfer
+  at batches of 8 and 32; on the witness carrier a batch of 32 costs
+  each transfer less than variant A's pair does today. Zero knowledge
+  is needed in the inner proof only. B passes the footprint gate from
+  a batch of two, at the price of an aggregator trusted for nothing
+  but timing metadata. Four new open rows in §6.1.
 
 * **v1.9** (12 December 2026) — §5.1f: the commit and the reveal mined
   by a regtest node built from the Hashcover branch of Bitcoin Core
