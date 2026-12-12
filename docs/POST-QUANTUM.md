@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.12)
+# The post-quantum thread: a study before any code (draft v2.13)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -2040,6 +2040,16 @@ it does for 520 today (`WITNESS-CARRIER.md` §2). The saving is half
 a percent; the point is that the reader of a carrier under this path
 must accept pushes of either size.
 
+**The branch as published, again (v2.13).** A node built from
+`f546324` with no local change repeats the consensus results: for
+the four reveals (4 924 and 700 bytes, stateful and stateless) and
+for the two stateful ones with 6 000-byte pushes, the commit and the
+reveal were put in a block directly, the node validated and mined
+it, and the envelope was read back; sizes 1 474, 412, 2 781, 1 719,
+1 467 and 411 vB as before. The four tampered variants of each were
+refused by block validation. Its mempool refuses every one of these
+reveals (`bad-witness-nonstandard`), as at `81b42da`.
+
 **A boundary the drafts' vectors do not reach (v2.9)** [cited]. A
 pull request to the BIP repository of 12 December (`bitcoin/bips`
 #2415) observes that BIP 360's construction vectors hold scripts of
@@ -2438,6 +2448,9 @@ Machine's copy, arXiv directly):
   SHRINCS keys from a BIP39 seed phrase"), read 12 December 2026.
 
 ## 8. Changelog
+
+* **v2.13** (12 December 2026) — §5.1f: the consensus results
+  repeated on a node built from `f546324` with no local change.
 
 * **v2.12** (12 December 2026) — §4.0e: the full step at eight
   transfers through blocks: 128–130 KB envelopes, 4 059–4 129 vB a
