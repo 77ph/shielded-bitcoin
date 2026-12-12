@@ -68,3 +68,7 @@ was not proposed upstream.
 a batch of transfers with its proof, `experiments/plonky2-zk-shrink`,
 `--bin envelope`) and writes what the block gives back to
 `<file>.mined`.
+
+`--chunk <bytes>` sets the size of the envelope's pushes (520 by
+default; 6 000 is allowed by the branch from `f546324` on, 6 001 is
+refused).

@@ -5,7 +5,7 @@ Bitcoin Core branch that implements P2MR (BIP 360) with OP_CHECKSHRINCS
 
 Backs docs/POST-QUANTUM.md §5.1f. Standard library only.
 
-    python3 regtest_hashcover.py <shrincs-bip checkout> <dir of bitcoind and bitcoin-cli> <empty data dir> [--stateless] [--relay] [--envelope-file <file>]
+    python3 regtest_hashcover.py <shrincs-bip checkout> <dir of bitcoind and bitcoin-cli> <empty data dir> [--stateless] [--relay] [--envelope-file <file>] [--chunk <bytes>]
 
 With --relay a second node is started and the reveal must reach its mempool
 over the peer connection; that needs a node whose policy admits SHRINCS
@@ -51,8 +51,12 @@ def segwit_address(hrp, version, program):
     p = _polymod(e + d + [0] * 6) ^ 0x2bc830a3
     return hrp + "1" + "".join(CH[x] for x in d + [(p >> 5 * (5 - i)) & 31 for i in range(6)])
 
+CHUNK = int(sys.argv[sys.argv.index("--chunk") + 1]) if "--chunk" in sys.argv else 520
+
 def leaf_script(pk, envelope):
-    chunks = [envelope[i:i + 520] for i in range(0, len(envelope), 520)]
+    # 520 bytes is tapscript's push limit; the branch's head of 12 December (f546324)
+    # allows 6 000 in a tapscript that contains OP_CHECKSHRINCS*.
+    chunks = [envelope[i:i + CHUNK] for i in range(0, len(envelope), CHUNK)]
     return R.pushdata(pk) + bytes([OP_CHECKSHRINCS]) + b"\x00\x63" + b"".join(R.pushdata(c) for c in chunks) + b"\x68"
 
 def main():
@@ -160,8 +164,14 @@ def main():
                 refused = isinstance(t, dict) and "error" in t
                 neg[label] = "block refused: " + t["error"].splitlines()[-1][:140] if refused else "BLOCK ACCEPTED"
                 assert refused
+            # (When the script itself is invalid every variant above is refused for that reason.)
             dry = cli("generateblock", mine_to, json.dumps([c["commit_txid"], R.ser_tx(with_sig(sig)).hex()]), "false", ok=False)
-            assert "hex" in dry, dry
+            c["push_bytes"] = CHUNK
+            if "hex" not in dry:
+                # The script itself is refused (for example a push over the node's limit): record and go on.
+                c["same_block_with_the_good_signature"] = "refused: " + dry["error"].splitlines()[-1][:160]
+                out["cases"].append(c)
+                continue
             c["same_block_with_the_good_signature"] = "valid"
             c["negatives"] = neg
             t = cli("testmempoolaccept", json.dumps([R.ser_tx(good).hex()]))[0]

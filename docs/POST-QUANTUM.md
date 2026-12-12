@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.4)
+# The post-quantum thread: a study before any code (draft v2.5)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -1731,6 +1731,29 @@ reveals accepted, relayed and mined at the same sizes, twenty
 tampered signatures refused by block validation, the 123 512-byte
 batch envelope mined and read back byte for byte.
 
+**Pushes of 6 000 bytes (v2.5).** A further commit on the branch the
+same day (`f546324`) replaces "large elements may be consumed, never
+produced" by one limit: in a tapscript that contains one of the three
+opcodes, witness elements and pushes may be up to 6 000 bytes, and
+every opcode treats them as any other. The carrier's leaf contains
+the opcode, so its envelope may be pushed in pieces of 6 000 bytes
+and not 520. On a node built from that head, with the local relay
+patch, which still applies:
+
+| Envelope | Reveal, 520-byte pushes | Reveal, 6 000-byte pushes |
+|---|---|---|
+| variant A, 4 924 bytes | 1 474 vB | **1 467 vB** |
+| the paper's family, 700 bytes | 412 vB | **411 vB** |
+| the batch of eight (§5.1g), 123 512 bytes | 31 292 vB | **31 130 vB** |
+
+Each was accepted, relayed to the second node, mined and read back.
+A push of 6 001 bytes is refused by block validation ("Push value
+size limit exceeded") although the branch that holds it never runs:
+the interpreter checks a push before it asks whether it executes, as
+it does for 520 today (`WITNESS-CARRIER.md` §2). The saving is half
+a percent; the point is that the reader of a carrier under this path
+must accept pushes of either size.
+
 **Still not shown.** A public test network with these rules (none
 exists); relay by an unpatched node; the stateful path past its first signature on a
 node; P-521 or the larger curves of the same post's second tier; the
@@ -2111,6 +2134,12 @@ Machine's copy, arXiv directly):
   3559 and 3567, read 11–12 December 2026.
 
 ## 8. Changelog
+
+* **v2.5** (12 December 2026) — §5.1f: the branch's head `f546324`
+  allows elements and pushes of 6 000 bytes in a tapscript with
+  `OP_CHECKSHRINCS*`; the carrier's envelope pushed in such pieces is
+  accepted, relayed and mined (1 467, 411 and 31 130 vB), and a push
+  of 6 001 bytes is refused in an unexecuted branch.
 
 * **v2.4** (12 December 2026) — §5.1f: the Hashcover branch of
   Bitcoin Core was rewritten (head `6c4ad6b`); its relay rule is
