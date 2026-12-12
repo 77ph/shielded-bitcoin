@@ -1032,12 +1032,11 @@ impl ChainKeys {
         // the parameters from their files when present (written since 12
         // November; made and written here otherwise, so the next read is fast)
         fn params_from<C: CurveAffine>(dir: &std::path::Path, name: &str, k: u32) -> Params<C> {
-            if let Ok(f) = std::fs::File::open(dir.join(name)) {
-                if let Ok(p) = Params::<C>::read(&mut std::io::BufReader::new(f)) {
-                    if p.k() == k {
-                        return p;
-                    }
-                }
+            if let Ok(f) = std::fs::File::open(dir.join(name))
+                && let Ok(p) = Params::<C>::read(&mut std::io::BufReader::new(f))
+                && p.k() == k
+            {
+                return p;
             }
             let p = Params::<C>::new(k);
             if let Ok(f) = std::fs::File::create(dir.join(name)) {

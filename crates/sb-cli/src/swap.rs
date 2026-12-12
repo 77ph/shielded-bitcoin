@@ -620,12 +620,12 @@ pub fn run_swap(ctx: &Ctx, cmd: SwapCmd) -> Result<()> {
             )?;
             let h_aux_hex =
                 hex::encode(sb_primitives::encoding::fr_to_bytes(&opening.commitment()));
-            if let Ok(nf) = w.sent_lock_nullifier(&h_aux_hex) {
-                if idx.state.nullifiers.contains(&nf) {
-                    bail!(
-                        "the counterparty already claimed this note with the preimage; nothing to refund"
-                    );
-                }
+            if let Ok(nf) = w.sent_lock_nullifier(&h_aux_hex)
+                && idx.state.nullifiers.contains(&nf)
+            {
+                bail!(
+                    "the counterparty already claimed this note with the preimage; nothing to refund"
+                );
             }
             if h_anchor < r.t_refund {
                 bail!(

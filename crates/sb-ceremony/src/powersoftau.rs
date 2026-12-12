@@ -168,23 +168,23 @@ impl Imported {
         response: Option<&[u8; HASH_SIZE]>,
         challenge: Option<&[u8; HASH_SIZE]>,
     ) -> CeremonyResult<()> {
-        if let Some(want) = response {
-            if *want != self.response_hash {
-                return Err(CeremonyError::Invalid(format!(
-                    "response hash {} is not the expected {}: this is not the published transcript",
-                    hex::encode(self.response_hash),
-                    hex::encode(want)
-                )));
-            }
+        if let Some(want) = response
+            && *want != self.response_hash
+        {
+            return Err(CeremonyError::Invalid(format!(
+                "response hash {} is not the expected {}: this is not the published transcript",
+                hex::encode(self.response_hash),
+                hex::encode(want)
+            )));
         }
-        if let Some(want) = challenge {
-            if *want != self.challenge_hash {
-                return Err(CeremonyError::Invalid(format!(
-                    "the response answers challenge {} , not the expected {}",
-                    hex::encode(self.challenge_hash),
-                    hex::encode(want)
-                )));
-            }
+        if let Some(want) = challenge
+            && *want != self.challenge_hash
+        {
+            return Err(CeremonyError::Invalid(format!(
+                "the response answers challenge {} , not the expected {}",
+                hex::encode(self.challenge_hash),
+                hex::encode(want)
+            )));
         }
         Ok(())
     }
@@ -326,10 +326,10 @@ mod tests {
         let mut rogue = file.clone();
         let mut x = ark_bls12_381::Fq::from(5u64);
         let q = loop {
-            if let Some(q) = G1Affine::get_point_from_x_unchecked(x, true) {
-                if !q.is_in_correct_subgroup_assuming_on_curve() {
-                    break q;
-                }
+            if let Some(q) = G1Affine::get_point_from_x_unchecked(x, true)
+                && !q.is_in_correct_subgroup_assuming_on_curve()
+            {
+                break q;
             }
             x += ark_bls12_381::Fq::from(1u64);
         };

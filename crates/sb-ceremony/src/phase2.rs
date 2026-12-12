@@ -250,14 +250,14 @@ impl Phase2 {
             }
             // the last contribution is the recorded beacon's: anyone
             // recomputes it
-            if i + 1 == self.contributions.len() {
-                if let Some(b) = &self.beacon {
-                    let (mut delta, s) = beacon_secret(&transcript_state.transcript(), b);
-                    let expected = (delta_g1 * delta).into_affine();
-                    crate::phase1::wipe(&mut delta);
-                    if c.s != s || c.delta_after != expected {
-                        return Err(bad("the last contribution is not the recorded beacon's"));
-                    }
+            if i + 1 == self.contributions.len()
+                && let Some(b) = &self.beacon
+            {
+                let (mut delta, s) = beacon_secret(&transcript_state.transcript(), b);
+                let expected = (delta_g1 * delta).into_affine();
+                crate::phase1::wipe(&mut delta);
+                if c.s != s || c.delta_after != expected {
+                    return Err(bad("the last contribution is not the recorded beacon's"));
                 }
             }
             delta_g1 = c.delta_after;

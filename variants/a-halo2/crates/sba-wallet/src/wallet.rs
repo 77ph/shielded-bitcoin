@@ -446,28 +446,28 @@ impl Wallet {
                 self.notes[*i].spent_at = Some(ev.height);
                 self.notes[*i].locked_by = None;
             }
-            if !ours.is_empty() {
-                if let Some(sent) = scan_outgoing(&self.keys.ovk, const_salt, ev) {
-                    for s in sent {
-                        let is_change = self
-                            .keys
-                            .ivk
-                            .address_for(s.note.d)
-                            .map(|a| a.pk_d == s.pk_d)
-                            .unwrap_or(false);
-                        self.sent.push(SentRecord {
-                            value: s.note.value,
-                            to_d: hex::encode(s.note.d),
-                            pos: s.pos,
-                            height: s.height,
-                            txid: txid_hex(&s.txid),
-                            is_change,
-                            rseed: hex_fp(&s.note.rseed),
-                            h_body_create: hex_fp(&ev.h_body),
-                            output_index: s.output_index,
-                            pk_d: hex::encode(point_to_bytes(&s.pk_d)),
-                        });
-                    }
+            if !ours.is_empty()
+                && let Some(sent) = scan_outgoing(&self.keys.ovk, const_salt, ev)
+            {
+                for s in sent {
+                    let is_change = self
+                        .keys
+                        .ivk
+                        .address_for(s.note.d)
+                        .map(|a| a.pk_d == s.pk_d)
+                        .unwrap_or(false);
+                    self.sent.push(SentRecord {
+                        value: s.note.value,
+                        to_d: hex::encode(s.note.d),
+                        pos: s.pos,
+                        height: s.height,
+                        txid: txid_hex(&s.txid),
+                        is_change,
+                        rseed: hex_fp(&s.note.rseed),
+                        h_body_create: hex_fp(&ev.h_body),
+                        output_index: s.output_index,
+                        pk_d: hex::encode(point_to_bytes(&s.pk_d)),
+                    });
                 }
             }
             self.scanned_events += 1;

@@ -51,11 +51,11 @@ fn writable(p: &Path) {
     let mut perm = md.permissions();
     perm.set_mode(perm.mode() | 0o700);
     let _ = std::fs::set_permissions(p, perm);
-    if md.is_dir() {
-        if let Ok(rd) = std::fs::read_dir(p) {
-            for e in rd.flatten() {
-                writable(&e.path());
-            }
+    if md.is_dir()
+        && let Ok(rd) = std::fs::read_dir(p)
+    {
+        for e in rd.flatten() {
+            writable(&e.path());
         }
     }
 }

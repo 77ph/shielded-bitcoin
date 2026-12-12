@@ -838,24 +838,23 @@ impl Indexer {
                 break;
             }
         }
-        if let Some(last) = self.state.last_height() {
-            if fork != Some(last) {
-                let rollback_to =
-                    fork.unwrap_or(self.deployment.activation_height.saturating_sub(1));
-                warn!(
-                    "reorganisation: rolling back from {} to {}",
-                    last, rollback_to
-                );
-                if fork.is_none() {
-                    self.state = ReplayState::new();
-                } else {
-                    self.state.rollback_to(rollback_to);
-                }
-                if let Some(s) = store.as_mut() {
-                    s.rollback_to(&self.state, rollback_to)?;
-                }
-                report.rolled_back_to = Some(rollback_to);
+        if let Some(last) = self.state.last_height()
+            && fork != Some(last)
+        {
+            let rollback_to = fork.unwrap_or(self.deployment.activation_height.saturating_sub(1));
+            warn!(
+                "reorganisation: rolling back from {} to {}",
+                last, rollback_to
+            );
+            if fork.is_none() {
+                self.state = ReplayState::new();
+            } else {
+                self.state.rollback_to(rollback_to);
             }
+            if let Some(s) = store.as_mut() {
+                s.rollback_to(&self.state, rollback_to)?;
+            }
+            report.rolled_back_to = Some(rollback_to);
         }
 
         let mut h = self.next_height();
@@ -882,14 +881,14 @@ impl Indexer {
             if !chain.partial_blocks() {
                 sb_common::chain::check_block(&hash, &block)?;
             }
-            if let Some(prev) = self.state.blocks.last() {
-                if block.header.prev_blockhash != prev.hash {
-                    return Err(ChainError::Decode(format!(
-                        "block {h} ({hash}) does not extend replayed block {} ({})",
-                        prev.height, prev.hash
-                    ))
-                    .into());
-                }
+            if let Some(prev) = self.state.blocks.last()
+                && block.header.prev_blockhash != prev.hash
+            {
+                return Err(ChainError::Decode(format!(
+                    "block {h} ({hash}) does not extend replayed block {} ({})",
+                    prev.height, prev.hash
+                ))
+                .into());
             }
             let r = self.replay_block(BlockId { height: h, hash }, &block);
             if let Some(s) = store.as_mut() {

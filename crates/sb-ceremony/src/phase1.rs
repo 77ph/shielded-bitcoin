@@ -565,10 +565,10 @@ mod tests {
         let mut t = p2.clone();
         let mut x = ark_bls12_381::Fq::from(5u64);
         let rogue = loop {
-            if let Some(q) = G1Affine::get_point_from_x_unchecked(x, true) {
-                if !q.is_in_correct_subgroup_assuming_on_curve() {
-                    break q;
-                }
+            if let Some(q) = G1Affine::get_point_from_x_unchecked(x, true)
+                && !q.is_in_correct_subgroup_assuming_on_curve()
+            {
+                break q;
             }
             x += ark_bls12_381::Fq::from(1u64);
         };

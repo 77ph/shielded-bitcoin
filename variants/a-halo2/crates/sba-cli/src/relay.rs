@@ -178,10 +178,10 @@ impl Relayer {
             .check_transfer(envelope, tip + 1)
             .map_err(|e| anyhow!("rejected: {e}"))?
             .ok_or_else(|| anyhow!("rejected: a mint pays the vault; publish it yourself"))?;
-        if let Some(m) = memo {
-            if !m.starts_with(&MEMO_MAGIC) || m.len() > 80 {
-                bail!("rejected: memo must start with \"sbx\" and fit a standard OP_RETURN");
-            }
+        if let Some(m) = memo
+            && (!m.starts_with(&MEMO_MAGIC) || m.len() > 80)
+        {
+            bail!("rejected: memo must start with \"sbx\" and fit a standard OP_RETURN");
         }
         Ok(check)
     }

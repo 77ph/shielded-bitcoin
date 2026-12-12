@@ -578,33 +578,33 @@ impl Wallet {
                 self.notes[*i].locked_by = None;
             }
             // outgoing records only for transfers that spent one of our notes
-            if !ours.is_empty() {
-                if let Some(sent) = scan_outgoing(&self.keys.ovk, const_salt, ev) {
-                    for s in sent {
-                        let is_change = self
-                            .keys
-                            .ivk
-                            .address_for(s.note.d)
-                            .map(|a| a.pk_d == s.pk_d)
-                            .unwrap_or(false);
-                        self.sent.push(SentRecord {
-                            value: s.note.value,
-                            to_d: hex::encode(s.note.d),
-                            pos: s.pos,
-                            height: s.height,
-                            txid: txid_hex(&s.txid),
-                            is_change,
-                            rseed: hex_fr(&s.note.rseed),
-                            h_body_create: hex_fr(&ev.h_body),
-                            output_index: s.output_index,
-                            h_aux: if s.h_aux == Fr::from(0u64) {
-                                String::new()
-                            } else {
-                                hex_fr(&s.h_aux)
-                            },
-                            pk_d: hex::encode(point_to_bytes(&s.pk_d)),
-                        });
-                    }
+            if !ours.is_empty()
+                && let Some(sent) = scan_outgoing(&self.keys.ovk, const_salt, ev)
+            {
+                for s in sent {
+                    let is_change = self
+                        .keys
+                        .ivk
+                        .address_for(s.note.d)
+                        .map(|a| a.pk_d == s.pk_d)
+                        .unwrap_or(false);
+                    self.sent.push(SentRecord {
+                        value: s.note.value,
+                        to_d: hex::encode(s.note.d),
+                        pos: s.pos,
+                        height: s.height,
+                        txid: txid_hex(&s.txid),
+                        is_change,
+                        rseed: hex_fr(&s.note.rseed),
+                        h_body_create: hex_fr(&ev.h_body),
+                        output_index: s.output_index,
+                        h_aux: if s.h_aux == Fr::from(0u64) {
+                            String::new()
+                        } else {
+                            hex_fr(&s.h_aux)
+                        },
+                        pk_d: hex::encode(point_to_bytes(&s.pk_d)),
+                    });
                 }
             }
             self.scanned_events += 1;

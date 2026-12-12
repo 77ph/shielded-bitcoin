@@ -257,10 +257,10 @@ pub fn prove(
     let decider = ChainDecider { keys: &keys };
     let mut done = 0u32;
     loop {
-        if let Some(n) = steps {
-            if done >= n {
-                break;
-            }
+        if let Some(n) = steps
+            && done >= n
+        {
+            break;
         }
         let height = idx.next_height();
         let s_prev = prover.s;

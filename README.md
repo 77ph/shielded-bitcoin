@@ -283,7 +283,7 @@ proof now follows public signet live. The security reviewer's firsthand
 reviews are the `docs/REVIEW-*.md` files; the internal audits, each
 finding with its issue and its fix, are in [`audits/`](audits/README.md).
 
-Rust 1.85+ (edition 2024).
+Rust 1.88+ (edition 2024).
 
 ## Secrets and addresses
 
