@@ -170,10 +170,11 @@ pub fn extract_envelope_witness(
     let envelope = found?;
     let mut memo = None;
     for out in &tx.output {
-        if let Ok(Some(payload)) = op_return_payload(&out.script_pubkey) {
-            if payload.starts_with(&MEMO_MAGIC) && memo.is_none() {
-                memo = Some(payload);
-            }
+        if let Ok(Some(payload)) = op_return_payload(&out.script_pubkey)
+            && payload.starts_with(&MEMO_MAGIC)
+            && memo.is_none()
+        {
+            memo = Some(payload);
         }
     }
     Some(Ok(Candidate { envelope, memo }))

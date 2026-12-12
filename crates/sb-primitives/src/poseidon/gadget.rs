@@ -78,7 +78,7 @@ pub fn hash_var(tag: Fr, inputs: &[Var]) -> Result<Var, SynthesisError> {
     let mut elems: Vec<Var> = Vec::with_capacity(len + 1);
     elems.push(Var::Constant(tag));
     elems.extend_from_slice(inputs);
-    if elems.len() % RATE != 0 {
+    if !elems.len().is_multiple_of(RATE) {
         elems.push(Var::zero());
     }
     for chunk in elems.chunks(RATE) {

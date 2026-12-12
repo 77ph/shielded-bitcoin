@@ -418,10 +418,10 @@ impl Ctx {
             .join("params")
             .join(format!("batch-{}.pk", hex::encode(b.vk_sha256)));
         if let Ok(bytes) = std::fs::read(&cache) {
-            if let Ok(params) = sb_circuit::BatchParams::from_pk_bytes(shape, &bytes) {
-                if vk_sha256(params.vk()) == b.vk_sha256 {
-                    return Ok(params);
-                }
+            if let Ok(params) = sb_circuit::BatchParams::from_pk_bytes(shape, &bytes)
+                && vk_sha256(params.vk()) == b.vk_sha256
+            {
+                return Ok(params);
             }
             eprintln!(
                 "warning: ignoring a corrupt batch proving-key cache {}",
@@ -651,10 +651,10 @@ impl Ctx {
             hex::encode(self.deployment.transfer_vk_sha256)
         ));
         if let Ok(bytes) = std::fs::read(&cache) {
-            if let Ok(params) = sb_circuit::TransferParams::from_pk_bytes(&bytes) {
-                if vk_sha256(params.vk()) == self.deployment.transfer_vk_sha256 {
-                    return Ok(params);
-                }
+            if let Ok(params) = sb_circuit::TransferParams::from_pk_bytes(&bytes)
+                && vk_sha256(params.vk()) == self.deployment.transfer_vk_sha256
+            {
+                return Ok(params);
             }
             eprintln!(
                 "warning: ignoring a corrupt proving-key cache {}",
@@ -689,10 +689,10 @@ impl Ctx {
             .join("params")
             .join(format!("{}.pk", hex::encode(sw.vk_sha256)));
         if let Ok(bytes) = std::fs::read(&cache) {
-            if let Ok(params) = sb_circuit::SwapParams::from_pk_bytes(&bytes) {
-                if vk_sha256(params.vk()) == sw.vk_sha256 {
-                    return Ok(params);
-                }
+            if let Ok(params) = sb_circuit::SwapParams::from_pk_bytes(&bytes)
+                && vk_sha256(params.vk()) == sw.vk_sha256
+            {
+                return Ok(params);
             }
             eprintln!(
                 "warning: ignoring a corrupt proving-key cache {}",
@@ -1266,12 +1266,12 @@ fn main() -> Result<()> {
         batch_insecure,
     } = &cli.cmd
     {
-        if let Some(f) = family {
-            if f != "paper" {
-                bail!(
-                    "unknown family {f}; this build has: paper (default) and a-halo2 (docs/VARIANT-A.md)"
-                );
-            }
+        if let Some(f) = family
+            && f != "paper"
+        {
+            bail!(
+                "unknown family {f}; this build has: paper (default) and a-halo2 (docs/VARIANT-A.md)"
+            );
         }
         let base = cli
             .profile
