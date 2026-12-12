@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.5)
+# The post-quantum thread: a study before any code (draft v2.6)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -1614,6 +1614,33 @@ it needs none. This is an observation about the verifier, not a
 recommendation: the specification defines a key as carrying both
 roots.
 
+**The same question, asked of wallets (v2.6)** [cited]. A Delving
+Bitcoin topic of 12 December (3583, from a hardware wallet's
+developers) lists what a derivation of SHRINCS keys from a seed
+phrase must face. Three of its points meet this section:
+
+* *"Restoring the key does not restore the state"*: a key restored
+  from a seed signs only statelessly, 5 777 bytes and not 548. For a
+  wallet's spending keys that stands. For a reveal key it does not
+  bite: the rule above leaves no state to restore, because the key
+  has one message and the stateful path is deterministic.
+* *The tree structure is part of the key*: another structure gives
+  another public key. The experiment's derivation did not hash the
+  structure bytes: the same seed under two structures gave two keys,
+  so two commits and two messages, over one-time keys drawn from one
+  secret. That is the reuse the rule exists to exclude, reachable by
+  a wallet restored under another setting. The derivation now hashes
+  the structure; the rule's "constants" must be read to include it.
+* *Key generation costs*: about 292 000 hash compressions for the
+  stateless root, 0.7 s on that device with a SHA peripheral. The
+  rule above pays this for every reveal, since every reveal has its
+  own key; the reference in Python took 3 s here. A publisher on a
+  server does not notice; a hardware signer that publishes would.
+
+The topic's fourth point, no public derivation and so no watch-only
+wallet from one extended key, concerns the vault's and the users'
+keys (rows 4 and 10 of §6.1), not the reveal.
+
 **In the BIP repository** [cited], read after the run:
 
 * *SHRINCS is a pull request there since 10 December*
@@ -2131,9 +2158,16 @@ Machine's copy, arXiv directly):
 * Plonky2 1.1.0 (crates.io), as built in `experiments/plonky2-zk-shrink`.
 * `bitcoin-hashcover/bips` at `4419bc3` (`bip-checkshrincs.md`);
   `bitcoin-hashcover/bitcoin` at `81b42da`; Delving Bitcoin topics
-  3559 and 3567, read 11–12 December 2026.
+  3559 and 3567, read 11–12 December 2026; topic 3583 ("Deriving
+  SHRINCS keys from a BIP39 seed phrase"), read 12 December 2026.
 
 ## 8. Changelog
+
+* **v2.6** (12 December 2026) — §5.1e: a forum topic on deriving
+  SHRINCS keys from a seed phrase, read against the one-message rule:
+  the lost state it warns of does not touch a reveal key, the tree
+  structure must be among the derivation's inputs, and a key
+  generation is paid for every reveal.
 
 * **v2.5** (12 December 2026) — §5.1f: the branch's head `f546324`
   allows elements and pushes of 6 000 bytes in a tapscript with

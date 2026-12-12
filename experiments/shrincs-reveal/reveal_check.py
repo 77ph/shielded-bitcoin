@@ -183,7 +183,9 @@ def main():
         reveal_skel = {**reveal_tx, "vin": [dict(reveal_tx["vin"][0])]}
         reveal_skel["vin"][0]["outpoint"] = bytes(36)       # the commit's txid follows from the key
         binding = sha(bytes([LEAF_MUX, FLAG_SHRINCS, SIGHASH_ALL]) + sha(ser_tx(commit_skel, witness=False))
-                      + sha(ser_tx(reveal_skel, witness=False)) + sha(envelope))
+                      + sha(ser_tx(reveal_skel, witness=False)) + sha(envelope) + sha(bytes(structure)))
+        # The tree structure is bound too: the same seed under two structures would be two
+        # public keys, so two messages, over one-time keys from the same secret.
         seed = b"".join(hmac.new(secret, b"sb/reveal-key/experiment" + bytes([i]) + binding, hashlib.sha256).digest()
                         for i in range(2))[:48]
         t0 = time.perf_counter(); r = S.shrincs_keygen(seed, structure); dt = time.perf_counter() - t0
