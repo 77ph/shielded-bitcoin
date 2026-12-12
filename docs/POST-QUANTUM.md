@@ -1238,8 +1238,9 @@ Against §4.0a's last proofs on Plonky2, at the same blow-up of 256:
 
 * *The port is possible and costs about a third more bytes*: 1.3 ×
   at both levels. The carrier arithmetic of §4.0a moves by that
-  much: a batch of 32 at the Johnson reading goes from about 1 115
-  to about 1 300 vB a transfer, still under variant A's pair.
+  much: 40 KB more in the envelope takes a batch of 32 at the
+  Johnson reading from 1 115 to about 1 430 vB a transfer, still
+  under variant A's pair of 1 509.
 * *The last proof is the expensive one.* Plonky2's last circuit is
   2^12 rows; this library's verifier circuit is a table of 2^15
   Poseidon2 rows 165 columns wide, and at a blow-up of 256 it takes
