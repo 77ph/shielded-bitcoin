@@ -21,7 +21,7 @@
 // field elements of a nullifier, each decomposed canonically.
 #[allow(dead_code)]
 #[path = "transfer.rs"]
-mod transfer;
+pub mod transfer;
 
 use std::time::Instant;
 
@@ -40,7 +40,7 @@ use plonky2::recursion::cyclic_recursion::check_cyclic_proof_verifier_data;
 use plonky2::recursion::dummy_circuit::{cyclic_base_proof, dummy_circuit, dummy_proof};
 use transfer::*;
 
-fn common_for_cycle(bits: usize) -> CommonCircuitData<F, D> {
+pub fn common_for_cycle(bits: usize) -> CommonCircuitData<F, D> {
     let config = CircuitConfig::standard_recursion_config();
     let b = B::new(config.clone());
     let data = b.build::<C>();
@@ -59,13 +59,13 @@ fn common_for_cycle(bits: usize) -> CommonCircuitData<F, D> {
     b.build::<C>().common
 }
 
-fn select_hash(b: &mut B, c: BoolTarget, x: HashOutTarget, y: HashOutTarget) -> HashOutTarget {
+pub fn select_hash(b: &mut B, c: BoolTarget, x: HashOutTarget, y: HashOutTarget) -> HashOutTarget {
     HashOutTarget { elements: core::array::from_fn(|k| b.select(c, x.elements[k], y.elements[k])) }
 }
 
-const NF_DEPTH: usize = 128;
+pub const NF_DEPTH: usize = 128;
 
-fn empties(depth: usize) -> Vec<HashOut<F>> {
+pub fn empties(depth: usize) -> Vec<HashOut<F>> {
     let mut e = vec![HashOut::<F>::ZERO];
     for d in 0..depth {
         let x = e[d];
@@ -75,26 +75,26 @@ fn empties(depth: usize) -> Vec<HashOut<F>> {
 }
 
 // A Merkle tree, natively: only its non-empty nodes.
-struct Tree {
-    depth: usize,
-    levels: Vec<HashMap<u128, HashOut<F>>>,
-    empty: Vec<HashOut<F>>,
+pub struct Tree {
+    pub depth: usize,
+    pub levels: Vec<HashMap<u128, HashOut<F>>>,
+    pub empty: Vec<HashOut<F>>,
 }
 impl Tree {
-    fn new(depth: usize) -> Self {
+    pub fn new(depth: usize) -> Self {
         Tree { depth, levels: (0..=depth).map(|_| HashMap::new()).collect(), empty: empties(depth) }
     }
-    fn node(&self, d: usize, i: u128) -> HashOut<F> {
+    pub fn node(&self, d: usize, i: u128) -> HashOut<F> {
         *self.levels[d].get(&i).unwrap_or(&self.empty[d])
     }
-    fn root(&self) -> HashOut<F> {
+    pub fn root(&self) -> HashOut<F> {
         self.node(self.depth, 0)
     }
-    fn path(&self, key: u128) -> Vec<HashOut<F>> {
+    pub fn path(&self, key: u128) -> Vec<HashOut<F>> {
         (0..self.depth).map(|d| self.node(d, (key >> d) ^ 1)).collect()
     }
     // Writes a leaf and returns the path it had before.
-    fn set(&mut self, key: u128, leaf: HashOut<F>) -> Vec<HashOut<F>> {
+    pub fn set(&mut self, key: u128, leaf: HashOut<F>) -> Vec<HashOut<F>> {
         let path: Vec<HashOut<F>> = (0..self.depth).map(|d| self.node(d, (key >> d) ^ 1)).collect();
         let mut i = key;
         self.levels[0].insert(i, leaf);
@@ -109,7 +109,7 @@ impl Tree {
 
 // The 64 bits of a field element, least significant first, in its one
 // canonical form: the top 32 bits all set leave no room for a low part.
-fn canonical_bits(b: &mut B, x: Target) -> Vec<BoolTarget> {
+pub fn canonical_bits(b: &mut B, x: Target) -> Vec<BoolTarget> {
     let bits = b.split_le(x, 64);
     let mut all = bits[32].target;
     for k in 33..64 {
@@ -123,7 +123,7 @@ fn canonical_bits(b: &mut B, x: Target) -> Vec<BoolTarget> {
 }
 
 // One leaf rewritten: the root with the old leaf and the root with the new one, over the same path.
-fn rewrite(b: &mut B, bits: &[BoolTarget], old_leaf: HashOutTarget, new_leaf: HashOutTarget) -> (HashOutTarget, HashOutTarget, Vec<HashOutTarget>) {
+pub fn rewrite(b: &mut B, bits: &[BoolTarget], old_leaf: HashOutTarget, new_leaf: HashOutTarget) -> (HashOutTarget, HashOutTarget, Vec<HashOutTarget>) {
     let (mut old, mut new) = (old_leaf, new_leaf);
     let mut sibs = Vec::new();
     for bit in bits {
@@ -147,16 +147,16 @@ fn rewrite(b: &mut B, bits: &[BoolTarget], old_leaf: HashOutTarget, new_leaf: Ha
     (old, new, sibs)
 }
 
-fn present() -> HashOut<F> {
+pub fn present() -> HashOut<F> {
     HashOut::<F>::from_vec(vec![F::ONE, F::ZERO, F::ZERO, F::ZERO])
 }
-fn nf_key(sv: &[F], j: usize) -> u128 {
+pub fn nf_key(sv: &[F], j: usize) -> u128 {
     use plonky2::field::types::PrimeField64;
     (sv[4 + 4 * j].to_canonical_u64() as u128) | ((sv[5 + 4 * j].to_canonical_u64() as u128) << 64)
 }
 
 // With `on`, the old root must be `root` and the result is the new root; without, `root` passes through.
-fn apply(b: &mut B, on: BoolTarget, root: HashOutTarget, bits: &[BoolTarget], old_leaf: HashOutTarget, new_leaf: HashOutTarget) -> (HashOutTarget, Vec<HashOutTarget>) {
+pub fn apply(b: &mut B, on: BoolTarget, root: HashOutTarget, bits: &[BoolTarget], old_leaf: HashOutTarget, new_leaf: HashOutTarget) -> (HashOutTarget, Vec<HashOutTarget>) {
     let (old, new, sibs) = rewrite(b, bits, old_leaf, new_leaf);
     for k in 0..4 {
         let d = b.sub(old.elements[k], root.elements[k]);
@@ -166,14 +166,14 @@ fn apply(b: &mut B, on: BoolTarget, root: HashOutTarget, bits: &[BoolTarget], ol
     (select_hash(b, on, new, root), sibs)
 }
 
-struct Owned {
+pub struct Owned {
     sk: HashOut<F>,
     value: u64,
     rho: HashOut<F>,
     index: u64,
 }
 
-fn main() -> Result<()> {
+pub fn main() -> Result<()> {
     let a: Vec<String> = std::env::args().collect();
     let n: usize = a[1].parse()?;
     let steps: usize = a[2].parse()?;
@@ -530,9 +530,9 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-fn hist_len(hist: &Tree) -> u64 {
+pub fn hist_len(hist: &Tree) -> u64 {
     hist.levels[0].len() as u64
 }
-fn clone_tree(t: &Tree) -> Tree {
+pub fn clone_tree(t: &Tree) -> Tree {
     Tree { depth: t.depth, levels: t.levels.clone(), empty: t.empty.clone() }
 }

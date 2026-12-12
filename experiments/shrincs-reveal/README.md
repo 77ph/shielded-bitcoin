@@ -72,3 +72,6 @@ a batch of transfers with its proof, `experiments/plonky2-zk-shrink`,
 `--chunk <bytes>` sets the size of the envelope's pushes (520 by
 default; 6 000 is allowed by the branch from `f546324` on, 6 001 is
 refused).
+
+`--envelope-file` may be given several times: one commit and reveal a
+file, in that order, in one chain of blocks.

@@ -109,9 +109,10 @@ def main():
         # An envelope from a file (for example a batch of transfers with its proof,
         # experiments/plonky2-zk-shrink --bin envelope); what the block gives back is
         # written beside it as <file>.mined for the envelope's own checker.
-        env_file = sys.argv[sys.argv.index("--envelope-file") + 1] if "--envelope-file" in sys.argv else None
-        if env_file:
-            cases = [("the envelope file (%s), stateful" % os.path.basename(env_file), open(env_file, "rb").read(), 0)]
+        # The option may be given several times: one commit and reveal a file, in that order.
+        env_files = [sys.argv[i + 1] for i, x in enumerate(sys.argv) if x == "--envelope-file"]
+        if env_files:
+            cases = [("the envelope file (%s), stateful" % os.path.basename(x), open(x, "rb").read(), 0) for x in env_files]
         out["cases"] = []
         for name, env, ctr in cases:
             # The commit, funded by the wallet with a placeholder program, so that
@@ -210,8 +211,8 @@ def main():
                 back_env += w[o:o + l]; o += l
             c["envelope_read_back"] = back_env == env
             assert c["envelope_read_back"]
-            if env_file:
-                open(env_file + ".mined", "wb").write(back_env)
+            if env_files:
+                open(env_files[len(out["cases"])] + ".mined", "wb").write(back_env)
             out["cases"].append(c)
     finally:
         cli("stop", wallet=False, ok=False)

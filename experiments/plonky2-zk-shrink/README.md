@@ -23,6 +23,15 @@ and the nullifier set:
 cargo +nightly run --release --bin chain -- 8 3 8 26 16 14   # 2 transfers a step: cycle_bits 13
 ```
 
+The pool as two programs that share only bytes (§4.0d): a maker of
+envelopes and a follower with no secret, which also reads
+`step-<s>.env.mined` when a carrier left one:
+
+```sh
+cargo +nightly run --release --bin pool -- make 2 3 8 26 16 dir
+cargo +nightly run --release --bin pool -- follow 2 8 26 16 13 dir
+```
+
 A batch as bytes (§5.1g), for a Bitcoin transaction to carry, and its
 checker, which needs no key file:
 

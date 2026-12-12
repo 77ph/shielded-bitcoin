@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.6)
+# The post-quantum thread: a study before any code (draft v2.7)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -982,6 +982,68 @@ of this family; note encryption is not in this experiment.
 against the sum burned); block heights and the steps' binding to
 them; the batch as bytes in a Bitcoin transaction. The last is the
 next experiment: this envelope in a reveal under §5.1f's output.
+
+### 4.0d Maker, blocks, follower: the pool built from what a block gives back (v2.7) [measured]
+
+§4.0c ran in one process, §5.1g carried a batch that no chain
+applied. Here the pool is two programs that share only bytes
+(`src/bin/pool.rs`), with a Bitcoin node between them.
+
+* **`pool make`**, a wallet and an aggregator: one envelope a step,
+  holding the step's mints, the transfers' statements and one proof
+  for the batch at 120 bits by the Johnson reading. It proves no
+  step.
+* **The carrier** (§5.1f's node at `f546324` with the local relay
+  patch, two nodes): each envelope in a reveal that spends a P2MR
+  output with a SHRINCS signature, pushed in pieces of 6 000 bytes.
+* **`pool follow`**, with no secret and no key file: it rebuilds the
+  circuits, reads each envelope out of its block, checks it, proves a
+  step for it, and makes the client's proof.
+
+The run of 12 December, three steps of two transfers:
+
+| Envelope | Bytes | Made in | Reveal | Follower's check | Step proved in |
+|---|---|---|---|---|---|
+| 1: 4 mints | 295 | — | 310 vB | < 1 ms | 12.2 s |
+| 2: 4 mints, 2 transfers | 127 243 | 68 s | 32 063 vB | 12 ms | 4.7 s |
+| 3: 4 mints, 2 transfers | 126 763 | 68 s | 31 943 vB | 11 ms | 4.9 s |
+
+Each reveal was accepted, reached the second node, was mined and read
+back byte for byte. The follower's state after the third envelope is
+the maker's: the same log digest, note root, nullifier root, history
+root, 20 notes, 3 steps. The client's proof: 125 122 bytes, verified
+in 10 ms, carrying that state.
+
+**What the follower does not apply**, each tried on the last
+envelope:
+
+* the same envelope again: "a nullifier already in the set";
+* one bit of an output commitment changed: "the proof is for other
+  statements";
+* one bit of the proof changed: skipped, and here the library, not
+  the proof system, spoke first. Plonky2 1.1.0 **panics** on that
+  input (`get_challenges.rs`, a missing map entry) where it should
+  return an error. The follower catches the panic and counts the
+  envelope invalid. A follower without that guard is stopped by one
+  malformed transaction: a parser for a consensus-adjacent role must
+  be total, and this one is not.
+* a step forced on the replayed envelope, past the follower's own
+  check: no proof.
+
+**Two things the join taught.** The batch's proof needs the Merkle
+cap of the step's own configuration (16 hashes, not 1): the
+conditional verifier selects between it and a dummy, and their caps
+must have one size. The envelope grew by about 3 KB for it. And the
+step with a batch at these parameters is 15 069 gates of 16 384: the
+cycle sized for §4.0c's step still holds it, with 8 % to spare.
+
+**What it is not.** A batch of two is a demonstration, not a price:
+16 114 vB a transfer here, against 3 932 at eight (§5.1g) and
+745–1 115 at thirty-two (§4.0a). The follower reads files a script
+took out of blocks, not the node's own interface; it follows no
+reorganisation; an invalid envelope costs it a check of 12 ms, and
+whoever publishes one pays the reveal's fee for nothing, which is
+the only rate limit here. Regtest, patched relay.
 
 ### 4.1 What C adds, as analysis
 
@@ -2069,7 +2131,7 @@ version of the study that moves a row says so in the changelog.
 | 4 | How does the vault's key keep its state, one key signing every payout? | open | §5.1d |
 | 5 | Does variant B have a carrier? | **yes under P2MR with OP_CHECKSHRINCS**: a 123.5 KB batch envelope relayed and mined on regtest; no under a script limit of 10 000 bytes, where a reveal over several inputs is not designed | §5.1g, §5.1d |
 | 6 | Is there a hash-based zero-knowledge proof within the footprint gate? | not one per transfer (69 KB at best); **yes for a batch of two or more under one recursive proof**, 2.4–15 KB per transfer measured | §4.0, §4.0a |
-| 7 | What does one replay step cost in a hash-based system? | **a pool runs end to end**: mints, transfers spending the chain's own notes, anchors against a root history, note tree and nullifier set; 4–10 s a step, a 125 KB client proof verified in 6 ms; burns, backing and heights not yet inside | §4.0b, §4.0c |
+| 7 | What does one replay step cost in a hash-based system? | **a pool runs end to end, through blocks**: a maker writes envelopes, a node carries them under P2MR and SHRINCS, a follower with no secret builds the steps from what the blocks give back and ends in the maker's state; 4–10 s a step, a 125 KB client proof; burns, backing and heights not yet inside | §4.0b–§4.0d |
 | 8 | Can today's notes be claimed after a change of proof system? | analysed: yes in both families, the swap's locked notes excepted | §1.2 |
 | 9 | What replaces note encryption and addresses on 255-bit curves? | analysed as sizes, not designed | §4.1 |
 | 10 | The swap's hash-locked legs and the fee vault's authorisation keys under another signature scheme | not analysed | — |
@@ -2162,6 +2224,12 @@ Machine's copy, arXiv directly):
   SHRINCS keys from a BIP39 seed phrase"), read 12 December 2026.
 
 ## 8. Changelog
+
+* **v2.7** (12 December 2026) — §4.0d: maker, blocks, follower. The
+  pool as two programs sharing only bytes; three envelopes carried in
+  SHRINCS-signed reveals, mined, read back; the follower ends in the
+  maker's state; a replay and two tampered envelopes are skipped.
+  Plonky2 1.1.0 panics on a proof with one bit changed.
 
 * **v2.6** (12 December 2026) — §5.1e: a forum topic on deriving
   SHRINCS keys from a seed phrase, read against the one-message rule:
