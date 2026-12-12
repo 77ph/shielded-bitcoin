@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.11)
+# The post-quantum thread: a study before any code (draft v2.12)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -1089,6 +1089,24 @@ changed; its burn raised by one unit; its burn sent elsewhere;
 another aggregator's key in place of its own; a bit of its proof
 changed (the library's panic of §4.0d, caught). A step forced on the
 replay has no proof.
+
+**At eight transfers a step (v2.12)**, the same run through blocks:
+
+| | |
+|---|---|
+| envelopes | 1 159 bytes (16 mints), 128 219 and 130 459 bytes (16 mints, 8 transfers), made in 103–105 s |
+| reveals | 526, 32 307 and 32 867 vB, each mined and read back |
+| step circuit | 24 235 gates, in the cycle sized for 2^15 rows; steps proved in 25.8, 10.3 and 9.0 s |
+| state | the follower's equals the maker's: 82 notes, minted 800 000, burned 7 000 |
+| client's proof | 124 986 bytes, 6 ms |
+| skipped | the same seven variants; a step forced on the replay has no proof |
+
+A transfer costs 4 059–4 129 vB here, commit and reveal together,
+against §5.1g's 3 932 for a bare batch of eight: the full step's
+additions (burn openings, the aggregator's key, a wider Merkle cap)
+and sixteen mints that are this run's scaffolding cost 3–5 %. The
+envelope grew by 2 KB from two transfers to eight; the client's
+proof did not grow.
 
 **What is still outside.** That a mint has a deposit and a burn a
 payout: the vault's rule reads the log, and nothing here runs it.
@@ -2420,6 +2438,10 @@ Machine's copy, arXiv directly):
   SHRINCS keys from a BIP39 seed phrase"), read 12 December 2026.
 
 ## 8. Changelog
+
+* **v2.12** (12 December 2026) — §4.0e: the full step at eight
+  transfers through blocks: 128–130 KB envelopes, 4 059–4 129 vB a
+  transfer, steps in 9–10 s, the same client proof of 125 KB.
 
 * **v2.11** (12 December 2026) — §4.0f: the argument for zero
   knowledge in the transfer's proof only, written out: post-processing
