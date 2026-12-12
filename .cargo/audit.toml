@@ -1,0 +1,19 @@
+# cargo audit (CI's `audit` job): the lock file against the RustSec advisories.
+[advisories]
+ignore = [
+    # tracing-subscriber 0.2.25, through ark-relations 0.5.1 (no release on 0.3): the advisory is
+    # about the `fmt` layer writing ANSI escapes from logged input. That layer is not compiled here:
+    # ark-relations takes the crate with default features off, and its lock entry depends on
+    # tracing-core alone. Drop this line when arkworks moves to tracing-subscriber 0.3.
+    "RUSTSEC-2025-0055",
+    # time 0.3.45, through rcgen: the advisory is about parsing with the RFC 2822 format. Only
+    # time's `std` and `alloc` features are enabled here, not `parsing`, so that code is not
+    # compiled. The fixed 0.3.47 needs Rust 1.88, above the workspace's rust-version (1.85).
+    "RUSTSEC-2026-0009",
+    # ctutils 0.4.2, through digest 0.11's `mac` feature: the advisory is about branches in its
+    # constant-time comparison. Here only `verify_slice` reaches it, called by the Postgres
+    # client's SCRAM login (postgres-protocol 0.6.12, src/authentication/sasl.rs) to compare the
+    # server's signature once per connection: a value the server knows, and which the client's
+    # nonce changes on every connection. The fixed 0.4.4 needs Rust 1.87, above 1.85.
+    "RUSTSEC-2026-0385",
+]
