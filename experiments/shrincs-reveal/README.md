@@ -42,7 +42,8 @@ about an optimised implementation.
 
 `regtest_hashcover.py` has a node accept the pair: a regtest of the
 Bitcoin Core branch that implements P2MR with `OP_CHECKSHRINCS`
-(`github.com/bitcoin-hashcover/bitcoin` at `81b42da`, built with
+(`github.com/bitcoin-hashcover/bitcoin` at `81b42da`, and again at
+`6c4ad6b` after the branch was rewritten on 12 December; built with
 `cmake -B build -DBUILD_GUI=OFF -DBUILD_TESTS=OFF -DENABLE_IPC=OFF`
 and the targets `bitcoind bitcoin-cli`).
 
