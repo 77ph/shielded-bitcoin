@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.13)
+# The post-quantum thread: a study before any code (draft v2.14)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -1194,6 +1194,69 @@ stronger. Three things it does not cover:
   more than the public has, and a flaw in the transfer proof's
   blinding would be visible to the aggregator first.
 
+### 4.0g A maintained system, first measurement: Plonky3's recursion (v2.14) [measured]
+
+Everything from §4.0a on runs on Plonky2 1.1.0, archived since July
+2025, which also panics on a malformed proof (§4.0d). The system
+its authors moved to has a recursion library:
+`Plonky3/Plonky3-recursion` (at `3a69ba6`, 17 October 2026; "under
+active development and hasn't been audited yet"). It offers what
+the pool uses: a recursive verifier for its own proofs, N-to-1
+aggregation, a zero-knowledge mode, and a circuit builder with
+Poseidon2. This section measures its own aggregation example, not
+the pool: what one aggregation proof weighs and costs at parameters
+comparable to §4.0a's.
+
+Built on the project's server with stable Rust; `recursive_aggregation`,
+KoalaBear (31 bits, quartic extension), two proofs into one, two
+threads. Its `--security-level` is by its own description
+"(conjectured)", a target per error term.
+
+| Target | Blow-up | Aggregation proof | Proved in | Verified in |
+|---|---|---|---|---|
+| 124 | 4 (the default) | 240–249 KB | — | 14 ms |
+| 124 | 16 | 139–148 KB | 21 s | 7–8 ms |
+| 124 | 64 | 107–115 KB | 84 s | 7–9 ms |
+| 124 | 256 | 88.7 KB | 542 s | 4 ms |
+| 240 | 64 | 217–232 KB | 242 s | 11–17 ms |
+| 240 | 256 | 165.6 KB | 571 s | 8–12 ms |
+| 124, zero knowledge | 4 | 344–346 KB | 33 s | 15–27 ms |
+| 124, zero knowledge | 64 | 152–157 KB | 274 s | 7–12 ms |
+
+Goldilocks at the defaults: 298–323 KB, 13 s, 11 ms. At a blow-up
+of 256 the second level of the tree was killed at the container's
+20 GB in both runs; the sizes in those rows are the first level's.
+
+Against §4.0a's last proofs on Plonky2, at the same blow-up of 256:
+
+| Reading | Plonky2 1.1.0 | Plonky3 recursion |
+|---|---|---|
+| ≈ 120–124 bits conjectured | 68.9–69.1 KB, ≈ 30 s | 88.7 KB, 542 s |
+| ≈ 224–240 conjectured (120 by the Johnson reading) | 123.7–125.4 KB, ≈ 30 s | 165.6 KB, 571 s |
+
+**Reading.**
+
+* *The port is possible and costs about a third more bytes*: 1.3 ×
+  at both levels. The carrier arithmetic of §4.0a moves by that
+  much: a batch of 32 at the Johnson reading goes from about 1 115
+  to about 1 300 vB a transfer, still under variant A's pair.
+* *The last proof is the expensive one.* Plonky2's last circuit is
+  2^12 rows; this library's verifier circuit is a table of 2^15
+  Poseidon2 rows 165 columns wide, and at a blow-up of 256 it takes
+  nine minutes and more than 20 GB for two threads. The shape of a
+  port is therefore not "the same, re-typed": the high-rate proof
+  should be made once, over the smallest circuit that can be had,
+  and that circuit here is larger.
+* *The numbers are not a like-for-like security statement.* Both
+  columns are query-phase targets under a conjecture that has been
+  refuted near capacity (§4.0a). KoalaBear's quartic extension is
+  124 bits wide, so a target of 240 for the queries does not make
+  the whole proof a 240-bit one; the library also offers a quintic
+  extension, not run here.
+* *Not done:* the transfer relation and the step in this library's
+  builder; its zero-knowledge mode around the transfer; the proof's
+  parser against malformed input.
+
 ### 4.1 What C adds, as analysis
 
 * Note encryption: ML-KEM-768 (FIPS 203) has 1 184-byte encapsulation
@@ -2360,7 +2423,7 @@ version of the study that moves a row says so in the changelog.
 | 13 | Who aggregates, how it is paid, and what a batch's anchor is | **a first answer runs**: the fees as one note to a key the batch's proof binds; ordering between aggregators and the note's spending not shown | §4.0e |
 | 14 | Is "zero knowledge only in the inner proof" sound as a composition? | written out: a post-processing argument that holds in an oracle model where proofs can speak about the oracle, and by the usual instantiation heuristic outside it; the transfer proof's own zero knowledge is the library's claim | §4.0f |
 | 15 | The hash-only transfer relation: review, note encryption, addresses | an experiment's relation, unreviewed | §4.0a |
-| 16 | The same batch in a maintained system (Plonky3 recursion) and at a stated full soundness | not started | §4.0a |
+| 16 | The same batch in a maintained system (Plonky3 recursion) and at a stated full soundness | first measurement: Plonky3's recursion library builds and aggregates; its last proof is 1.3 × Plonky2's in bytes and far heavier to make; the pool is not ported | §4.0g |
 | 12 | A test network of Bitcoin's own with the output type | no public one; a regtest of a Core branch is run here | §5.1f |
 
 ## 7. Sources
@@ -2441,6 +2504,9 @@ Machine's copy, arXiv directly):
 * [CCS22] Chen, Chiesa, Spooner, "On Succinct Non-Interactive
   Arguments in Relativized Worlds", IACR ePrint 2022/383, through its
   abstract.
+* `Plonky3/Plonky3-recursion` at `3a69ba6` (17 October 2026), its
+  readme and its `recursive_aggregation` example, built and run 12
+  December 2026.
 * Plonky2 1.1.0 (crates.io), as built in `experiments/plonky2-zk-shrink`.
 * `bitcoin-hashcover/bips` at `4419bc3` (`bip-checkshrincs.md`);
   `bitcoin-hashcover/bitcoin` at `81b42da`; Delving Bitcoin topics
@@ -2448,6 +2514,11 @@ Machine's copy, arXiv directly):
   SHRINCS keys from a BIP39 seed phrase"), read 12 December 2026.
 
 ## 8. Changelog
+
+* **v2.14** (12 December 2026) — §4.0g: Plonky3's recursion library
+  built and its aggregation example measured at blow-ups of 4 to 256
+  and two security targets: 88.7 and 165.6 KB where Plonky2 gave 69
+  and 125, at nine minutes and over 20 GB for the last proof.
 
 * **v2.13** (12 December 2026) — §5.1f: the consensus results
   repeated on a node built from `f546324` with no local change.
