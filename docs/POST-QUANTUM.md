@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.9)
+# The post-quantum thread: a study before any code (draft v2.10)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -1121,6 +1121,54 @@ the follower's, with the same constraints in the step behind them.
   by fresh keys, as Tachyon buys it by out-of-band delivery.
 * The boundary stays Bitcoin's (§5).
 
+### 4.1a What post-quantum note encryption does to the batch (v2.10) [computed]
+
+§4.0a's table carried today's 508-byte body per transfer. The same
+arithmetic with ML-KEM-768 ciphertexts (FIPS 203, 1 088 bytes) in
+place of the two 32-byte ephemeral keys: a body of 2 620 bytes, 528
+vB more per transfer, which no batch divides.
+
+| Batch, security | Today's body | Two KEM ciphertexts | One KEM ciphertext |
+|---|---|---|---|
+| 8, Johnson | 4 026 vB | 4 554 vB | 4 290 vB |
+| 32, conjectured | 745 vB | 1 273 vB | 1 009 vB |
+| 32, Johnson | 1 115 vB | 1 643 vB | 1 379 vB |
+| 64, Johnson (estimated) | 671 vB | 1 199 vB | 935 vB |
+| 100, Johnson (estimated) | 493 vB | 1 021 vB | 757 vB |
+
+Per transfer, for the one envelope; rows 64 and 100 take a proof of
+125.4 KB as constant, which §4.0a's runs support to within 2 %.
+Variant A's pair today is 1 509 vB, with curves throughout.
+
+What follows:
+
+* **The ciphertexts become the bill.** At 32 transfers they are
+  69 KB against a proof of 125 KB; from about 58 transfers on they
+  are the larger part. Batching answers the proof and does nothing
+  for them: the floor is 705 vB a transfer however large the batch,
+  1.6 × today's 447.
+* **The batch has a ceiling.** A standard transaction is at most
+  100 000 vB. With two ciphertexts a transfer that is reached at
+  about 97 transfers; with today's body, at about 380.
+* **Full post-quantum privacy still passes the gate, and at 32
+  transfers costs about what variant A costs now** (1 643 against
+  1 509 vB at the Johnson reading; 1 273 at the conjectured one).
+* **An output to oneself needs no encapsulation.** A wallet can
+  encrypt its change under a key it derives from its own secret. If
+  every transfer has the shape "one ciphertext to a recipient, one
+  output to self", the body is 1 564 bytes and the third column
+  applies. The price is a fixed shape: a transfer to two outside
+  recipients becomes two transfers, and the shape must be uniform or
+  the length says which output is the change.
+* ML-KEM-512 (768-byte ciphertexts) would give 1 483 vB at 32,
+  Johnson; the study's level elsewhere is the 768 parameter set, and
+  §5.3's lattice result argues against going lower.
+
+Not computed here: whether the encapsulation can be bound to the
+note in the relation (§4.1's open point), and what a hybrid with the
+curve costs (one more 32-byte key per ciphertext: nothing at this
+scale).
+
 ## 5. Question 3: aiming at a post-quantum Bitcoin
 
 ### 5.1 The taxonomy, as of 30 October 2026 [cited]
@@ -2201,7 +2249,7 @@ version of the study that moves a row says so in the changelog.
 | 6 | Is there a hash-based zero-knowledge proof within the footprint gate? | not one per transfer (69 KB at best); **yes for a batch of two or more under one recursive proof**, 2.4–15 KB per transfer measured | §4.0, §4.0a |
 | 7 | What does one replay step cost in a hash-based system? | **a pool runs end to end, through blocks**: a maker writes envelopes, a node carries them under P2MR and SHRINCS, a follower with no secret builds the steps from what the blocks give back and ends in the maker's state; 4–10 s a step, a 125 KB client proof; with burns, the sums minted and burned, heights and the aggregator's fee note inside the step; the vault's rule over the log is not run | §4.0b–§4.0e |
 | 8 | Can today's notes be claimed after a change of proof system? | analysed: yes in both families, the swap's locked notes excepted | §1.2 |
-| 9 | What replaces note encryption and addresses on 255-bit curves? | analysed as sizes, not designed | §4.1 |
+| 9 | What replaces note encryption and addresses on 255-bit curves? | analysed as sizes, and priced in the batch: 1 643 vB a transfer at 32 with ML-KEM-768, a floor of 705; not designed | §4.1, §4.1a |
 | 10 | The swap's hash-locked legs and the fee vault's authorisation keys under another signature scheme | not analysed | — |
 | 11 | The commit's key path rests on secp256k1 | noted; an output type without a key path removes it | §5.1d |
 | 13 | Who aggregates, how it is paid, and what a batch's anchor is | **a first answer runs**: the fees as one note to a key the batch's proof binds; ordering between aggregators and the note's spending not shown | §4.0e |
@@ -2292,6 +2340,12 @@ Machine's copy, arXiv directly):
   SHRINCS keys from a BIP39 seed phrase"), read 12 December 2026.
 
 ## 8. Changelog
+
+* **v2.10** (12 December 2026) — §4.1a: the batch's cost with ML-KEM
+  ciphertexts in the body. They become the larger part from about 58
+  transfers, set a floor of 705 vB a transfer and a ceiling of about
+  97 transfers a standard transaction; at 32 the whole costs about
+  what variant A costs now.
 
 * **v2.9** (12 December 2026) — §5.1f: the carrier's leaves exercise
   the three- and five-byte forms of the script length in a P2MR leaf
