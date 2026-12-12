@@ -162,3 +162,16 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_ENABLE_COMMENTS: "false"
           GITLEAKS_ENABLE_UPLOAD_ARTIFACT: "false"
+
+  # The lock file against the RustSec advisories, and no yanked version in it
+  # (.cargo/audit.toml lists the one advisory ignored, and why). Weekly too: a
+  # pull request's diff does not show an advisory published later on a version
+  # it did not change.
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+      - run: cargo audit --deny yanked
