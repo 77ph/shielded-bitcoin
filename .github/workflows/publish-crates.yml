@@ -1,0 +1,147 @@
+name: publish-crates
+# shielded-bitcoin's crates on crates.io (`scripts/publish-crates.sh --list`), published from a
+# release's tag by this run's own identity (crates.io's "trusted publishing"): no token is stored,
+# in the repository or on a machine. A crate's first upload is by hand (docs/RELEASES.md,
+# "Publishing"); that way stays possible for every release.
+#
+# By hand only. `check` runs for every start: the inputs, the tag against the commit the
+# release's notes name, and the publishing script's own check from the tagged commit, which
+# uploads nothing. `publish` runs only with `publish: true`, after `check`, and waits for an
+# approval: the environment `crates-io` has to exist BEFORE this workflow is first run with
+# `publish: true`, since GitHub creates a missing environment with no rule at all. Its rules:
+# required reviewers who cannot approve their own run, and deployment branches limited to main,
+# so that a run started from another branch, with that branch's copy of this file, cannot reach
+# the job that holds the identity.
+#
+# crates.io gives this run a token for 30 minutes, and only for the crates whose settings name
+# this repository, this workflow's file name and that environment ("Trusted Publishing" in each
+# crate's settings; the owner's step, once a crate exists). The action that asks for the token
+# revokes it when the job ends. The token is in the environment of the upload step alone, and
+# that step builds nothing: `cargo publish` builds a crate to verify it, which runs the build
+# scripts of every locked dependency, so the crates are packaged and verified in a step before,
+# without the token, and uploaded with --no-verify.
+#
+# What is published is the tagged commit as its own script packages it: the workflow comes from
+# main, the sources and scripts/publish-crates.sh from the tag.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "The release's number, without the v (for example 0.1.0-pre.2)"
+        required: true
+      commit:
+        description: "The commit the tag is on, all 40 characters, as the release's notes name it"
+        required: true
+      publish:
+        description: "Upload after the check (leave unticked to run the check alone)"
+        type: boolean
+        default: false
+      exclude:
+        description: "After an upload that stopped partway: the crates already published, separated by spaces"
+        required: false
+        default: ""
+permissions:
+  contents: read
+concurrency:
+  group: publish-crates
+  cancel-in-progress: false
+env:
+  TOOLCHAIN: "1.95.0"
+  VERSION: ${{ inputs.version }}
+  COMMIT: ${{ inputs.commit }}
+  EXCLUDE: ${{ inputs.exclude }}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # Refused here, before anything is built: a number, a commit or a crate's name of the
+      # wrong shape, a tag that is not on the commit given, and a release whose notes on main
+      # do not name that commit (the notes come with the release's pull request, whose merge
+      # is the agreement to the tag).
+      - name: the inputs, the tag and the release's notes
+        run: |
+          set -euo pipefail
+          # the whole value, not a line of it
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-pre\.[0-9]+)?$ ]] || { echo "not a release number: $VERSION"; exit 1; }
+          [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "not a full commit: $COMMIT"; exit 1; }
+          for c in $EXCLUDE; do
+            [[ "$c" =~ ^shbtc(-[a-z0-9]+)*$ ]] || { echo "not a crate's name: $c"; exit 1; }
+          done
+          git fetch --quiet origin "refs/tags/v$VERSION:refs/tags/v$VERSION"
+          on="$(git rev-parse "v$VERSION^{commit}")"
+          [ "$on" = "$COMMIT" ] || { echo "the tag v$VERSION is on $on, not on $COMMIT"; exit 1; }
+          notes="docs/releases/v$VERSION.md"
+          [ -f "$notes" ] || { echo "$notes is not on this branch: the release's pull request is not merged"; exit 1; }
+          # The tag above is the test of which commit this is. The notes naming it is the
+          # agreement to the tag: they came with the release's pull request.
+          grep -Fq "$COMMIT" "$notes" || { echo "$notes does not name $COMMIT: no agreed release of it"; exit 1; }
+          echo "v$VERSION is on $COMMIT, and $notes, the agreement to the tag, names it"
+      - name: the tagged commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.commit }}
+          path: release
+          persist-credentials: false
+      - name: the publishing script's check, from the tagged commit
+        working-directory: release
+        run: |
+          set -euo pipefail
+          names="$(scripts/publish-crates.sh --list)"
+          for c in $EXCLUDE; do
+            grep -qx -- "$c" <<<"$names" || { echo "not one of the release's crates: $c"; exit 1; }
+          done
+          rustup toolchain install "$TOOLCHAIN" --profile minimal
+          args=""; for c in $EXCLUDE; do args="$args --exclude $c"; done
+          # shellcheck disable=SC2086 # one --exclude per crate
+          CARGO="cargo +$TOOLCHAIN" scripts/publish-crates.sh "" $args
+
+  publish:
+    if: inputs.publish
+    needs: check
+    runs-on: ubuntu-latest
+    environment: crates-io
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: the tagged commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - name: the toolchain
+        run: rustup toolchain install "$TOOLCHAIN" --profile minimal
+      # No token yet: this step builds the crates and, with them, runs the build scripts of
+      # every dependency in the lock file.
+      - name: package and verify, with no token
+        run: |
+          set -euo pipefail
+          [ "$(git rev-parse HEAD)" = "$COMMIT" ] || { echo "this checkout is not $COMMIT"; exit 1; }
+          args=""; for c in $EXCLUDE; do args="$args --exclude $c"; done
+          # shellcheck disable=SC2086 # one --exclude per crate
+          CARGO="cargo +$TOOLCHAIN" scripts/publish-crates.sh "" $args
+      # Right before the upload: the token lives 30 minutes.
+      - name: a token from crates.io for this run
+        id: auth
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+      # The one step that holds the token. It assembles the same copies from the same commit
+      # and uploads them without building anything.
+      - name: upload
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: |
+          set -euo pipefail
+          [ "$(git rev-parse HEAD)" = "$COMMIT" ] || { echo "this checkout is not $COMMIT"; exit 1; }
+          args=""; for c in $EXCLUDE; do args="$args --exclude $c"; done
+          # shellcheck disable=SC2086 # one --exclude per crate
+          CARGO="cargo +$TOOLCHAIN" scripts/publish-crates.sh --publish --no-verify $args
+      - name: what crates.io serves now
+        run: |
+          set -euo pipefail
+          for c in $(scripts/publish-crates.sh --list); do
+            curl --fail --silent --show-error --user-agent "shielded-bitcoin release workflow" "https://crates.io/api/v1/crates/$c/$VERSION" \
+              | python3 -c "import json,sys; v=json.load(sys.stdin)['version']; print(v['crate'], v['num'], v['checksum'])"
+          done
