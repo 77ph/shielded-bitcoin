@@ -204,6 +204,55 @@ pub fn witness(t: &Targets, seed: u64, tamper: bool) -> Result<PartialWitness<F>
     Ok(pw)
 }
 
+// A spend of real notes: each input with its path under the anchor.
+pub struct Spend {
+    pub sk: HashOut<F>,
+    pub value: u64,
+    pub rho: HashOut<F>,
+    pub siblings: Vec<HashOut<F>>,
+    pub index: u64,
+}
+pub fn nullifier(sk: &HashOut<F>, rho: &HashOut<F>) -> HashOut<F> {
+    h(&cat(3, &[&sk.elements, &rho.elements]))
+}
+pub fn public_key(sk: &HashOut<F>) -> HashOut<F> {
+    h(&cat(1, &[&sk.elements]))
+}
+pub fn note_commitment(value: u64, pk: &HashOut<F>, rho: &HashOut<F>) -> HashOut<F> {
+    h(&cat(2, &[&[f(value)], &pk.elements, &rho.elements]))
+}
+pub fn output_rho(nf1: &HashOut<F>, nf2: &HashOut<F>, j: u64) -> HashOut<F> {
+    h(&cat(4, &[&nf1.elements, &nf2.elements, &[f(j)]]))
+}
+pub fn witness_for(
+    t: &Targets,
+    anchor: HashOut<F>,
+    ins: &[Spend; 2],
+    outs: &[(u64, HashOut<F>); 2],
+    fee: u64,
+    body: HashOut<F>,
+) -> Result<PartialWitness<F>> {
+    let mut pw = PartialWitness::new();
+    pw.set_hash_target(t.anchor, anchor)?;
+    pw.set_target(t.fee, f(fee))?;
+    pw.set_hash_target(t.body, body)?;
+    for i in 0..2 {
+        let n = &ins[i];
+        pw.set_hash_target(t.ins[i].sk, n.sk)?;
+        pw.set_target(t.ins[i].value, f(n.value))?;
+        pw.set_hash_target(t.ins[i].rho, n.rho)?;
+        for d in 0..DEPTH {
+            pw.set_hash_target(t.ins[i].siblings[d], n.siblings[d])?;
+            pw.set_bool_target(t.ins[i].bits[d], (n.index >> d) & 1 == 1)?;
+        }
+    }
+    for j in 0..2 {
+        pw.set_target(t.outs[j].value, f(outs[j].0))?;
+        pw.set_hash_target(t.outs[j].pk, outs[j].1)?;
+    }
+    Ok(pw)
+}
+
 pub fn sizes(tag: &str, data: &Data, proof: &Proof, secs: f64) -> Result<usize> {
     let raw = proof.to_bytes().len();
     let cb = proof

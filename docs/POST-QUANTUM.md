@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.1)
+# The post-quantum thread: a study before any code (draft v2.2)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -937,6 +937,51 @@ in a hash-based system, is now a running chain with a state. Its cost
 is small enough that the prover is no longer the obstacle; the open
 questions are the security level one may state for it (§4.0a) and the
 parts of replay not yet inside.
+
+### 4.0c The chain end to end: mints, and transfers that spend its own notes (v2.2) [measured]
+
+§4.0b's transfers anchored to a toy tree of their own, so its chain
+measured a cost. This version is a pool: the same file
+(`src/bin/chain.rs`), rewritten.
+
+**The step now applies**, after verifying the previous step:
+
+* *mints*: a value, an owner's key and a `rho`, all public and all in
+  the log; the commitment is computed inside the step and appended.
+  That a mint is backed by a payment on Bitcoin stays outside the
+  proof, as in the paper: it is the enumerator's word;
+* *a batch of transfers*, when the step has one: every anchor must be
+  a leaf of the history of roots; every output commitment is
+  appended; every nullifier is inserted and must be absent;
+* *the new note root*, appended to the history (a tree of the note
+  roots after each step).
+
+**The run.** Step 1 mints. Each later step's transfers spend the
+notes the step before created (its mints, then its outputs), with
+their real paths under the root that step left, by keys the wallet
+of the experiment derives.
+
+| Transfers a step | Step circuit | Minting step | A step with a batch | Batch prepared in | Client's proof | Client verifies in |
+|---|---|---|---|---|---|---|
+| 2 | 2^14 rows | 4.7 s | 4.2–5.0 s | 25–31 s | 126 082 B | 6 ms |
+| 8 | 2^15 | 10.5 s | 8.7–10.0 s | 86–88 s | 125 282 B | 6 ms |
+
+Three steps each, two threads, 120 bits by the Johnson reading (224
+conjectured). In both runs two further steps have no proof: one that
+spends again the notes the last step spent (valid transfers, the
+nullifiers already in the set), and one whose anchor is opened at the
+wrong place in the history.
+
+**What a client learns from 125 KB.** The log digest, the note root,
+the nullifier root, the history root, the note count and the step
+count, and that they follow from the empty state by valid steps. To
+find its own notes it still needs the envelopes, as in every design
+of this family; note encryption is not in this experiment.
+
+**Not inside yet:** burns and the backing rule (the sum minted
+against the sum burned); block heights and the steps' binding to
+them; the batch as bytes in a Bitcoin transaction. The last is the
+next experiment: this envelope in a reveal under §5.1f's output.
 
 ### 4.1 What C adds, as analysis
 
@@ -1919,7 +1964,7 @@ version of the study that moves a row says so in the changelog.
 | 4 | How does the vault's key keep its state, one key signing every payout? | open | §5.1d |
 | 5 | Does variant B have a carrier if scripts are limited to 10 000 bytes? | open; a reveal over several inputs is not designed | §5.1d |
 | 6 | Is there a hash-based zero-knowledge proof within the footprint gate? | not one per transfer (69 KB at best); **yes for a batch of two or more under one recursive proof**, 2.4–15 KB per transfer measured | §4.0, §4.0a |
-| 7 | What does one replay step cost in a hash-based system? | **a chain of steps runs**: previous step, batch proof, note tree and nullifier set inside; 7–30 s a step, a 123–127 KB client proof verified in 8 ms; anchors, mints, burns and heights not yet inside | §4.0b |
+| 7 | What does one replay step cost in a hash-based system? | **a pool runs end to end**: mints, transfers spending the chain's own notes, anchors against a root history, note tree and nullifier set; 4–10 s a step, a 125 KB client proof verified in 6 ms; burns, backing and heights not yet inside | §4.0b, §4.0c |
 | 8 | Can today's notes be claimed after a change of proof system? | analysed: yes in both families, the swap's locked notes excepted | §1.2 |
 | 9 | What replaces note encryption and addresses on 255-bit curves? | analysed as sizes, not designed | §4.1 |
 | 10 | The swap's hash-locked legs and the fee vault's authorisation keys under another signature scheme | not analysed | — |
@@ -2011,6 +2056,12 @@ Machine's copy, arXiv directly):
   3559 and 3567, read 11–12 December 2026.
 
 ## 8. Changelog
+
+* **v2.2** (12 December 2026) — §4.0c: the hash-only chain as a pool.
+  Steps mint notes and apply batches of transfers that spend the
+  chain's own notes, with anchors checked against a history of roots;
+  a repeated spend and an anchor outside the history have no step.
+  4–10 s a step at 2 and 8 transfers, a 125 KB client proof.
 
 * **v2.1** (12 December 2026) — §4.0b: a replay chain from hashes
   alone. A step verifies the previous step, one proof for a batch of
