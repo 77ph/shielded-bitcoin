@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.8)
+# The post-quantum thread: a study before any code (draft v2.9)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -1897,6 +1897,20 @@ it does for 520 today (`WITNESS-CARRIER.md` §2). The saving is half
 a percent; the point is that the reader of a carrier under this path
 must accept pushes of either size.
 
+**A boundary the drafts' vectors do not reach (v2.9)** [cited]. A
+pull request to the BIP repository of 12 December (`bitcoin/bips`
+#2415) observes that BIP 360's construction vectors hold scripts of
+7 to 69 bytes, so they exercise only the one-byte form of the
+length that enters a leaf's hash, and adds a vector at 252 and 253
+bytes. The carrier's leaves sit past both boundaries: 756 and about
+5 000 bytes take the three-byte form, and the batch envelopes'
+leaves of 123 628 to 128 000 bytes take the five-byte form, past
+65 535. Their leaf hashes are computed by this project's own code
+(`reveal_check.py`) and each became a P2MR output that the node
+then let its script spend, so both forms are checked here against
+an implementation. No vector in the drafts covers the five-byte
+form.
+
 **Still not shown.** A public test network with these rules (none
 exists); relay by an unpatched node; the stateful path past its first signature on a
 node; P-521 or the larger curves of the same post's second tier; the
@@ -2278,6 +2292,11 @@ Machine's copy, arXiv directly):
   SHRINCS keys from a BIP39 seed phrase"), read 12 December 2026.
 
 ## 8. Changelog
+
+* **v2.9** (12 December 2026) — §5.1f: the carrier's leaves exercise
+  the three- and five-byte forms of the script length in a P2MR leaf
+  hash against a node; the drafts' vectors stop at 69 bytes
+  (`bitcoin/bips` #2415 adds 252 and 253).
 
 * **v2.8** (12 December 2026) — §4.0e: burns opened from a
   transfer's body hash, the sums minted and burned and the block's
