@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.0)
+# The post-quantum thread: a study before any code (draft v2.1)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -871,6 +871,72 @@ circuits.
 reversed for batches: the footprint is not a property of hash-based
 proofs but of publishing one per transfer. The next steps are in
 §6.1.
+
+### 4.0b A replay chain from hashes alone (v2.1) [measured]
+
+The paper's light client rests on variant A's chain of steps over
+elliptic curves. This section builds the same object from hashes:
+`experiments/plonky2-zk-shrink/src/bin/chain.rs`, same vehicle and
+machine as §4.0a, 12 December 2026.
+
+**The step.** One circuit, verified by itself (cyclic recursion). A
+step:
+
+1. verifies the previous step's proof, or starts from the empty state;
+2. verifies one proof for a batch of transfers (§4.0a) and checks the
+   batch's statements against the digest that proof carries;
+3. appends every output commitment to the note tree (depth 32);
+4. inserts every nullifier into the nullifier set, a sparse Merkle
+   tree of depth 128 keyed by the nullifier's first two field
+   elements in canonical bits; the place must be empty before;
+5. extends a digest of the log of batches.
+
+Its public inputs are the log digest, the two roots, the note count
+and the step count. A client holds the last step's proof.
+
+**Measured**, two threads:
+
+| Transfers a step | Step circuit | A step proved in | Batch prepared in | Client's proof | Bits: conjectured / Johnson | Client verifies in |
+|---|---|---|---|---|---|---|
+| 2 | 2^14 rows | 6.8–7.1 s | 27–29 s | 126 850 B | 224 / 120 | 8 ms |
+| 8 | 2^15 | 9.8–10.4 s | 89–92 s | 124 930 B | 224 / 120 | 8 ms |
+| 32 | 2^16 | 27.9–29.6 s | 341–343 s | 122 690 B | 224 / 120 | 6 ms |
+| 8, without the nullifier set | 2^14 | 4.3–5.7 s | 87–92 s | 69 341 B | 120 / 68 | 3 ms |
+
+"Batch prepared" is proving each transfer in zero knowledge (6–7 s
+each, the users' work in a deployment) and verifying them all in one
+proof (the aggregator's). The client's proof is the last step
+re-proved small, 30–44 s once, whenever a client asks.
+
+In every run a further step that spends the first batch's notes
+again has no proof: the old path does not open to an empty leaf.
+
+**Against variant A's chain as it runs today** (the paper's §7):
+
+| | Variant A (Halo 2, Pasta) | This chain |
+|---|---|---|
+| a step proved in | about 270 s on four cores, 23 GB | 7–30 s on two threads, plus the batch |
+| the client holds | 70 840 B and 37 MB of keys | 123–127 KB and the circuit's digest |
+| the client decides in | 0.5 s after an 8 s key read | 6–8 ms |
+| rests on | discrete logarithms on Pasta | a hash, and FRI's soundness |
+
+The comparison is of orders, not a ranking: variant A's step closes
+real blocks with their mints and burns and binds heights; this step
+does neither.
+
+**What is missing from the step**, in the order it will be added:
+the anchors checked against a history of roots (the transfers here
+anchor to a toy tree of their own); mints, burns and the backing
+rule; block heights and empty blocks; the envelope's bytes as Bitcoin
+carries them. The completeness limit of the paper applies unchanged:
+a replay proof attests the list of batches, not that the list is all
+there is.
+
+**Reading.** The row that §6 had as "not measured", one replay step
+in a hash-based system, is now a running chain with a state. Its cost
+is small enough that the prover is no longer the obstacle; the open
+questions are the security level one may state for it (§4.0a) and the
+parts of replay not yet inside.
 
 ### 4.1 What C adds, as analysis
 
@@ -1853,7 +1919,7 @@ version of the study that moves a row says so in the changelog.
 | 4 | How does the vault's key keep its state, one key signing every payout? | open | §5.1d |
 | 5 | Does variant B have a carrier if scripts are limited to 10 000 bytes? | open; a reveal over several inputs is not designed | §5.1d |
 | 6 | Is there a hash-based zero-knowledge proof within the footprint gate? | not one per transfer (69 KB at best); **yes for a batch of two or more under one recursive proof**, 2.4–15 KB per transfer measured | §4.0, §4.0a |
-| 7 | What does one replay step cost in a hash-based system? | the proof-verifying part measured (32 transfers: 77–106 s, last proof 69–125 KB); the state transition not yet | §4.0a |
+| 7 | What does one replay step cost in a hash-based system? | **a chain of steps runs**: previous step, batch proof, note tree and nullifier set inside; 7–30 s a step, a 123–127 KB client proof verified in 8 ms; anchors, mints, burns and heights not yet inside | §4.0b |
 | 8 | Can today's notes be claimed after a change of proof system? | analysed: yes in both families, the swap's locked notes excepted | §1.2 |
 | 9 | What replaces note encryption and addresses on 255-bit curves? | analysed as sizes, not designed | §4.1 |
 | 10 | The swap's hash-locked legs and the fee vault's authorisation keys under another signature scheme | not analysed | — |
@@ -1945,6 +2011,13 @@ Machine's copy, arXiv directly):
   3559 and 3567, read 11–12 December 2026.
 
 ## 8. Changelog
+
+* **v2.1** (12 December 2026) — §4.0b: a replay chain from hashes
+  alone. A step verifies the previous step, one proof for a batch of
+  transfers, appends the notes and inserts the nullifiers; a repeated
+  spend has no step. 7–30 s a step for 2–32 transfers, and a client's
+  proof of 123–127 KB at 120 bits by the Johnson reading, verified in
+  6–8 ms with no key files.
 
 * **v2.0** (12 December 2026) — §4.0a: a hypothesis tested. A shielded
   transfer relation from hashes alone, proved in zero knowledge, any

@@ -30,22 +30,22 @@ use plonky2::plonk::circuit_data::{CircuitConfig, CircuitData};
 use plonky2::plonk::config::{Hasher, PoseidonGoldilocksConfig};
 use plonky2::plonk::proof::ProofWithPublicInputs;
 
-type F = GoldilocksField;
-type C = PoseidonGoldilocksConfig;
-const D: usize = 2;
-type Data = CircuitData<F, C, D>;
-type Proof = ProofWithPublicInputs<F, C, D>;
-type B = CircuitBuilder<F, D>;
-const DEPTH: usize = 32;
+pub type F = GoldilocksField;
+pub type C = PoseidonGoldilocksConfig;
+pub const D: usize = 2;
+pub type Data = CircuitData<F, C, D>;
+pub type Proof = ProofWithPublicInputs<F, C, D>;
+pub type B = CircuitBuilder<F, D>;
+pub const DEPTH: usize = 32;
 const VALUE_BITS: usize = 62;
 
-fn h(v: &[F]) -> HashOut<F> {
+pub fn h(v: &[F]) -> HashOut<F> {
     PoseidonHash::hash_no_pad(v)
 }
-fn f(x: u64) -> F {
+pub fn f(x: u64) -> F {
     F::from_canonical_u64(x)
 }
-fn cat(tag: u64, parts: &[&[F]]) -> Vec<F> {
+pub fn cat(tag: u64, parts: &[&[F]]) -> Vec<F> {
     let mut v = vec![f(tag)];
     for p in parts {
         v.extend_from_slice(p);
@@ -53,26 +53,26 @@ fn cat(tag: u64, parts: &[&[F]]) -> Vec<F> {
     v
 }
 
-struct InTargets {
+pub struct InTargets {
     sk: HashOutTarget,
     value: Target,
     rho: HashOutTarget,
     siblings: Vec<HashOutTarget>,
     bits: Vec<BoolTarget>,
 }
-struct OutTargets {
+pub struct OutTargets {
     value: Target,
     pk: HashOutTarget,
 }
-struct Targets {
-    ins: Vec<InTargets>,
-    outs: Vec<OutTargets>,
+pub struct Targets {
+    pub ins: Vec<InTargets>,
+    pub outs: Vec<OutTargets>,
     anchor: HashOutTarget,
     fee: Target,
     body: HashOutTarget,
 }
 
-fn hash_t(b: &mut B, tag: u64, parts: &[&[Target]]) -> HashOutTarget {
+pub fn hash_t(b: &mut B, tag: u64, parts: &[&[Target]]) -> HashOutTarget {
     let mut v = vec![b.constant(f(tag))];
     for p in parts {
         v.extend_from_slice(p);
@@ -80,7 +80,7 @@ fn hash_t(b: &mut B, tag: u64, parts: &[&[Target]]) -> HashOutTarget {
     b.hash_n_to_hash_no_pad::<PoseidonHash>(v)
 }
 
-fn relation(b: &mut B) -> Targets {
+pub fn relation(b: &mut B) -> Targets {
     let anchor = b.add_virtual_hash();
     let fee = b.add_virtual_target();
     let body = b.add_virtual_hash();
@@ -151,22 +151,22 @@ fn relation(b: &mut B) -> Targets {
 }
 
 // Two notes at leaves 0 and 1 of an otherwise empty tree of depth 32.
-struct Note {
+pub struct Note {
     sk: HashOut<F>,
     value: u64,
     rho: HashOut<F>,
 }
-fn commitment(n: &Note) -> HashOut<F> {
+pub fn commitment(n: &Note) -> HashOut<F> {
     let pk = h(&cat(1, &[&n.sk.elements]));
     h(&cat(2, &[&[f(n.value)], &pk.elements, &n.rho.elements]))
 }
-fn two(l: &HashOut<F>, r: &HashOut<F>) -> HashOut<F> {
+pub fn two(l: &HashOut<F>, r: &HashOut<F>) -> HashOut<F> {
     let mut v = l.elements.to_vec();
     v.extend_from_slice(&r.elements);
     h(&v)
 }
 
-fn witness(t: &Targets, seed: u64, tamper: bool) -> Result<PartialWitness<F>> {
+pub fn witness(t: &Targets, seed: u64, tamper: bool) -> Result<PartialWitness<F>> {
     let notes = [
         Note { sk: h(&[f(seed), f(11)]), value: 70_000, rho: h(&[f(seed), f(12)]) },
         Note { sk: h(&[f(seed), f(21)]), value: 30_000, rho: h(&[f(seed), f(22)]) },
@@ -204,7 +204,7 @@ fn witness(t: &Targets, seed: u64, tamper: bool) -> Result<PartialWitness<F>> {
     Ok(pw)
 }
 
-fn sizes(tag: &str, data: &Data, proof: &Proof, secs: f64) -> Result<usize> {
+pub fn sizes(tag: &str, data: &Data, proof: &Proof, secs: f64) -> Result<usize> {
     let raw = proof.to_bytes().len();
     let cb = proof
         .clone()
@@ -228,7 +228,7 @@ fn sizes(tag: &str, data: &Data, proof: &Proof, secs: f64) -> Result<usize> {
     Ok(cb)
 }
 
-fn wrap(inner: &[(&Data, &Proof)], config: CircuitConfig, digest: bool) -> Result<(Data, Proof, f64)> {
+pub fn wrap(inner: &[(&Data, &Proof)], config: CircuitConfig, digest: bool) -> Result<(Data, Proof, f64)> {
     let mut b = B::new(config);
     let mut pw = PartialWitness::new();
     let mut all = Vec::new();

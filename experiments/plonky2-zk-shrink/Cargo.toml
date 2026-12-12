@@ -9,6 +9,7 @@ publish = false
 [dependencies]
 plonky2 = "=1.1.0"
 anyhow = "1"
+hashbrown = "0.14"
 
 [profile.release]
 opt-level = 3

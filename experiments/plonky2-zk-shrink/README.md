@@ -12,6 +12,14 @@ cargo +nightly run --release --bin transfer -- 8 8 26 16 plain
 cargo +nightly run --release -- 4000 8 8 13 16 zk
 ```
 
+A chain of steps (§4.0b), each verifying the previous step and a batch
+and updating the note tree and the nullifier set:
+
+```sh
+# <transfers per step> <steps> <rate_bits> <queries> <pow_bits> [cycle_bits]
+cargo +nightly run --release --bin chain -- 8 3 8 26 16 14
+```
+
 `plain` keeps zero knowledge in the transfers' own proofs and drops it
 from the proofs that verify them. Without it every proof is zero
 knowledge, the last circuit grows with the number of queries, and the
