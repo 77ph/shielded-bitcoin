@@ -23,6 +23,14 @@ and the nullifier set:
 cargo +nightly run --release --bin chain -- 8 3 8 26 16 14   # 2 transfers a step: cycle_bits 13
 ```
 
+A batch as bytes (§5.1g), for a Bitcoin transaction to carry, and its
+checker, which needs no key file:
+
+```sh
+cargo +nightly run --release --bin envelope -- make 8 8 26 16 batch8.env
+cargo +nightly run --release --bin envelope -- check 8 26 16 batch8.env
+```
+
 `plain` keeps zero knowledge in the transfers' own proofs and drops it
 from the proofs that verify them. Without it every proof is zero
 knowledge, the last circuit grows with the number of queries, and the

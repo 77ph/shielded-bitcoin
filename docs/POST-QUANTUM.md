@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.2)
+# The post-quantum thread: a study before any code (draft v2.3)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -1727,6 +1727,52 @@ exists); relay by an unpatched node; the stateful path past its first signature 
 node; P-521 or the larger curves of the same post's second tier; the
 other draft (CHECKSIGMUX), which has no implementation.
 
+### 5.1g The whole stack on one node: a batch of hash-only transfers in a SHRINCS-signed reveal (v2.3) [measured]
+
+§4.0a made a batch and its proof; §5.1f had a node accept a reveal.
+This section joins them, on 12 December 2026, on the project's
+server.
+
+**The envelope** (`experiments/plonky2-zk-shrink`, `--bin envelope`):
+the bytes `sbq1`, the number of transfers, 25 field elements a
+transfer, then the batch's proof. For eight transfers at 120 bits by
+the Johnson reading: **123 512 bytes**, of which 1 606 are statements
+and 121 906 the proof; made in 103 s on two threads. Its checker
+holds no key file: it rebuilds the circuits (33 s, once) and verifies
+the proof (12 ms). A copy with one statement byte changed is refused:
+"the proof is for other statements".
+
+**The carrier** (`regtest_hashcover.py --relay --envelope-file`), two
+nodes of §5.1f's patched build:
+
+| | |
+|---|---|
+| commit | 165 vB, to a single-leaf P2MR output |
+| leaf | `<SHRINCS key> OP_CHECKSHRINCS OP_FALSE OP_IF <238 pushes of 520 bytes> OP_ENDIF`, 124 279 bytes |
+| reveal | one stateful SHRINCS signature of 548 bytes; 125 168 WU, **31 292 vB** |
+| first node's mempool | accepted |
+| second node | received it over the peer connection |
+| block | mined from the mempool; the spent output reported as `witness_v2_p2mr` |
+| read back | the envelope out of the block's witness, byte for byte the file |
+| checked | the read-back bytes pass the envelope's checker: 8 transfers, valid |
+
+Per transfer: 3 932 vB for commit and reveal together, 2.6 × variant
+A's pair today, at a batch of eight; §4.0a's arithmetic had 4 026.
+
+**What this is.** Every cryptographic object between a user's note
+and the block is post-quantum by the usual reading, on one stand: a
+transfer relation from hashes, a zero-knowledge proof from hashes,
+one recursive proof for the batch, an output with no key path, and a
+hash-based signature on the transaction that carries it, validated
+by a node built from a draft of Bitcoin's own upgrade.
+
+**What it is not.** Not a public network; the node's relay rule is
+patched here (§5.1f). The transfers in this envelope are the toy
+ones of §4.0a, not spends from §4.0c's chain: a follower that reads
+such blocks and makes the steps is the next piece. Note encryption,
+the one part of the design still resting on a curve today (§4.1), is
+not in it. The security readings of §4.0a apply.
+
 ### 5.2 What "a post-quantum Bitcoin with Zcash's properties" means here
 
 Nothing in (i)–(iii) has a shielded layer; the Zcash-like properties
@@ -1962,7 +2008,7 @@ version of the study that moves a row says so in the changelog.
 | 2 | What does a signature cost the carrier and the boundary? | computed; the reveal's SHRINCS rows measured against the reference; the P-521 and hybrid rows wait for an encoding | §5.1d, §5.1e |
 | 3 | How does a reveal key keep its state? | it keeps none: one key, one message, by derivation; run in the experiment, not in the wallet | §5.1e |
 | 4 | How does the vault's key keep its state, one key signing every payout? | open | §5.1d |
-| 5 | Does variant B have a carrier if scripts are limited to 10 000 bytes? | open; a reveal over several inputs is not designed | §5.1d |
+| 5 | Does variant B have a carrier? | **yes under P2MR with OP_CHECKSHRINCS**: a 123.5 KB batch envelope relayed and mined on regtest; no under a script limit of 10 000 bytes, where a reveal over several inputs is not designed | §5.1g, §5.1d |
 | 6 | Is there a hash-based zero-knowledge proof within the footprint gate? | not one per transfer (69 KB at best); **yes for a batch of two or more under one recursive proof**, 2.4–15 KB per transfer measured | §4.0, §4.0a |
 | 7 | What does one replay step cost in a hash-based system? | **a pool runs end to end**: mints, transfers spending the chain's own notes, anchors against a root history, note tree and nullifier set; 4–10 s a step, a 125 KB client proof verified in 6 ms; burns, backing and heights not yet inside | §4.0b, §4.0c |
 | 8 | Can today's notes be claimed after a change of proof system? | analysed: yes in both families, the swap's locked notes excepted | §1.2 |
@@ -2056,6 +2102,13 @@ Machine's copy, arXiv directly):
   3559 and 3567, read 11–12 December 2026.
 
 ## 8. Changelog
+
+* **v2.3** (12 December 2026) — §5.1g: the whole stack on one node. A
+  batch of eight hash-only transfers with its proof, 123 512 bytes,
+  carried in a reveal that spends a P2MR output with a SHRINCS
+  signature: relayed between two nodes, mined, read back from the
+  block byte for byte and verified with no key file. 3 932 vB per
+  transfer.
 
 * **v2.2** (12 December 2026) — §4.0c: the hash-only chain as a pool.
   Steps mint notes and apply batches of transfers that spend the

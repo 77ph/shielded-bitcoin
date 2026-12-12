@@ -5,7 +5,7 @@ Bitcoin Core branch that implements P2MR (BIP 360) with OP_CHECKSHRINCS
 
 Backs docs/POST-QUANTUM.md §5.1f. Standard library only.
 
-    python3 regtest_hashcover.py <shrincs-bip checkout> <dir of bitcoind and bitcoin-cli> <empty data dir> [--stateless] [--relay]
+    python3 regtest_hashcover.py <shrincs-bip checkout> <dir of bitcoind and bitcoin-cli> <empty data dir> [--stateless] [--relay] [--envelope-file <file>]
 
 With --relay a second node is started and the reveal must reach its mempool
 over the peer connection; that needs a node whose policy admits SHRINCS
@@ -61,7 +61,9 @@ def main():
     S = importlib.import_module("impl.shrincs")
     base = [os.path.join(bindir, "bitcoin-cli"), "-regtest", "-datadir=" + datadir]
     def cli(*a, wallet=True, ok=True):
-        r = subprocess.run(base + (["-rpcwallet=w"] if wallet else []) + [str(x) for x in a], capture_output=True, text=True)
+        # Parameters go through stdin: a large transaction does not fit an argument.
+        r = subprocess.run(base + (["-rpcwallet=w"] if wallet else []) + ["-stdin", str(a[0])],
+                           input="\n".join(str(x) for x in a[1:]), capture_output=True, text=True)
         if r.returncode != 0:
             if ok: raise SystemExit("bitcoin-cli %s: %s" % (a[0], r.stderr.strip()))
             return {"error": r.stderr.strip()}
@@ -100,11 +102,17 @@ def main():
         cases = [("variant A envelope, stateful", real_env, 0), ("700-byte envelope, stateful", b"btc\x01" + bytes(696), 0)]
         if "--stateless" in sys.argv:
             cases += [("variant A envelope, stateless", real_env, None), ("700-byte envelope, stateless", b"btc\x01" + bytes(696), None)]
+        # An envelope from a file (for example a batch of transfers with its proof,
+        # experiments/plonky2-zk-shrink --bin envelope); what the block gives back is
+        # written beside it as <file>.mined for the envelope's own checker.
+        env_file = sys.argv[sys.argv.index("--envelope-file") + 1] if "--envelope-file" in sys.argv else None
+        if env_file:
+            cases = [("the envelope file (%s), stateful" % os.path.basename(env_file), open(env_file, "rb").read(), 0)]
         out["cases"] = []
         for name, env, ctr in cases:
             # The commit, funded by the wallet with a placeholder program, so that
             # its inputs and change are fixed before the reveal key is derived.
-            value = 0.0002
+            value = 0.0002 if len(env) < 20000 else 0.002
             dummy = segwit_address("bcrt", 2, bytes(32))
             raw = cli("createrawtransaction", "[]", json.dumps([{dummy: value}]))
             funded = cli("fundrawtransaction", raw, json.dumps({"changePosition": 1, "lockUnspents": True}))
@@ -112,7 +120,7 @@ def main():
             assert commit["vout"][0]["script"] == b"\x52\x20" + bytes(32)
             back = cli("getnewaddress", "", "bech32")
             back_spk = bytes.fromhex(cli("getaddressinfo", back)["scriptPubKey"])
-            fee = 3000 if ctr is None else 1600
+            fee = (3000 if ctr is None else 1600) + (len(env) // 4 if len(env) >= 20000 else 0)
             reveal = {"version": struct.pack("<I", 2), "locktime": bytes(4),
                       "vin": [{"outpoint": bytes(36), "script_sig": b"", "sequence": struct.pack("<I", 0xfffffffd), "witness": []}],
                       "vout": [{"value": commit["vout"][0]["value"] - fee, "script": back_spk}]}
@@ -192,6 +200,8 @@ def main():
                 back_env += w[o:o + l]; o += l
             c["envelope_read_back"] = back_env == env
             assert c["envelope_read_back"]
+            if env_file:
+                open(env_file + ".mined", "wb").write(back_env)
             out["cases"].append(c)
     finally:
         cli("stop", wallet=False, ok=False)

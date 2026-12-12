@@ -62,3 +62,8 @@ then rebuild) the limit is lifted for leaves that use the new opcodes,
 and `--relay` adds a second node and requires each reveal to reach its
 mempool over the peer connection. The patch is a local experiment and
 was not proposed upstream.
+
+`--envelope-file <file>` carries any file as the envelope (for example
+a batch of transfers with its proof, `experiments/plonky2-zk-shrink`,
+`--bin envelope`) and writes what the block gives back to
+`<file>.mined`.
