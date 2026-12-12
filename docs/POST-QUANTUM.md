@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.7)
+# The post-quantum thread: a study before any code (draft v2.8)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -1044,6 +1044,60 @@ took out of blocks, not the node's own interface; it follows no
 reorganisation; an invalid envelope costs it a check of 12 ms, and
 whoever publishes one pays the reveal's fee for nothing, which is
 the only rate limit here. Regtest, patched relay.
+
+### 4.0e Burns, the two sums, heights and the aggregator's pay, inside the step (v2.8) [measured]
+
+§4.0d's step left out what makes a pool a bridge. Four additions to
+`pool.rs`, the same day, run through blocks as before.
+
+* **Burns.** The transfer relation is unchanged: it already binds a
+  free "body" hash and a public fee field. A transfer that leaves
+  the pool sets its body to the hash of a value and a destination,
+  and its fee field to fee plus that value. The envelope opens the
+  two; the step checks the opening, that the burn is not above the
+  fee field, and puts both in the log, where a vault's rule can read
+  them.
+* **The two sums.** Minted and burned so far are public inputs of
+  every step, so of the client's proof. Conservation inside the
+  relation gives the rest: notes outstanding are worth minted minus
+  burned.
+* **Heights.** A step carries the height of its block and it must
+  exceed the last step's. The height itself is the enumerator's
+  word, like a mint's backing.
+* **The aggregator's pay** (§6.1 row 13). A batch's fees, less its
+  burns, become one note to the aggregator's key, appended by the
+  step; its `rho` follows from the batch. The key is hashed with the
+  statements into the digest the batch's proof carries, so a batch
+  lifted from the mempool cannot be republished to another key:
+  whoever lifts it has one proof and no transfer proofs to make
+  another.
+
+The run: three envelopes of two transfers, the last one's first
+transfer burning 7 000.
+
+| | |
+|---|---|
+| envelopes | 295, 126 555 and 128 155 bytes; reveals of 310, 31 891 and 32 291 vB, each relayed, mined, read back |
+| heights | 111, 112, 113, as the node reported them |
+| step circuit | 15 195 gates of 16 384; steps proved in 12.3, 4.5 and 5.0 s |
+| state | the follower's equals the maker's: 22 notes, minted 200 000, burned 7 000 |
+| client's proof | 124 346 bytes, 6 ms, carrying roots, sums and height |
+
+Skipped by the follower, each a variant of the last envelope: sent
+again; in a block not above the last step's; an output commitment
+changed; its burn raised by one unit; its burn sent elsewhere;
+another aggregator's key in place of its own; a bit of its proof
+changed (the library's panic of §4.0d, caught). A step forced on the
+replay has no proof.
+
+**What is still outside.** That a mint has a deposit and a burn a
+payout: the vault's rule reads the log, and nothing here runs it.
+The aggregator finds its note (the run checks the commitment) but
+does not spend it. The fee note's value is public: the sum of a
+batch's fees, which were public one by one already. Ordering between
+aggregators is whatever the blocks say. Only the replay was forced
+past the follower's check into the prover; the other refusals are
+the follower's, with the same constraints in the step behind them.
 
 ### 4.1 What C adds, as analysis
 
@@ -2131,12 +2185,12 @@ version of the study that moves a row says so in the changelog.
 | 4 | How does the vault's key keep its state, one key signing every payout? | open | §5.1d |
 | 5 | Does variant B have a carrier? | **yes under P2MR with OP_CHECKSHRINCS**: a 123.5 KB batch envelope relayed and mined on regtest; no under a script limit of 10 000 bytes, where a reveal over several inputs is not designed | §5.1g, §5.1d |
 | 6 | Is there a hash-based zero-knowledge proof within the footprint gate? | not one per transfer (69 KB at best); **yes for a batch of two or more under one recursive proof**, 2.4–15 KB per transfer measured | §4.0, §4.0a |
-| 7 | What does one replay step cost in a hash-based system? | **a pool runs end to end, through blocks**: a maker writes envelopes, a node carries them under P2MR and SHRINCS, a follower with no secret builds the steps from what the blocks give back and ends in the maker's state; 4–10 s a step, a 125 KB client proof; burns, backing and heights not yet inside | §4.0b–§4.0d |
+| 7 | What does one replay step cost in a hash-based system? | **a pool runs end to end, through blocks**: a maker writes envelopes, a node carries them under P2MR and SHRINCS, a follower with no secret builds the steps from what the blocks give back and ends in the maker's state; 4–10 s a step, a 125 KB client proof; with burns, the sums minted and burned, heights and the aggregator's fee note inside the step; the vault's rule over the log is not run | §4.0b–§4.0e |
 | 8 | Can today's notes be claimed after a change of proof system? | analysed: yes in both families, the swap's locked notes excepted | §1.2 |
 | 9 | What replaces note encryption and addresses on 255-bit curves? | analysed as sizes, not designed | §4.1 |
 | 10 | The swap's hash-locked legs and the fee vault's authorisation keys under another signature scheme | not analysed | — |
 | 11 | The commit's key path rests on secp256k1 | noted; an output type without a key path removes it | §5.1d |
-| 13 | Who aggregates, how it is paid, and what a batch's anchor is | designed in outline, not built | §4.0a |
+| 13 | Who aggregates, how it is paid, and what a batch's anchor is | **a first answer runs**: the fees as one note to a key the batch's proof binds; ordering between aggregators and the note's spending not shown | §4.0e |
 | 14 | Is "zero knowledge only in the inner proof" sound as a composition? | argued, not proven | §4.0a |
 | 15 | The hash-only transfer relation: review, note encryption, addresses | an experiment's relation, unreviewed | §4.0a |
 | 16 | The same batch in a maintained system (Plonky3 recursion) and at a stated full soundness | not started | §4.0a |
@@ -2224,6 +2278,12 @@ Machine's copy, arXiv directly):
   SHRINCS keys from a BIP39 seed phrase"), read 12 December 2026.
 
 ## 8. Changelog
+
+* **v2.8** (12 December 2026) — §4.0e: burns opened from a
+  transfer's body hash, the sums minted and burned and the block's
+  height as public inputs, and a batch's fees paid as one note to an
+  aggregator's key that the batch's proof binds; run through blocks,
+  seven variants of an envelope skipped.
 
 * **v2.7** (12 December 2026) — §4.0d: maker, blocks, follower. The
   pool as two programs sharing only bytes; three envelopes carried in

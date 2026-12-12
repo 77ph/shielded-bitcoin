@@ -213,6 +213,7 @@ def main():
             assert c["envelope_read_back"]
             if env_files:
                 open(env_files[len(out["cases"])] + ".mined", "wb").write(back_env)
+                open(env_files[len(out["cases"])] + ".height", "w").write(str(cli("getblockcount", wallet=False)))
             out["cases"].append(c)
     finally:
         cli("stop", wallet=False, ok=False)

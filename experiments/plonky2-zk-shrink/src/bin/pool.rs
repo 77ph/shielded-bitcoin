@@ -10,10 +10,15 @@
 // regtest_hashcover.py --envelope-file), else step-<s>.env, checks each
 // envelope, proves a step for each valid one, and makes the client's proof.
 //
-// An envelope: "sbc1"; the number of mints (u16) and 9 field elements a mint
+// An envelope: "sbc2"; the number of mints (u16) and 9 field elements a mint
 // (value, owner, rho); one byte, 1 if a batch follows; then the number of
-// transfers (u16), 25 field elements a transfer, and the batch's proof at the
+// transfers (u16), 25 field elements a transfer, 5 a transfer for its burn (a
+// value and where to), the aggregator's key (4), and the batch's proof at the
 // rate, queries and proof of work given. Field elements are 8 bytes, little endian.
+//
+// The step also keeps the sums minted and burned and the height of its block
+// (read from step-<s>.env.height, else the envelope's number), and pays each
+// batch's fees as one note to the aggregator's key, which the batch's proof binds.
 #[allow(dead_code)]
 #[path = "chain.rs"]
 mod chain;
@@ -41,6 +46,7 @@ type H = HashOut<F>;
 struct Layer {
     data: Data,
     targets: Vec<ProofWithPublicInputsTarget<D>>,
+    key: Vec<Target>, // the aggregator's key, in the first layer: hashed with the statements
 }
 
 fn layer(inner: &[&Data], config: CircuitConfig, digest: bool) -> Layer {
@@ -58,15 +64,21 @@ fn layer(inner: &[&Data], config: CircuitConfig, digest: bool) -> Layer {
         }
         targets.push(pt);
     }
+    let mut key = Vec::new();
     if digest {
+        key = b.add_virtual_targets(4);
+        all.extend_from_slice(&key);
         let d = b.hash_n_to_hash_no_pad::<PoseidonHash>(all);
         b.register_public_inputs(&d.elements);
     }
-    Layer { data: b.build::<C>(), targets }
+    Layer { data: b.build::<C>(), targets, key }
 }
 
-fn prove_layer(l: &Layer, proofs: &[Proof]) -> Result<Proof> {
+fn prove_layer(l: &Layer, proofs: &[Proof], key: &H) -> Result<Proof> {
     let mut pw = PartialWitness::new();
+    if !l.key.is_empty() {
+        pw.set_target_arr(&l.key, &key.elements)?;
+    }
     for (t, p) in l.targets.iter().zip(proofs) {
         pw.set_proof_with_pis_target(t, p)?;
     }
@@ -105,9 +117,25 @@ fn circuits(n: usize, rate_bits: usize, queries: usize, pow: u32) -> (Data, Targ
 }
 
 // What one step applies: all of it is in the envelope.
+struct Batch {
+    sv: Vec<Vec<F>>,    // 25 elements a transfer
+    burns: Vec<Vec<F>>, // a value leaving the pool and where to (4 elements), a transfer; its body hash opens to them
+    agg: H,             // the key the batch's fees are paid to
+    proof: Proof,
+}
 struct StepInput {
     mints: Vec<Vec<F>>,
-    batch: Option<(Vec<Vec<F>>, Proof)>,
+    batch: Option<Batch>,
+}
+fn digest_of(sv: &[Vec<F>], agg: &H) -> H {
+    let mut v = sv.concat();
+    v.extend_from_slice(&agg.elements);
+    h(&v)
+}
+fn body_of(burn: &[F]) -> H {
+    let mut v = vec![f(5)];
+    v.extend_from_slice(burn);
+    h(&v)
 }
 
 fn put(out: &mut Vec<u8>, v: &[F]) {
@@ -117,19 +145,23 @@ fn put(out: &mut Vec<u8>, v: &[F]) {
 }
 
 fn write_input(inp: &StepInput, fin: &Data) -> Result<Vec<u8>> {
-    let mut out = b"sbc1".to_vec();
+    let mut out = b"sbc2".to_vec();
     out.extend_from_slice(&(inp.mints.len() as u16).to_le_bytes());
     for m in &inp.mints {
         put(&mut out, m);
     }
     match &inp.batch {
         None => out.push(0),
-        Some((st, proof)) => {
+        Some(Batch { sv, burns, agg, proof }) => {
             out.push(1);
-            out.extend_from_slice(&(st.len() as u16).to_le_bytes());
-            for s in st {
+            out.extend_from_slice(&(sv.len() as u16).to_le_bytes());
+            for s in sv {
                 put(&mut out, s);
             }
+            for s in burns {
+                put(&mut out, s);
+            }
+            put(&mut out, &agg.elements);
             out.extend_from_slice(&proof.clone().compress(&fin.verifier_only.circuit_digest, &fin.common)?.to_bytes());
         }
     }
@@ -154,7 +186,7 @@ fn take(raw: &[u8], at: &mut usize, count: usize) -> Result<Vec<F>> {
 }
 
 fn read_input(raw: &[u8], m: usize, n: usize, fin: &Data) -> Result<StepInput> {
-    if raw.len() < 7 || &raw[0..4] != b"sbc1" {
+    if raw.len() < 7 || &raw[0..4] != b"sbc2" {
         return Err(anyhow!("not an envelope"));
     }
     if u16::from_le_bytes([raw[4], raw[5]]) as usize != m {
@@ -182,13 +214,18 @@ fn read_input(raw: &[u8], m: usize, n: usize, fin: &Data) -> Result<StepInput> {
                 return Err(anyhow!("another number of transfers"));
             }
             at += 2;
-            let mut st = Vec::new();
+            let mut sv = Vec::new();
             for _ in 0..n {
-                st.push(take(raw, &mut at, 25)?);
+                sv.push(take(raw, &mut at, 25)?);
             }
+            let mut burns = Vec::new();
+            for _ in 0..n {
+                burns.push(take(raw, &mut at, 5)?);
+            }
+            let agg = H::from_vec(take(raw, &mut at, 4)?);
             let c = CompressedProofWithPublicInputs::<F, C, D>::from_bytes(raw[at..].to_vec(), &fin.common).map_err(|_| anyhow!("the proof does not parse"))?;
             let p = c.decompress(&fin.verifier_only.circuit_digest, &fin.common).map_err(|_| anyhow!("the proof does not decompress"))?;
-            Some((st, p))
+            Some(Batch { sv, burns, agg, proof: p })
         }
         _ => return Err(anyhow!("a flag that is neither 0 nor 1")),
     };
@@ -202,6 +239,9 @@ struct State {
     roots: HashMap<[u64; 4], u64>, // a past note root, and the step it stood after
     log: H,
     count: u64,
+    minted: u64,
+    burned: u64,
+    height: u64,
 }
 
 fn hk(x: &H) -> [u64; 4] {
@@ -210,38 +250,47 @@ fn hk(x: &H) -> [u64; 4] {
 
 impl State {
     fn new() -> Self {
-        State { tree: Tree::new(DEPTH), nfs: Tree::new(NF_DEPTH), hist: Tree::new(DEPTH), roots: HashMap::new(), log: H::ZERO, count: 0 }
+        State { tree: Tree::new(DEPTH), nfs: Tree::new(NF_DEPTH), hist: Tree::new(DEPTH), roots: HashMap::new(), log: H::ZERO, count: 0, minted: 0, burned: 0, height: 0 }
     }
     fn copy(&self) -> Self {
-        State { tree: clone_tree(&self.tree), nfs: clone_tree(&self.nfs), hist: clone_tree(&self.hist), roots: self.roots.clone(), log: self.log, count: self.count }
+        State { tree: clone_tree(&self.tree), nfs: clone_tree(&self.nfs), hist: clone_tree(&self.hist), roots: self.roots.clone(), log: self.log, count: self.count, minted: self.minted, burned: self.burned, height: self.height }
     }
     fn line(&self) -> String {
         let x = |h: &H| format!("{:016x}", h.elements[0].to_canonical_u64());
-        format!("log {}.., notes {}.., nullifiers {}.., history {}.., {} notes, {} steps", x(&self.log), x(&self.tree.root()), x(&self.nfs.root()), x(&self.hist.root()), self.count, hist_len(&self.hist))
+        format!("notes {}.., nullifiers {}.., history {}.., {} notes, {} steps, minted {}, burned {}", x(&self.tree.root()), x(&self.nfs.root()), x(&self.hist.root()), self.count, hist_len(&self.hist), self.minted, self.burned)
     }
 }
 
 // An envelope parsed and checked. Plonky2 1.1.0 panics on some malformed compressed proofs
 // (get_challenges.rs, a missing map entry): for a follower that is one more way to be invalid.
-fn admit(st: &State, raw: &[u8], m: usize, n: usize, fin: &Data) -> Result<StepInput> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read_input(raw, m, n, fin).and_then(|i| check(st, &i, fin).map(|_| i))))
+fn admit(st: &State, raw: &[u8], height: u64, m: usize, n: usize, fin: &Data) -> Result<StepInput> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read_input(raw, m, n, fin).and_then(|i| check(st, &i, height, fin).map(|_| i))))
         .unwrap_or_else(|_| Err(anyhow!("the proof makes the verifier's code panic")))
 }
 
 // What a follower checks before it spends a proof on an envelope.
-fn check(st: &State, inp: &StepInput, fin: &Data) -> Result<()> {
+fn check(st: &State, inp: &StepInput, height: u64, fin: &Data) -> Result<()> {
+    if height <= st.height || height - st.height > 1 << 32 {
+        return Err(anyhow!("a block not above the last step's"));
+    }
     for m in &inp.mints {
         if m[0].to_canonical_u64() >> 62 != 0 {
             return Err(anyhow!("a minted value out of range"));
         }
     }
-    if let Some((sv, proof)) = &inp.batch {
-        if proof.public_inputs != h(&sv.concat()).elements.to_vec() {
-            return Err(anyhow!("the proof is for other statements"));
+    if let Some(Batch { sv, burns, agg, proof }) = &inp.batch {
+        if proof.public_inputs != digest_of(sv, agg).elements.to_vec() {
+            return Err(anyhow!("the proof is for other statements or another aggregator"));
         }
         fin.verify(proof.clone()).map_err(|_| anyhow!("the batch's proof does not verify"))?;
         let mut seen = Vec::new();
-        for s in sv {
+        for (s, burn) in sv.iter().zip(burns) {
+            if body_of(burn).elements.to_vec() != s[21..25].to_vec() {
+                return Err(anyhow!("a burn that its transfer did not sign"));
+            }
+            if burn[0].to_canonical_u64() > s[20].to_canonical_u64() {
+                return Err(anyhow!("a burn above its transfer's fee field"));
+            }
             if !st.roots.contains_key(&hk(&H::from_vec(s[0..4].to_vec()))) {
                 return Err(anyhow!("an anchor that is not a past note root"));
             }
@@ -263,21 +312,25 @@ struct Paths {
     anchors: Vec<Vec<H>>,
     outs: Vec<Vec<H>>,
     nfs: Vec<Vec<H>>,
+    fee: Vec<H>,
     hist: Vec<H>,
 }
 
 // The step, natively, in the circuit's order; returns the paths its witness needs.
-fn apply_input(st: &mut State, inp: &StepInput, n: usize) -> Paths {
-    let mut p = Paths { mints: vec![], anchor_idx: vec![], anchors: vec![], outs: vec![], nfs: vec![], hist: vec![] };
-    let mut flat = Vec::new();
+fn apply_input(st: &mut State, inp: &StepInput, height: u64, n: usize) -> Paths {
+    let mut p = Paths { mints: vec![], anchor_idx: vec![], anchors: vec![], outs: vec![], nfs: vec![], fee: vec![], hist: vec![] };
+    let mut v = st.log.elements.to_vec();
     for m in &inp.mints {
         let cm = note_commitment(m[0].to_canonical_u64(), &H::from_vec(m[1..5].to_vec()), &H::from_vec(m[5..9].to_vec()));
         p.mints.push(st.tree.set(st.count as u128, cm));
         st.count += 1;
-        flat.extend_from_slice(m);
+        st.minted += m[0].to_canonical_u64();
+        v.extend_from_slice(m);
     }
+    v.push(f(height));
     match &inp.batch {
-        Some((sv, _)) => {
+        Some(Batch { sv, burns, agg, .. }) => {
+            let digest = digest_of(sv, agg);
             for s in sv {
                 let i = *st.roots.get(&hk(&H::from_vec(s[0..4].to_vec()))).unwrap_or(&0);
                 p.anchor_idx.push(i);
@@ -289,34 +342,47 @@ fn apply_input(st: &mut State, inp: &StepInput, n: usize) -> Paths {
                     st.count += 1;
                 }
             }
+            // The fees, less what is burned, as one note to the aggregator's key.
+            let mut fees = 0u64;
+            for (s, burn) in sv.iter().zip(burns) {
+                fees += s[20].to_canonical_u64().wrapping_sub(burn[0].to_canonical_u64());
+                st.burned += burn[0].to_canonical_u64();
+            }
+            p.fee = st.tree.set(st.count as u128, fee_note(fees, agg, &digest));
+            st.count += 1;
             for s in sv {
                 for j in 0..2 {
                     p.nfs.push(st.nfs.set(nf_key(s, j), present()));
                 }
             }
+            v.push(F::ONE);
+            v.extend(digest.elements);
+            v.extend(burns.concat());
         }
         None => {
             p.anchor_idx = vec![0; n];
             p.anchors = vec![vec![H::ZERO; DEPTH]; n];
             p.outs = vec![vec![H::ZERO; DEPTH]; 2 * n];
             p.nfs = vec![vec![H::ZERO; NF_DEPTH]; 2 * n];
+            p.fee = vec![H::ZERO; DEPTH];
+            v.extend(vec![F::ZERO; 5 + 5 * n]);
         }
     }
     let steps = hist_len(&st.hist);
     let root = st.tree.root();
     p.hist = st.hist.set(steps as u128, root);
     st.roots.insert(hk(&root), steps);
-    let mut v = st.log.elements.to_vec();
-    v.extend(flat);
-    match &inp.batch {
-        Some((sv, _)) => {
-            v.push(F::ONE);
-            v.extend(h(&sv.concat()).elements);
-        }
-        None => v.extend(vec![F::ZERO; 5]),
-    }
     st.log = h(&v);
+    st.height = height;
     p
+}
+fn fee_rho(digest: &H) -> H {
+    let mut v = vec![f(6)];
+    v.extend_from_slice(&digest.elements);
+    h(&v)
+}
+fn fee_note(value: u64, agg: &H, digest: &H) -> H {
+    note_commitment(value, agg, &fee_rho(digest))
 }
 
 struct Owned {
@@ -334,6 +400,8 @@ fn make(a: &[String]) -> Result<()> {
     let (leaf, t, layers) = circuits(n, a[4].parse()?, a[5].parse()?, a[6].parse()?);
     let fin = &layers.last().unwrap().data;
     let key = |s: usize, k: usize| h(&[f(7), f(s as u64), f(k as u64)]);
+    let agg_sk = key(5000, 0);
+    let agg = public_key(&agg_sk);
     let mut st = State::new();
     let mut owned: Vec<Owned> = Vec::new();
     for s in 1..=steps {
@@ -354,6 +422,7 @@ fn make(a: &[String]) -> Result<()> {
         let batch = if spend {
             let anchor = st.tree.root();
             let mut proofs = Vec::new();
+            let mut burns = Vec::new();
             for i in 0..n {
                 let (x, y) = (&owned[2 * i], &owned[2 * i + 1]);
                 let ins = [
@@ -361,30 +430,40 @@ fn make(a: &[String]) -> Result<()> {
                     Spend { sk: y.sk, value: y.value, rho: y.rho, siblings: st.tree.path(y.index as u128), index: y.index },
                 ];
                 let total = x.value + y.value;
-                let fee = 1_000;
+                // The last envelope's first transfer takes 7 000 out of the pool; every transfer pays 1 000.
+                let burn = if s == steps && i == 0 { 7_000 } else { 0 };
+                let mut row = vec![f(burn)];
+                row.extend(h(&[f(8), f(s as u64), f(i as u64)]).elements); // where to, on Bitcoin
+                let fee = 1_000 + burn;
                 let v0 = (total - fee) / 2;
                 let v1 = total - fee - v0;
                 let (sk0, sk1) = (key(s, 2 * i), key(s, 2 * i + 1));
                 let outs = [(v0, public_key(&sk0)), (v1, public_key(&sk1))];
-                proofs.push(leaf.prove(witness_for(&t, anchor, &ins, &outs, fee, h(&[f(s as u64), f(i as u64)]))?)?);
+                proofs.push(leaf.prove(witness_for(&t, anchor, &ins, &outs, fee, body_of(&row))?)?);
+                burns.push(row);
                 let (nf1, nf2) = (nullifier(&x.sk, &x.rho), nullifier(&y.sk, &y.rho));
                 for (j, (v, sk)) in [(v0, sk0), (v1, sk1)].into_iter().enumerate() {
                     outs_owned.push(Owned { sk, value: v, rho: output_rho(&nf1, &nf2, j as u64), index: st.count + (m + 2 * i + j) as u64 });
                 }
             }
             let sv: Vec<Vec<F>> = proofs.iter().map(|p| p.public_inputs.clone()).collect();
-            let mut p = prove_layer(&layers[0], &proofs)?;
+            let mut p = prove_layer(&layers[0], &proofs, &agg)?;
             for l in &layers[1..] {
-                p = prove_layer(l, &[p])?;
+                p = prove_layer(l, &[p], &agg)?;
             }
-            Some((sv, p))
+            Some(Batch { sv, burns, agg, proof: p })
         } else {
             None
         };
         let inp = StepInput { mints, batch };
         let bytes = write_input(&inp, fin)?;
-        check(&st, &inp, fin)?;
-        apply_input(&mut st, &inp, n);
+        check(&st, &inp, s as u64, fin)?;
+        apply_input(&mut st, &inp, s as u64, n);
+        if let Some(bt) = &inp.batch {
+            // The aggregator can find its fee note: it knows the key, the sum and the digest.
+            let fees: u64 = bt.sv.iter().zip(&bt.burns).map(|(s, b)| s[20].to_canonical_u64() - b[0].to_canonical_u64()).sum();
+            assert_eq!(st.tree.node(0, (st.count - 1) as u128), fee_note(fees, &public_key(&agg_sk), &digest_of(&bt.sv, &bt.agg)));
+        }
         std::fs::write(format!("{dir}/step-{s}.env"), &bytes)?;
         println!("envelope {s}: {} bytes ({m} mints{}), made in {:.1} s", bytes.len(), if spend { format!(", {n} transfers spending the previous envelope's notes") } else { String::new() }, t0.elapsed().as_secs_f64());
         owned = if spend { outs_owned } else { minted };
@@ -419,6 +498,9 @@ fn follow(a: &[String]) -> Result<()> {
     }
     let count_out = b.add_virtual_public_input();
     let steps_out = b.add_virtual_public_input();
+    let minted_out = b.add_virtual_public_input();
+    let burned_out = b.add_virtual_public_input();
+    let height_out = b.add_virtual_public_input();
     let vd_target = b.add_verifier_data_public_inputs();
     common.num_public_inputs = b.num_public_inputs();
     let cond = b.add_virtual_bool_target_safe();
@@ -434,6 +516,14 @@ fn follow(a: &[String]) -> Result<()> {
     let p_hist = select_hash(&mut b, cond, HashOutTarget::from_vec(pis[12..16].to_vec()), e32);
     let p_count = b.mul(cond.target, pis[16]);
     let p_steps = b.mul(cond.target, pis[17]);
+    let p_minted = b.mul(cond.target, pis[18]);
+    let p_burned = b.mul(cond.target, pis[19]);
+    let p_height = b.mul(cond.target, pis[20]);
+    // The step's block is above the last step's.
+    let gap = b.sub(height_out, p_height);
+    let gap = b.add_const(gap, -F::ONE);
+    b.range_check(gap, 32);
+    let mut minted = p_minted;
     let yes = b._true();
     let one = b.one();
     let mint_t: Vec<Vec<Target>> = (0..m).map(|_| b.add_virtual_targets(9)).collect();
@@ -449,14 +539,43 @@ fn follow(a: &[String]) -> Result<()> {
         let (r, sibs) = apply(&mut b, yes, root, &bits, zero_h, cm);
         root = r;
         idx = b.add(idx, one);
+        minted = b.add(minted, mt[0]);
         mint_paths.push(sibs);
     }
+    b.range_check(minted, 63);
+    b.connect(minted, minted_out);
     let has_batch = b.add_virtual_bool_target_safe();
     let batch_proof = b.add_virtual_proof_with_pis(&agg.common);
     let batch_vd = b.constant_verifier_data(&agg.verifier_only);
     b.conditionally_verify_proof_or_dummy::<C>(has_batch, &batch_proof, &batch_vd, &agg.common)?;
     let st_t: Vec<Vec<Target>> = (0..n).map(|_| b.add_virtual_targets(25)).collect();
-    let digest = b.hash_n_to_hash_no_pad::<PoseidonHash>(st_t.concat());
+    let agg_t = b.add_virtual_targets(4);
+    let mut dv = st_t.concat();
+    dv.extend_from_slice(&agg_t);
+    let digest = b.hash_n_to_hash_no_pad::<PoseidonHash>(dv);
+    // Burns: each transfer's body hash opens to a value and a destination; the rest of its fee field is the fee.
+    let burn_t: Vec<Vec<Target>> = (0..n).map(|_| b.add_virtual_targets(5)).collect();
+    let mut fees = b.zero();
+    let mut burned = b.zero();
+    for (s, burn) in st_t.iter().zip(&burn_t) {
+        let mut v = vec![b.constant(f(5))];
+        v.extend_from_slice(burn);
+        let body = b.hash_n_to_hash_no_pad::<PoseidonHash>(v);
+        for k in 0..4 {
+            let d = b.sub(body.elements[k], s[21 + k]);
+            let z = b.mul(d, has_batch.target);
+            b.assert_zero(z);
+        }
+        b.range_check(burn[0], 62);
+        let net = b.sub(s[20], burn[0]);
+        b.range_check(net, 62);
+        fees = b.add(fees, net);
+        burned = b.add(burned, burn[0]);
+    }
+    let burned = b.mul(burned, has_batch.target);
+    let burned = b.add(p_burned, burned);
+    b.range_check(burned, 63);
+    b.connect(burned, burned_out);
     for k in 0..4 {
         let d = b.sub(digest.elements[k], batch_proof.public_inputs[k]);
         let z = b.mul(d, has_batch.target);
@@ -488,6 +607,21 @@ fn follow(a: &[String]) -> Result<()> {
             out_paths.push(sibs);
         }
     }
+    // The fees as one note to the aggregator's key; its rho follows from the batch.
+    let fee_path = {
+        let mut v = vec![b.constant(f(6))];
+        v.extend_from_slice(&digest.elements);
+        let rho = b.hash_n_to_hash_no_pad::<PoseidonHash>(v);
+        let mut v = vec![b.constant(f(2)), fees];
+        v.extend_from_slice(&agg_t);
+        v.extend_from_slice(&rho.elements);
+        let cm = b.hash_n_to_hash_no_pad::<PoseidonHash>(v);
+        let bits = b.split_le(idx, DEPTH);
+        let (r, sibs) = apply(&mut b, has_batch, root, &bits, zero_h, cm);
+        root = r;
+        idx = b.add(idx, has_batch.target);
+        sibs
+    };
     let mut nfroot = p_nfroot;
     let mut nf_paths = Vec::new();
     for s in &st_t {
@@ -503,9 +637,13 @@ fn follow(a: &[String]) -> Result<()> {
     let (hist, hist_path) = apply(&mut b, yes, p_hist, &hbits, zero_h, root);
     let mut v = p_log.elements.to_vec();
     v.extend(mint_t.concat());
+    v.push(height_out);
     v.push(has_batch.target);
     for k in 0..4 {
         v.push(b.mul(digest.elements[k], has_batch.target));
+    }
+    for x in burn_t.concat() {
+        v.push(b.mul(x, has_batch.target));
     }
     let new_log = b.hash_n_to_hash_no_pad::<PoseidonHash>(v);
     b.connect_hashes(new_log, log_out);
@@ -532,16 +670,27 @@ fn follow(a: &[String]) -> Result<()> {
         pw.set_verifier_data_target(&vd_target, &step.verifier_only)?;
         pw.set_bool_target(has_batch, inp.batch.is_some())?;
         let zero = vec![vec![F::ZERO; 25]; n];
-        let sv = match &inp.batch {
-            Some((sv, q)) => {
-                pw.set_proof_with_pis_target(&batch_proof, q)?;
-                sv
+        let zero5 = vec![vec![F::ZERO; 5]; n];
+        let (sv, burns, agg) = match &inp.batch {
+            Some(bt) => {
+                pw.set_proof_with_pis_target(&batch_proof, &bt.proof)?;
+                (&bt.sv, &bt.burns, bt.agg)
             }
             None => {
                 pw.set_proof_with_pis_target(&batch_proof, &dummy_batch)?;
-                &zero
+                (&zero, &zero5, H::ZERO)
             }
         };
+        pw.set_target_arr(&agg_t, &agg.elements)?;
+        for i in 0..n {
+            pw.set_target_arr(&burn_t[i], &burns[i])?;
+        }
+        for d in 0..DEPTH {
+            pw.set_hash_target(fee_path[d], p.fee[d])?;
+        }
+        pw.set_target(minted_out, f(st.minted))?;
+        pw.set_target(burned_out, f(st.burned))?;
+        pw.set_target(height_out, f(st.height))?;
         for k in 0..m {
             pw.set_target_arr(&mint_t[k], &inp.mints[k])?;
             for d in 0..DEPTH {
@@ -588,8 +737,10 @@ fn follow(a: &[String]) -> Result<()> {
                 Err(_) => break,
             },
         };
+        // The block's height is the enumerator's word, as a mint's backing is.
+        let height: u64 = std::fs::read_to_string(format!("{dir}/step-{s}.env.height")).ok().and_then(|x| x.trim().parse().ok()).unwrap_or(s as u64);
         let t0 = Instant::now();
-        let inp = match admit(&st, &raw, m, n, agg) {
+        let inp = match admit(&st, &raw, height, m, n, agg) {
             Ok(i) => i,
             Err(e) => {
                 println!("envelope {s} ({} bytes, {from}): skipped, {e}", raw.len());
@@ -598,13 +749,13 @@ fn follow(a: &[String]) -> Result<()> {
             }
         };
         let checked = t0.elapsed().as_secs_f64() * 1000.0;
-        let paths = apply_input(&mut st, &inp, n);
+        let paths = apply_input(&mut st, &inp, height, n);
         let t0 = Instant::now();
         let proof = step.prove(witness(&inp, &paths, &st, &last)?)?;
         let secs = t0.elapsed().as_secs_f64();
         check_cyclic_proof_verifier_data(&proof, &step.verifier_only, &step.common)?;
-        let what = if inp.batch.is_some() { format!("{m} mints and {n} transfers") } else { format!("{m} mints") };
-        sizes(&format!("envelope {s} ({} bytes, {from}; checked in {checked:.0} ms): a step with {what}; {} notes in the tree", raw.len(), st.count), &step, &proof, secs)?;
+        let what = if let Some(bt) = &inp.batch { format!("{m} mints, {n} transfers, {} burned", bt.burns.iter().map(|x| x[0].to_canonical_u64()).sum::<u64>()) } else { format!("{m} mints") };
+        sizes(&format!("envelope {s} ({} bytes, {from}; checked in {checked:.0} ms): a step at height {height} with {what}; {} notes in the tree", raw.len(), st.count), &step, &proof, secs)?;
         last = Some(proof);
         last_bytes = raw;
         s += 1;
@@ -612,25 +763,31 @@ fn follow(a: &[String]) -> Result<()> {
     println!("the follower's state: {}", st.line());
 
     // Envelopes a follower does not apply.
-    let refuse = |name: &str, raw: &[u8]| {
-        let r = admit(&st, raw, m, n, agg);
+    let refuse = |name: &str, raw: &[u8], height: u64| {
+        let r = admit(&st, raw, height, m, n, agg);
         println!("{name}: {}", match &r { Err(e) => format!("skipped, {e}"), Ok(_) => "APPLIED (a bug)".to_string() });
         assert!(r.is_err());
     };
-    refuse("the last envelope a second time", &last_bytes);
-    let at_statement = 6 + m * 72 + 3 + 12 * 8; // inside the first transfer's first output commitment
-    let mut bad = last_bytes.clone();
-    bad[at_statement] ^= 1;
-    refuse("the last envelope with one bit of an output commitment changed", &bad);
-    let mut bad = last_bytes.clone();
-    let end = bad.len() - 40;
-    bad[end] ^= 1;
-    refuse("the last envelope with one bit of its proof changed", &bad);
+    let up = st.height + 1;
+    let flip = |at: usize| {
+        let mut bad = last_bytes.clone();
+        bad[at] ^= 1;
+        bad
+    };
+    let sv_at = 6 + m * 72 + 3;
+    let (burn_at, agg_at) = (sv_at + n * 200, sv_at + n * 240);
+    refuse("the last envelope a second time", &last_bytes, up);
+    refuse("the last envelope in a block not above the last step's", &last_bytes, st.height);
+    refuse("with one bit of an output commitment changed", &flip(sv_at + 12 * 8), up);
+    refuse("with its burn raised by one unit", &flip(burn_at), up);
+    refuse("with its burn sent elsewhere", &flip(burn_at + 8), up);
+    refuse("with another aggregator's key in place of its own", &flip(agg_at), up);
+    refuse("with one bit of its proof changed", &flip(last_bytes.len() - 40), up);
     // And the step itself has no proof for the replay, whatever the follower's check says.
     {
         let inp = read_input(&last_bytes, m, n, agg)?;
         let mut st2 = st.copy();
-        let paths = apply_input(&mut st2, &inp, n);
+        let paths = apply_input(&mut st2, &inp, up, n);
         let pw = witness(&inp, &paths, &st2, &last)?;
         let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| step.prove(pw).is_err())).unwrap_or(true);
         println!("a step forced on the replayed envelope: {}", if refused { "no proof" } else { "PROVED (a bug)" });
@@ -654,6 +811,9 @@ fn follow(a: &[String]) -> Result<()> {
     let (d2, p2, s2t) = wrap(&[(&d1, &p1)], fin, false)?;
     sizes("the client's proof", &d2, &p2, s2t)?;
     assert_eq!(p2.public_inputs[0..4], st.log.elements);
+    assert_eq!(p2.public_inputs[18].to_canonical_u64(), st.minted);
+    assert_eq!(p2.public_inputs[19].to_canonical_u64(), st.burned);
+    assert_eq!(p2.public_inputs[20].to_canonical_u64(), st.height);
     assert_eq!(p2.public_inputs[4..8], st.tree.root().elements);
     println!("the client's proof carries the follower's state; query-phase bits {} (conjecture) / {} (Johnson radius)", rate_bits * queries + pow as usize, rate_bits * queries / 2 + pow as usize);
     Ok(())
