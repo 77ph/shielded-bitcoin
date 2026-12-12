@@ -52,3 +52,7 @@ original forms) and counted at half (the Johnson radius).
 
 Plonky2 needs a nightly Rust toolchain. Memory: 14 GB for the runs in
 the study's table, on two threads.
+
+`--bin compose` checks the facts §4.0f's composition argument uses:
+two proofs of one transfer differ, and so do two proofs above the same
+transfer proofs (the library randomises unused public-input wires).

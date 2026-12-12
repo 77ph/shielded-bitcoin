@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.10)
+# The post-quantum thread: a study before any code (draft v2.11)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -1098,6 +1098,83 @@ batch's fees, which were public one by one already. Ordering between
 aggregators is whatever the blocks say. Only the replay was forced
 past the follower's check into the prover; the other refusals are
 the follower's, with the same constraints in the step behind them.
+
+### 4.0f Zero knowledge in the transfer's proof only: the argument, and where it stops (v2.11)
+
+§4.0a's first result was used ever since and only asserted. Written
+out, with the one fact it rests on checked
+(`src/bin/compose.rs`).
+
+**The setting.** A user proves a transfer with a zero-knowledge
+proof π_i for a public statement x_i. An aggregator, who sees the
+π_i, proves "I know proofs that verify for x_1 … x_n" with a proof Π
+that has no zero knowledge of its own, and a few more such proofs
+above it. The public sees the x_i and the last proof. The claim:
+the public learns nothing about the transfers' witnesses beyond
+the x_i, and neither does the aggregator.
+
+**The argument.**
+
+1. *The aggregator's view* is (x_i, π_i): the transfer proof's own
+   zero knowledge, nothing to add.
+2. *The upper prover has no input but the proofs.* It is given the
+   π_i and public data; no witness of a transfer reaches it. So Π is
+   a randomised function f of the π_i, with coins independent of
+   every witness.
+3. *Post-processing.* If a simulator S makes, from x_i alone,
+   proofs that no efficient distinguisher tells from real ones,
+   then f applied to S's proofs is not told from f applied to real
+   ones: a distinguisher for the pair after f, composed with f, is a
+   distinguisher before it. So "run S, then run the upper prover on
+   what S made" simulates the public's view.
+
+**What was checked.** Step 2's "function of the proofs" is by
+construction: `wrap` takes proofs. Whether f is deterministic does
+not matter to the argument, and the first guess here was wrong: two
+upper proofs made from the same transfer proofs differ in every
+commitment. The library fills the unused wires of the public-input
+row with fresh random values in every configuration
+(`randomize_unused_pi_wires`, against a division by zero in the
+permutation argument). Those coins are the prover's own. Two
+transfer proofs of one witness agree in 0.7 % of their bytes, as a
+randomised proof should.
+
+**Where it stops.** Step 3 needs the upper prover to accept what S
+made. In the model where the transfer proof's zero knowledge is
+proven, S programs a random oracle: its proofs verify against the
+programmed oracle, and against no fixed hash function. The upper
+circuit verifies with a fixed function, Poseidon, written out as
+gates. So S's proofs do not satisfy the circuit, and step 3 has
+nothing to run on. This is not a defect of the batch: no
+non-interactive proof without a setup has a simulator against a
+fixed hash at all, and every recursive proof from hashes proves its
+soundness across the same gap.
+
+**What closes it, in a model.** An oracle whose queries a proof can
+speak about. Chen, Chiesa and Spooner [CCS22, cited by its
+abstract] give one, a low-degree encoding of a random oracle,
+relative to which transparent proofs exist that "can directly prove
+a computation about its own verifier". There the upper prover and
+the simulator share the oracle, S's programmed proofs are accepting
+for the upper circuit, and steps 1–3 go through as written, given a
+transfer proof that is zero knowledge relative to that oracle. The
+remaining step is the usual one: the oracle is instantiated by
+Poseidon.
+
+**So the claim's standing is:** as strong as recursion's own
+soundness claim in this family, by the same heuristic, and no
+stronger. Three things it does not cover:
+
+* *The transfer proof's zero knowledge itself.* The library's
+  zero-knowledge configuration (blinding rows, salted leaves) is its
+  authors' construction; no proof of it was read here, and the
+  library is archived.
+* *Leakage outside the proofs.* Proving time, which transfers share
+  a batch, who handed them to the aggregator and when.
+* *An aggregator that keeps the π_i.* It holds proofs the public
+  never sees. Zero knowledge says they reveal nothing; it is still
+  more than the public has, and a flaw in the transfer proof's
+  blinding would be visible to the aggregator first.
 
 ### 4.1 What C adds, as analysis
 
@@ -2253,7 +2330,7 @@ version of the study that moves a row says so in the changelog.
 | 10 | The swap's hash-locked legs and the fee vault's authorisation keys under another signature scheme | not analysed | — |
 | 11 | The commit's key path rests on secp256k1 | noted; an output type without a key path removes it | §5.1d |
 | 13 | Who aggregates, how it is paid, and what a batch's anchor is | **a first answer runs**: the fees as one note to a key the batch's proof binds; ordering between aggregators and the note's spending not shown | §4.0e |
-| 14 | Is "zero knowledge only in the inner proof" sound as a composition? | argued, not proven | §4.0a |
+| 14 | Is "zero knowledge only in the inner proof" sound as a composition? | written out: a post-processing argument that holds in an oracle model where proofs can speak about the oracle, and by the usual instantiation heuristic outside it; the transfer proof's own zero knowledge is the library's claim | §4.0f |
 | 15 | The hash-only transfer relation: review, note encryption, addresses | an experiment's relation, unreviewed | §4.0a |
 | 16 | The same batch in a maintained system (Plonky3 recursion) and at a stated full soundness | not started | §4.0a |
 | 12 | A test network of Bitcoin's own with the output type | no public one; a regtest of a Core branch is run here | §5.1f |
@@ -2333,6 +2410,9 @@ Machine's copy, arXiv directly):
   false); [KKH26] Krachun, Kazanin, Haböck, IACR ePrint 2026/782 (a
   counterexample near capacity over prime fields). Both through their
   abstracts, not read in full.
+* [CCS22] Chen, Chiesa, Spooner, "On Succinct Non-Interactive
+  Arguments in Relativized Worlds", IACR ePrint 2022/383, through its
+  abstract.
 * Plonky2 1.1.0 (crates.io), as built in `experiments/plonky2-zk-shrink`.
 * `bitcoin-hashcover/bips` at `4419bc3` (`bip-checkshrincs.md`);
   `bitcoin-hashcover/bitcoin` at `81b42da`; Delving Bitcoin topics
@@ -2340,6 +2420,13 @@ Machine's copy, arXiv directly):
   SHRINCS keys from a BIP39 seed phrase"), read 12 December 2026.
 
 ## 8. Changelog
+
+* **v2.11** (12 December 2026) — §4.0f: the argument for zero
+  knowledge in the transfer's proof only, written out: post-processing
+  of the transfer proof's simulator, the point where a programmed
+  oracle meets a fixed hash in a circuit, and the model that closes
+  it. The upper proofs turned out randomised too (the library fills
+  unused public-input wires), which the argument does not need.
 
 * **v2.10** (12 December 2026) — §4.1a: the batch's cost with ML-KEM
   ciphertexts in the body. They become the larger part from about 58
