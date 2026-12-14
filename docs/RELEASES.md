@@ -87,9 +87,13 @@ alone, it is the check (it packages and builds every crate and uploads nothing).
      owner `77ph`, its name `shielded-bitcoin`, the workflow's file name `publish-crates.yml` and the
      environment `crates-io`. Moving or renaming the repository, the file or the environment stops it
      until the entries are changed to match.
+   - Published as `0.1.0-pre.1` on 2026-12-13 (UTC), by hand from its tag
+     ([docs/releases/v0.1.0-pre.1.md](releases/v0.1.0-pre.1.md)). The environment `crates-io` exists since
+     2026-12-12; the crates' entries on crates.io are the next step, so the workflow has not run yet.
 2. **npm.** Create the organisation `shbtc` on npmjs.com (free for public packages). Then, logged in with
-   two-factor authentication, in each folder under `packaging/npm/`: `npm publish --access public`.
+   two-factor authentication, in each folder under `packaging/npm/`: `npm publish --access public`. Done for `shbtc`, `shbtc-cli` and `shbtc-core` on
+   2026-12-12 (UTC).
 3. **PyPI.** In each folder under `packaging/pypi/`: `uv build`, then `uv publish`. Add a second owner to
-   each project.
+   each project. Done for `shbtc`, `shbtc-cli` and `shbtc-core` on 2026-12-12 (UTC).
 
 The pointer packages are published once, at `0.0.1`, and change only if their text has to.
