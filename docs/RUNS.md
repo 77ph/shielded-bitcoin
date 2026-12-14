@@ -58,7 +58,7 @@ Every transaction is public on [mempool.space/signet](https://mempool.space/sign
 | mint 5 000 to alice (89-byte envelope, vault paid) | 328292 | `ae97279ffdc91b8deba63c1f86585fc2a68afc9ec9f4867e2767236b89a9f855` | 241 vB, fee 242 |
 | bob funded with 2 000 for fees | 328292 | `2d82a5f63eafa897723a6daed70e8842810816d24a0b68710f5ac8dabe81fb5a` | 141 vB |
 | alice pays bob 2 000 shielded, change 3 000 (668-byte envelope, anchor 328292) | 328295 | `b494ea0e62abf716278ba39c3456246e8a8a9380c57c1edb8ddd994795f3542c` | 793 vB |
-| bob withdraws 1 000 to `tb1qxtws…`: transfer to the operator + payout memo, change 1 000 (anchor 328295) | 328298 | `cc6132cbc1c00773097051ddab98bb4d5f1ccaba3d34d1ec10f15f29ce889bfc` | 838 vB |
+| bob withdraws 1 000 to `tb1qxtws5pnknuvxqhp9w6uvvcq6uyc3frszw83xjz`: transfer to the operator + payout memo, change 1 000 (anchor 328295) | 328298 | `cc6132cbc1c00773097051ddab98bb4d5f1ccaba3d34d1ec10f15f29ce889bfc` | 838 vB |
 | operator pays 1 000 from the vault (`sb payouts`) | 328300 | `57e792fe3371c6ff48a0e1ee5d5af2e6698f5f45fca79e89abd6fa46996206d2` | — |
 
 End state at 328300: tree 5 leaves, 3 accepted events (tx 144 of 328292,
@@ -78,7 +78,7 @@ on the public network.
 |---|---|---|---|
 | mint 1 000 to alice | 328301 | `56897dd859abf93f0807cac786c3689e8988a603e1e1480c7e2efecd99907aeb` | 242 vB |
 | alice pays bob 400 shielded, change 600 (700-byte envelope, anchor 328301) | 328304 | `73eefe2b82cc744214ab3bdc8abbac237c1d627145c935b6328888e98c742d31` | 892 vB |
-| bob withdraws 200 to `tb1qxtws…`, change 200 (anchor 328304) | 328308 | `131f8973769192e2ecd02a3e7d32e6cee9ee8a3c985f68866ae876af415e837a` | 839 vB |
+| bob withdraws 200 to `tb1qxtws5pnknuvxqhp9w6uvvcq6uyc3frszw83xjz`, change 200 (anchor 328304) | 328308 | `131f8973769192e2ecd02a3e7d32e6cee9ee8a3c985f68866ae876af415e837a` | 839 vB |
 | operator payout of 200 | — | refused: 200 sat is below the P2WPKH dust limit, mempool.space rejected the transaction (HTTP 400) | — |
 
 All three envelopes were relayed and accepted (3 events, 0 rejections);
@@ -342,7 +342,7 @@ directly.
 send`): proving at anchor 328 524 (tip 328 526 at the time, depth 3
 before the next block),
 then `holding the carrier for 156 s before publishing (--delay 60-180)`,
-then the broadcast of `6d062107…` (825 vB, 1 sat/vB) at 15:00:25 UTC.
+then the broadcast of `6d062107321a48015b321ae8f74251321039e71eeae684e817db74ab1b365fb5` (825 vB, 1 sat/vB) at 15:00:25 UTC.
 The anchor was re-checked against the tip when the hold ended (window
 `W` 100). The carrier was in block **328 527**, 43 seconds after the
 broadcast; replay accepted it as the first transfer of that block seen by
@@ -402,7 +402,7 @@ moved to a-0.2 after the review's parity finding of 3 November), mempool.space E
 source, 1 sat/vB, anchor depth 3. The development vault is alice's own
 funding script, as in the swap drill, so the mint's vault payment
 returned to her fee coins; those came from the paper deployment's
-operator wallet (4 150 sat in `54bef760…`, block 328 966: the family's
+operator wallet (4 150 sat in `54bef760f0dd0129f774174d43a65439d5f63080dd55aec9e0669a364580f88e`, block 328 966: the family's
 funding keys are its own, so a paper-profile wallet could only fund it
 transparently). On the laptop a `send` took 11.4–11.7 s and 535 MB: the
 proving key is derived from the deterministic parameters at every call
@@ -410,9 +410,9 @@ proving key is derived from the deterministic parameters at every call
 
 | Step | Heights (commit, reveal) | Pair | Size |
 |---|---|---|---|
-| mint 1 000 to alice (89-byte envelope, vault paid by the reveal) | 328969 | `671d5399…` + `c3981a2f…` | 153 + 171 = 324 vB |
-| alice pays bob 400 shielded, change 600 (4 924-byte envelope, anchor 328970) | 328973 | `6ad5c4f6…` + `2a70ba59…` | 221 + 1 356 = 1 577 vB |
-| alice pays the operator 200 shielded, change 400 (anchor 328974) | 328977 | `fda76086…` + `a8a3921f…` | 258 + 1 356 = 1 614 vB |
+| mint 1 000 to alice (89-byte envelope, vault paid by the reveal) | 328969 | `671d5399e7cd4c7caeebce2a1105d3a4d3fa0938ed6bfe20e3b6fbf943c341ed` + `c3981a2f4afcceee6d6bba441b10fd92b616b4422f1a00c346abbb5aa73780c3` | 153 + 171 = 324 vB |
+| alice pays bob 400 shielded, change 600 (4 924-byte envelope, anchor 328970) | 328973 | `6ad5c4f61ffd8ad2b8eca8f4b326d2d10ec69f472c88a9a277603487357926fd` + `2a70ba597171c908de9ab8cbe5120c819f21ba70992c80f6fa351c2fbb012d39` | 221 + 1 356 = 1 577 vB |
+| alice pays the operator 200 shielded, change 400 (anchor 328974) | 328977 | `fda760866a23594e0c5dfa38d3979f8f91b519436d1894da89df74e640d595e3` + `a8a3921fcfc9a62208bca38d674bb33323321c30eb8d3c6c906c6de0c05103cc` | 258 + 1 356 = 1 614 vB |
 
 3 accepted events, 0 rejections; alice 400, bob 400, operator 200
 shielded, each wallet scanning its notes from the chain. The reveal of a
@@ -561,20 +561,20 @@ accepts — and the note's lock was released with `sb unlock`. Since the same ho
 `publish` in both families refuses an outbox entry whose anchor is
 outside the window at the tip before any carrier is paid for
 (`PUBLICATION.md` §2.3). The fresh send at 13:22 UTC (alice to bob
-1 200, anchor 331274) had its commit `d175f842…` reach the mempool and
+1 200, anchor 331274) had its commit `d175f8421c00d06c3de54bf5d09d3aea98f1022004bdc9df42f02020e5d282f8` reach the mempool and
 its reveal refused as `bad-txns-inputs-missingorspent`, most likely
 because the Esplora instance asked to broadcast the reveal had not yet
 seen the commit (`WITNESS-CARRIER.md` §7). The reveal is now retried five times three
 seconds apart, and `publish --reveal`, added to the A family's
 `publish` for it, spends a commit the network has seen: at 13:41 UTC it
-broadcast the reveal `4fedea5d…` (1 356 vB) over the commit's output;
+broadcast the reveal `4fedea5d5cfe5b228c11646450de06994b5b0b41b3ca114050b14a81b074f001` (1 356 vB) over the commit's output;
 the commit confirmed in block 331277, the carrier in 331283 (tx 134),
 where the deployment's indexer accepted the transfer with its leaves at
 position 1 — note tree of three leaves, two nullifiers, two accepted
 events and the one rejected envelope. The operator's 800 (anchor
 331284) at 14:42 UTC went through the retry on the real network: the
-commit `168cf9e8…` (153 vB), the first reveal refused for the same
-reason, the second accepted — the reveal `eb427c98…` (1 356 vB), 1 509
+commit `168cf9e87d256df618db5ab8f5d053da47b90f3e301f4ea8cb6c043266259139` (153 vB), the first reveal refused for the same
+reason, the second accepted — the reveal `eb427c98fdb0ceac5dade66b83c70c030067c62302ce832492f7e34d75866e8e` (1 356 vB), 1 509
 vB for the pair; commit and reveal confirmed together in block 331287
 (the carrier tx 496), where the indexer accepted the transfer with its
 leaves at position 3. After the two transfers (`sb scan` at block
@@ -1086,7 +1086,7 @@ set, so the follower of c857a78 was started at 20:28:59 UTC in a second
 fresh data directory with the same profile and arguments (`--proofs 2
 --slots 4 --empty 8 --k-q 18 --k-p 18`, `--settle 1800 --confirm 3`), the
 old follower stopped between steps a moment before; the old directory
-with its 477 steps and the key set `4764610…` stays as the record of the
+with its 477 steps and the key set `476461074b30810a4de3bf3a8603af6bbf2bc1eefb1b5d47f9a1ba812614f6ad` stays as the record of the
 second chain. A smoke run of the new binary against the old directory
 was refused first — "t_q.vk: a key of another circuit" — which is the
 decider's check of §6 doing its job across the change. Keys generated in
@@ -1128,7 +1128,7 @@ a transfer slot with a public value, in 3b5ca17). A new transfer
 statement is a new transfer key — profile a-0.5, identifier
 `48f00aedb62e2590488f2a47c8153e7707826e2542d08d770b9af33c5bc8df2f` —
 and a deployment profile pins its transfer key, so the chain of
-`signet-a-2` (profile a-0.3, `a187598…`) cannot carry the new circuits:
+`signet-a-2` (profile a-0.3, `a187598868b153c740ca763395e1cda274dd9c9718c9c1472408296f478ab028`) cannot carry the new circuits:
 a third deployment, `signet-a-3`, starts from its own genesis with a
 fresh vault. The third chain of `signet-a-2` stopped at step 188
 (blocks 332107–332115) and stays in its directory with its two
@@ -1165,15 +1165,15 @@ reorganisation (a mint) 254.2 s; block 1003 as two fragments 507.2 s.
 **The third deployment** (`deployments/signet-a-3.json`, made on the
 laptop by `profile-new --family a-halo2` of 3b5ca17 at 11:08 UTC, the
 tip at 333556): profile a-0.5, activation **333570**, `const_salt`
-derived from the name (`005d540b…`), window 100, `k_min` 1, anchor depth
+derived from the name (`005d540b898ce3c4c8fd704ff7562e9b4de66d6245309862680c7e8e9920747a`), window 100, `k_min` 1, anchor depth
 3, the witness carrier, and the development vault the funding script of
-a fresh operator wallet (`00143d7b569f…`; three wallets made under the
+a fresh operator wallet (`00143d7b569f7cfaf9d7066714b93fc1f94a05e36282`; three wallets made under the
 profile, operator, alice and bob). Its funding came from the second
 deployment's wallets — not from their notes, which stay where they are,
 but from alice's transparent fee coins (42 403 sat): 25 000 to the new
 alice, 5 000 to the new bob and 10 000 to the new vault, three plain
-payments confirmed in block 333563 (`29b26f9d…`, `e5af72af…`,
-`805c454f…`; a second payment broadcast six seconds after the first
+payments confirmed in block 333563 (`29b26f9d9daa1c264f092c950f7f0a9da6eb32e23b5e0b603644d9c8327c7af1`, `e5af72afc63a07a75406aaddb05515a30fc891dff0de10ba3e89b461622024bd`,
+`805c454f9e0969ee6a67ca76a394b99e4af4a2445742000a09de2becca838024`; a second payment broadcast six seconds after the first
 spent the same coin, the wallet not yet seeing the first in the
 explorer's mempool, and the network refused it as an underpaid
 replacement — the retry a minute later went through). The old vault's
@@ -1214,7 +1214,7 @@ transfer key's 1 048 644 and 60 608, `meta` 53) — and waited for the
 activation from the genesis digest `2663293c8a6551d23100e43553eb5580e8
 ead1f5f3f1b4727a3fef4fda5b0f21`, 11.6 GB resident while it waited.
 Block 333570 came at 13:02 UTC and alice's mint of 3 000 (the pair
-`a27d5a62…`/`7fb53611…`, 153 + 171 = 324 vB, an 89-byte envelope) was
+`a27d5a62d06769f8cb46fa5ed658ffefa47799ee2079862bca6e23680d7af2c8`/`7fb5361127edd5515090be6a7d023fab60650d79f59dfcef4c883d58811ede56`, 153 + 171 = 324 vB, an 89-byte envelope) was
 published against it within twenty seconds; it confirmed in 333571,
 where the follower accepted it (`height 333571 tx 75: accepted Mint,
 leaves at 0`). **Step 1** is blocks 333570–333571 — one without events,
@@ -1251,20 +1251,20 @@ resident each time — the figures of 25 November (8.2–8.3 s, 0.50–0.52 s,
 against blockstream.info, each event once its predecessor was confirmed
 and the anchor depth reached; UTC). The mint's reveal paid the vault its
 3 000 in block 333571, and alice's plain payment of **11 000** to the vault
-(`6049c54b…`, 141 vB) confirmed in 333572 — so the ledger's `U` reads
+(`6049c54bf64c34bdeb595960540c33ea8c91fe62960ca25e1e441453c405daa2`, 141 vB) confirmed in 333572 — so the ledger's `U` reads
 **14 000 in two outputs**, the mint's backing and the top-up, and never
 the 10 000 of block 333563. At 13:20, with the mint three deep, alice
-sent bob **1 200**: a 4 924-byte envelope, the pair `d984937c…`
-(153 vB) / `ec5ca851…` (1 356 vB), 1 509 vB, confirmed in 333575 (tx 151,
+sent bob **1 200**: a 4 924-byte envelope, the pair `d984937c1fc65d699e4e93a02882e1eaaa0c6bbaecec74b5ed37070c4974d9fd`
+(153 vB) / `ec5ca851d83508186ff3882dbc35677a7ffa4a66a4c36e4f8bf86dfa0e968e09` (1 356 vB), 1 509 vB, confirmed in 333575 (tx 151,
 leaves 1..3). At 14:08, with the transfer three deep, bob asked to
 withdraw 500 and the client refused before proving — *withdraw amount
 500 is below the dust limit (546 sat); the operator could not pay it* —
 the guard of #9 that keeps a burn from naming a payout no transaction
 can carry. Bob's **withdraw of 600** then: *proving burn of 600 sat to
-tb1q5kdddff… (anchor 333576)* — a **4 967-byte** envelope of kind
+tb1q5kdddffw99048xnp6yqyjprs5u6xd9g3td9887 (anchor 333576)* — a **4 967-byte** envelope of kind
 `0x04`, 43 more than the transfer's: the 8-byte value, a length byte and
 the destination script zero-padded to 34, all under the proof — the
-pair `38c95edb…` (153 vB) / `d8bcbc16…` (1 367 vB), 1 520 vB, confirmed
+pair `38c95edb9a20d5553ff9da96502cf8930865e0bb4ef2cf82db5abdec9d42190f` (153 vB) / `d8bcbc16574f9de5339fd3d4bbd3c02ffe0a94e923dd437b583f7c46c4b1e6a3` (1 367 vB), 1 520 vB, confirmed
 in **333579**, where replay accepted it
 as a *Burn* (tx 190, leaves 3..5): *supply: minted 3 000, burned 600, in
 the pool 2 400; vault: 14 000 in 2 unspent outputs against the pool's
@@ -1272,8 +1272,8 @@ the pool 2 400; vault: 14 000 in 2 unspent outputs against the pool's
 600 of change and a zero note — and his 1 200 spent; alice holds her
 1 800 of change. One block later, at 14:37, the operator's `payouts`
 read *vault 14 000 sat (0 in flight), pool 2 400 sat, 0 breach(es), 0
-overdue; 1 pending payout: 600 sat to tb1q5kdddff… (burn in
-`d8bcbc16…`)* and paid it in **`69e273cf…`** (140.5 vB, fee 141): the
+overdue; 1 pending payout: 600 sat to tb1q5kdddffw99048xnp6yqyjprs5u6xd9g3td9887 (burn in
+`d8bcbc16574f9de5339fd3d4bbd3c02ffe0a94e923dd437b583f7c46c4b1e6a3`)* and paid it in **`69e273cf195744d41787d6904b6c8cad7a0c85a0f03240c89c3296448948019a`** (140.5 vB, fee 141): the
 input is the 11 000 top-up of block 333572 — the ledger's largest coin,
 which is why the top-up was sized above the invisible 10 000 — and the
 outputs 600 to bob's address and 10 259 of change back to the vault's

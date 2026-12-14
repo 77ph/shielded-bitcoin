@@ -32,7 +32,7 @@ risk this review is centred on.
 **The envelope is committed, not merely carried.** The commitment
 (`sb-cli`'s `witness.rs`) is a single-leaf taproot output whose internal key
 is BIP 341's "nothing up my sleeve" NUMS point
-(`50929b74c1a04954…ce803ac0`), tweaked by the one leaf — the envelope
+(`50929b74c1a04954b78b4b6035e97a5e078a5a0f28ec96d547bfee9ace803ac0`), tweaked by the one leaf — the envelope
 tapscript. Two consequences, both checked: the output key has no known
 discrete log, so the **key path is unspendable** and the only spend is the
 script path that reveals the committed leaf; and the control block lets
