@@ -32,7 +32,8 @@ Two files, both examples for `Plonky3/Plonky3-recursion` at `3a69ba6`:
   library's tests and not from an example: leaves that export a
   statement, the trusted 2-to-1 aggregation, a root verified against
   the whole batch's statements and against three wrong lists (§4.0j).
-  `sb_batch <transfers> <log_blowup> <queries> <query_pow_bits> [digest 0|1] [hiding 0|1]`,
+  `sb_batch <transfers> <log_blowup> <queries> <query_pow_bits> [digest 0|1] [hiding 0|1] [root_log_blowup root_queries root_pow_bits]`
+  (the last three put the root alone under its own configuration),
   for example `sb_batch 8 4 27 16 1 1`.
 
 The relation text differs between the standalone file and the other two in one call: the

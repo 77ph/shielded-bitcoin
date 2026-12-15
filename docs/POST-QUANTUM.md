@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.18)
+# The post-quantum thread: a study before any code (draft v2.19)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -1426,11 +1426,45 @@ is 3 KB larger.
 * *It is not yet a better one.* Eight transfers: 222 KB and 286 s
   here against 130 KB and about 105 s on Plonky2 (§4.0e), which
   also carries the chain's step. The last proof here is at a blow-up
-  of 16, Plonky2's at 256; a blow-up of 64 or more for the root
-  alone was not run and is where the bytes are (§4.0g, §4.0h).
-* *Not done:* a root at a higher blow-up than its tree; the
-  fixed-width statement; the step; the library's quintic extension;
-  any review.
+  of 16, Plonky2's at 256; the root alone at a higher blow-up is
+  measured below.
+* *Not done:* the fixed-width statement; the step; the library's
+  quintic extension; any review.
+
+**The root alone at a higher blow-up (v2.19).** The library takes a
+configuration per level, so the tree stays at a blow-up of 16 and
+only the last level, the one proof that goes on chain, is made
+under another: `sb_batch 8 4 27 16 1 1 <root_log_blowup>
+<root_queries> <root_pow_bits>`. Hiding leaves, eight transfers, two
+threads, queries for 124–128 conjectured bits.
+
+| Root's blow-up | Queries, grinding | Root | Last level: prepared + proved | Verified in |
+|---|---|---|---|---|
+| 16 (the row above) | 27, 16 bits | 221.8 KB | 9 s + 37 s | 11 ms |
+| 64 | 18, 16 bits | **170.4 KB** | 41 s + 222 s | 9 ms |
+| 128 | 16, 16 bits | 165.5 KB | 79 s + 309 s | 14 ms |
+| 256 | 14, 12 bits | **153.1 KB** | 201 s + 639 s | 20 ms |
+
+The two levels under the root took 235–295 s in these runs (the
+server was shared, load about 5). The three wrong lists are refused
+in every row; the portable artifact is 2 KB larger; no run met the
+20 GB cap.
+
+* *The blow-up buys 50–70 KB and no more.* From 16 to 64 the root
+  loses 51 KB for a last level about as long as the tree under it;
+  from 64 to 256 it loses 17 KB more and the last level alone takes
+  14 minutes. The preparation of the last level is paid once for a
+  batch size, the proving on every batch.
+* *The floor is near 150 KB in this construction*: §4.0h's layer
+  over one transfer came to 149.5 KB at 64, and the root of eight at
+  256 is 153.1 KB. With fewer queries the part of the proof that
+  does not depend on them shows: the opened values of every table
+  of the verifier circuit and the 64-element statement.
+* *Against Plonky2*: 153 KB against 130 KB, and about 18 minutes
+  against about 105 s. A higher blow-up for the root does not close
+  the gap; what remains to try is on the other side — fewer or
+  narrower tables in the last level, the fixed-width statement, the
+  quintic extension with fewer queries at a stated full soundness.
 
 ### 4.1 What C adds, as analysis
 
@@ -2623,7 +2657,7 @@ version of the study that moves a row says so in the changelog.
 | 13 | Who aggregates, how it is paid, and what a batch's anchor is | **a first answer runs**: the fees as one note to a key the batch's proof binds; ordering between aggregators and the note's spending not shown | §4.0e |
 | 14 | Is "zero knowledge only in the inner proof" sound as a composition? | written out: a post-processing argument that holds in an oracle model where proofs can speak about the oracle, and by the usual instantiation heuristic outside it; the transfer proof's own zero knowledge is the library's claim | §4.0f |
 | 15 | The hash-only transfer relation: review, note encryption, addresses | an experiment's relation, unreviewed | §4.0a |
-| 16 | The same batch in a maintained system (Plonky3 recursion) and at a stated full soundness | first measurement: Plonky3's recursion library builds and aggregates; its last proof is 1.3 × Plonky2's in bytes and far heavier to make; **the transfer relation is ported**, hidden and verified in a layer, and damaged proofs are refused without a panic; **a batch of eight with its statements bound is 222 KB in 286 s** (Plonky2: 130 KB, about 105 s); the step is not ported, and the root was not made at a high blow-up | §4.0g–§4.0j |
+| 16 | The same batch in a maintained system (Plonky3 recursion) and at a stated full soundness | first measurement: Plonky3's recursion library builds and aggregates; its last proof is 1.3 × Plonky2's in bytes and far heavier to make; **the transfer relation is ported**, hidden and verified in a layer, and damaged proofs are refused without a panic; **a batch of eight with its statements bound is 222 KB in 286 s** (Plonky2: 130 KB, about 105 s); the step is not ported, and **the root alone at a blow-up of 64–256 is 170–153 KB** for a last level of 4–14 minutes, so the blow-up does not close the gap | §4.0g–§4.0j |
 | 12 | A test network of Bitcoin's own with the output type | no public one; a regtest of a Core branch is run here | §5.1f |
 
 ## 7. Sources
@@ -2714,6 +2748,12 @@ Machine's copy, arXiv directly):
   SHRINCS keys from a BIP39 seed phrase"), read 12 December 2026.
 
 ## 8. Changelog
+
+* **v2.19** (15 December 2026) — §4.0j: the root of the Plonky3
+  batch alone at a higher blow-up than its tree: 170.4 KB at 64,
+  165.5 KB at 128, 153.1 KB at 256 (221.8 KB at 16), for a last level
+  of 4, 6 and 14 minutes; the floor of the construction is near
+  150 KB, above Plonky2's 130 KB.
 
 * **v2.18** (15 December 2026) — §4.0j: a batch proof in Plonky3's
   recursion library with the transfers' statements carried through

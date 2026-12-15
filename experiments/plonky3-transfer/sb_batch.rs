@@ -8,7 +8,7 @@
 //! statements in order. The root is checked against all leaves' statements, against
 //! the same list with two leaves swapped, and against one changed element.
 //!
-//!   sb_batch <transfers> <log_blowup> <queries> <query_pow_bits> [digest 0|1] [hiding 0|1]
+//!   sb_batch <transfers> <log_blowup> <queries> <query_pow_bits> [digest 0|1] [hiding 0|1] [root_log_blowup root_queries root_pow_bits]
 //!
 //! With `digest` a leaf exports one hash of its public inputs (8 elements); with
 //! `hiding` the leaves are proved in zero knowledge and the tree above them is not.
@@ -415,7 +415,7 @@ where
 macro_rules! level {
     ($in:ty, $proofs:ident, $statements:ident, $verifier:ident, $level:ident, $limits:ident, $d:expr) => {{
         let t = Instant::now();
-        let config = koala_bear_d4_poseidon2_binary(&$d, &$limits.verifier)?;
+        let config = koala_bear_d4_poseidon2_binary($d, &$limits.verifier)?;
         let backend = FriRecursionBackend::<16, 8, _>::new(Poseidon2Config::KOALA_BEAR_D4_W16)
             .for_extension_degree::<4>();
         let owner = TrustedPreparedAggregation::<$in, Config, BatchOnly, BatchOnly, _, 4>::new(
@@ -457,7 +457,7 @@ macro_rules! level {
 }
 
 macro_rules! run {
-    ($label:expr, $in:ty, $leaf_fn:ident, $leaf_config:expr, $n:ident, $digest:ident, $limits:ident, $d:expr) => {{
+    ($label:expr, $in:ty, $leaf_fn:ident, $leaf_config:expr, $n:ident, $digest:ident, $limits:ident, $d:expr, $dr:expr) => {{
         let n = $n;
         let digest = $digest;
         let limits = $limits;
@@ -488,10 +488,14 @@ macro_rules! run {
     }
 
         let mut level = 1;
-        let (mut proofs, mut statements, mut verifier) = level!($in, proofs, statements, verifier, level, limits, $d);
+        // The last level may run under its own descriptor: a larger blow-up
+        // for the one proof that goes on chain.
+        let first = if proofs.len() == 2 { &$dr } else { &$d };
+        let (mut proofs, mut statements, mut verifier) = level!($in, proofs, statements, verifier, level, limits, first);
         while proofs.len() > 1 {
             level += 1;
-            let (p, s, v) = level!(Config, proofs, statements, verifier, level, limits, $d);
+            let dd = if proofs.len() == 2 { &$dr } else { &$d };
+            let (p, s, v) = level!(Config, proofs, statements, verifier, level, limits, dd);
             proofs = p;
             statements = s;
             verifier = v;
@@ -533,6 +537,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     assert!(n.is_power_of_two() && n >= 2);
     let limits = ArtifactLimits::default();
     let d = descriptor(SuiteIdV1::KoalaBearD4Poseidon2BinaryFri, log_blowup, queries, pow, 0);
+    let dr = match (a.get(6), a.get(7), a.get(8)) {
+        (Some(&b), Some(&q), Some(&p)) => descriptor(SuiteIdV1::KoalaBearD4Poseidon2BinaryFri, b, q, p, 0),
+        _ => descriptor(SuiteIdV1::KoalaBearD4Poseidon2BinaryFri, log_blowup, queries, pow, 0),
+    };
     if hiding {
         // Zero knowledge in the leaves only (§4.0f): four random codewords.
         let mut seed = [0u8; 32];
@@ -543,10 +551,10 @@ fn main() -> Result<(), Box<dyn Error>> {
             HidingConfig,
             leaf_hiding,
             koala_bear_d4_poseidon2_random_codeword(&dh, &limits.verifier, StdRng::from_seed(seed))?,
-            n, digest, limits, d
+            n, digest, limits, d, dr
         );
     } else {
-        run!("plain", Config, leaf_plain, koala_bear_d4_poseidon2_binary(&d, &limits.verifier)?, n, digest, limits, d);
+        run!("plain", Config, leaf_plain, koala_bear_d4_poseidon2_binary(&d, &limits.verifier)?, n, digest, limits, d, dr);
     }
     Ok(())
 }
