@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.23)
+# The post-quantum thread: a study before any code (draft v2.24)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -1601,10 +1601,23 @@ refuses the same three wrong lists.
   the batch of eight to the byte* (39.9 KB and 16.3 KB). The root is
   still 6.2 KB larger, all of it Merkle paths: 35.3 KB against
   33.9 KB to the rows and 24.9 KB against 19.2 KB in the folding
-  rounds. Whether that is the draw of query positions, which decides
-  how much of the paths one shared proof saves, or a taller table in
-  the last level was not established; one run of each size is not
-  enough to say.
+  rounds. *Settled in v2.24:* it is the shape of the last level, not
+  chance. Repeats, same settings:
+
+  | Transfers | Root | Folding paths | Log heights of the root's tables |
+  |---|---|---|---|
+  | 8 (three runs) | 116.7, 119.1, 119.4 KB | 18.0–19.6 KB | 9, 9, 14, 14, 14, 0 |
+  | 16 | 124.2 KB | 24.3 KB | 9, 8, 14, 14, 14, 0 |
+  | 32 | 125.3 KB | 24.9 KB | not printed in that run |
+
+  The draw of query positions moves the root by about 1.5 KB either
+  way. From 16 transfers on, the root verifies a node whose children
+  are nodes and not leaves' parents, one of its tables is half as
+  tall, and the folding then has one more height to stop at: about
+  5 KB more in paths. So the root is 117–119 KB for eight and
+  124–125 KB for 16 and 32, and should stay there for larger
+  batches. Padding that table to the height of its neighbour should
+  give the 5 KB back; not tried.
 * *Time is linear in the count*, as a tree's must be, and it is the
   first level that costs: 30 s a pair on two threads. An aggregator
   with eight cores has room for four such pairs at once; not run.
@@ -2902,6 +2915,11 @@ Machine's copy, arXiv directly):
   SHRINCS keys from a BIP39 seed phrase"), read 12 December 2026.
 
 ## 8. Changelog
+
+* **v2.24** (15 December 2026) — §4.0j: repeats settle the root's
+  size with hashed statements: 117–119 KB for eight transfers (three
+  runs), 124–125 KB for 16 and 32; the step is one table of the last
+  level being half as tall, not the draw of queries.
 
 * **v2.23** (15 December 2026) — §5.1d: the SHRINCS working
   repository moved the stateful leaf index to four bytes (largest

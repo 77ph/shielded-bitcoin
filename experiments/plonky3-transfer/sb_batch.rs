@@ -569,8 +569,9 @@ macro_rules! run {
             sz(&o.final_poly)
         );
         println!(
-            "tables: {}, columns opened at a query per commitment: {:?}",
+            "tables: {} of log heights {:?}, columns opened at a query per commitment: {:?}",
             p.opened_values.instances.len(),
+            p.degree_bits,
             o.input_openings.iter().map(|b| b.opened_values[0].iter().map(|r| r.len()).sum::<usize>()).collect::<Vec<_>>()
         );
     }
