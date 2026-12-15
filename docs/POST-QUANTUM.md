@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.24)
+# The post-quantum thread: a study before any code (draft v2.25)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -1568,8 +1568,8 @@ replaced by a copy of the first.
 * *Against Plonky2* (§4.0e: 130 KB, about 105 s for eight): **119 KB
   in about 290 s, or 107 KB in about 590 s.** Smaller by 8 % or by
   18 %; slower by 2.8 or 5.6 times on two threads of a shared
-  server. The Plonky2 figure includes the chain's step, which is not
-  ported here, so the two are not yet the same statement.
+  server. (v2.21 said here that the Plonky2 figure includes the
+  chain's step. It does not: see v2.25 below.)
 * *What the three refusals show, and what they do not.* The circuit's
   hash and the one computed outside agree (the right list verifies),
   and the verifier binds the root to its statement. That the node
@@ -1621,6 +1621,71 @@ refuses the same three wrong lists.
 * *Time is linear in the count*, as a tree's must be, and it is the
   first level that costs: 30 s a pair on two threads. An aggregator
   with eight cores has room for four such pairs at once; not run.
+
+**The aggregator's key, and what the two envelopes compare (v2.25).**
+In §4.0e the proof an envelope carries is the batch's: `pool make`
+"proves no step", and the step is proved by whoever follows the
+chain. So the 130 KB of Plonky2 and the root here are the same
+object, the bytes a batch puts on chain, with one difference: the
+Plonky2 batch hashes the aggregator's key with the statements.
+Added here: the root node hashes two more limbs after its
+children's statements, private inputs of that node, so the root's
+statement is H(tag, left, right, key) and still 8 elements. The
+patch grew to 102 lines for it (a count of extra limbs, and a
+`prove_with_extra`).
+
+| Transfers | Root with the key bound | Last level |
+|---|---|---|
+| 2 (every level at 16, folded by 4) | 178.2 KB | 9 s + 33 s |
+| 8 | **120.6 KB** | 23 s + 103 s |
+| 16 | **122.9 KB** | 31 s + 124 s |
+
+Within the spread of the runs without the key (117–119 KB and
+124 KB). Refused in each: the three wrong lists, and the right list
+under another aggregator's key.
+
+* *Like for like, in bytes on chain:* **121–125 KB against 130 KB**
+  for a batch of 8 to 32 hash-only transfers, statements and the
+  aggregator's key bound, at a root blow-up of 64; about 107 KB at
+  256 (measured without the key). In time to make: 290 s against
+  about 105 s for eight.
+* *What is still not the same.* Plonky2's last proof is shaped for
+  its step to verify (a Merkle cap of height 4, which costs it
+  bytes); the leaf's soundness figures are each library's own
+  conjecture and not one stated number (§6.1 row 16); the relation
+  here has had no review.
+
+**The step in this library: a different construction (analysis).**
+§4.0b's chain is cyclic: one circuit verifies a proof of itself, and
+a client's proof stays one proof of one key however long the chain.
+This library has no such thing. A parent pins its child's
+preprocessed commitment as a constant ("trusted" sources), so a
+circuit cannot name its own key; what it calls a fixed point is
+about table shapes. What it has in place of a cycle is the
+state-transition composition (§4.0i): children prove
+[state before, state after, count], and a parent checks that the
+left's "after" is the right's "before" and adds the counts.
+
+* *A step becomes a leaf*, not a link: it verifies one batch root
+  and proves the transition of the pool's state that batch makes
+  (notes appended, nullifiers inserted, anchors in the history of
+  roots, the sums, the height, the aggregator's note). Nothing in it
+  verifies the step before.
+* *A follower needs no more than that*: it holds the state and
+  checks each step against it, as now.
+* *A client's proof of the whole history is a tree of steps*, made
+  off chain by anyone. Its key depends on the tree's shape, so the
+  shapes have to be fixed: perfect trees of 2^k steps, and a history
+  of n steps is at most log2 n proofs, one for each bit of n, where
+  the cyclic chain has one. Joining them into one proof needs a
+  parent for every pair of heights. Whether that is acceptable for a
+  light client, or whether the cycle should be built into the
+  library (a child's key as a hashed input, which it does not offer),
+  is open.
+* *Not built.* The step leaf is the pool's logic in this builder,
+  about 2 000 permutations by count from `pool.rs` against the
+  transfer's 92; it needs the hook the patch already adds, with the
+  transition's fields exported in place of a hash.
 
 ### 4.1 What C adds, as analysis
 
@@ -2825,7 +2890,7 @@ version of the study that moves a row says so in the changelog.
 | 13 | Who aggregates, how it is paid, and what a batch's anchor is | **a first answer runs**: the fees as one note to a key the batch's proof binds; ordering between aggregators and the note's spending not shown | §4.0e |
 | 14 | Is "zero knowledge only in the inner proof" sound as a composition? | written out: a post-processing argument that holds in an oracle model where proofs can speak about the oracle, and by the usual instantiation heuristic outside it; the transfer proof's own zero knowledge is the library's claim | §4.0f |
 | 15 | The hash-only transfer relation: review, note encryption, addresses | an experiment's relation, unreviewed | §4.0a |
-| 16 | The same batch in a maintained system (Plonky3 recursion) and at a stated full soundness | first measurement: Plonky3's recursion library builds and aggregates; its last proof is 1.3 × Plonky2's in bytes and far heavier to make; **the transfer relation is ported**, hidden and verified in a layer, and damaged proofs are refused without a panic; **a batch of eight with its statements bound is 222 KB in 286 s** (Plonky2: 130 KB, about 105 s); the step is not ported, and **the root alone at a blow-up of 64–256 is 170–153 KB** for a last level of 4–14 minutes, so the blow-up does not close the gap; **folded by 8 the root is 164–145.5 KB**, about 29 KB of it the statement's width, which a hash of the statements at every node removes: **119.1 KB in about 290 s, 106.7 KB in about 590 s, under Plonky2's 130 KB in bytes and 2.8–5.6 × over it in time**, by a local patch to the library that nobody has reviewed; the step is still not ported | §4.0g–§4.0j |
+| 16 | The same batch in a maintained system (Plonky3 recursion) and at a stated full soundness | first measurement: Plonky3's recursion library builds and aggregates; its last proof is 1.3 × Plonky2's in bytes and far heavier to make; **the transfer relation is ported**, hidden and verified in a layer, and damaged proofs are refused without a panic; **a batch of eight with its statements bound is 222 KB in 286 s** (Plonky2: 130 KB, about 105 s); the step is not ported, and **the root alone at a blow-up of 64–256 is 170–153 KB** for a last level of 4–14 minutes, so the blow-up does not close the gap; **folded by 8 the root is 164–145.5 KB**, about 29 KB of it the statement's width, which a hash of the statements at every node removes: **119.1 KB in about 290 s, 106.7 KB in about 590 s, under Plonky2's 130 KB in bytes and 2.8–5.6 × over it in time**, by a local patch to the library that nobody has reviewed; **with the aggregator's key bound, 121–125 KB for 8 to 32 transfers: the same object as Plonky2's 130 KB envelope**; the step is not ported and cannot be the same construction, the library having no cyclic recursion | §4.0g–§4.0j |
 | 12 | A test network of Bitcoin's own with the output type | no public one; a regtest of a Core branch is run here | §5.1f |
 
 ## 7. Sources
@@ -2916,6 +2981,14 @@ Machine's copy, arXiv directly):
   SHRINCS keys from a BIP39 seed phrase"), read 12 December 2026.
 
 ## 8. Changelog
+
+* **v2.25** (15 December 2026) — §4.0j: the aggregator's key bound
+  at the root of the Plonky3 tree at no cost in bytes (120.6 KB for
+  eight transfers, 122.9 KB for sixteen; another key refused);
+  correction: Plonky2's 130 KB envelope carries the batch's proof,
+  not the step's, so the two compare like for like; the step in
+  this library is a leaf of a tree of state transitions, the
+  library having no cyclic recursion (analysis, not built).
 
 * **v2.24** (15 December 2026) — §4.0j: repeats settle the root's
   size with hashed statements: 117–119 KB for eight transfers (three

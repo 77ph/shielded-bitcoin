@@ -1,11 +1,13 @@
 --- a/circuit/src/builder/circuit_builder.rs
 +++ b/circuit/src/builder/circuit_builder.rs
-@@ -136,6 +136,46 @@
+@@ -136,6 +136,56 @@
          builder.set_aggregation_statement_layout(left_schema, right_schema)
      }
  
 +    /// Consume two capabilities and install one hash of the two statements, left then right,
 +    /// under a domain tag: a statement of two extension limbs at every node of a tree.
++    /// `extra` further limbs, private inputs allocated here after the children's, are
++    /// hashed after the two statements (a key the node's prover binds its proof to).
 +    /// (Local addition for the Shielded Bitcoin study; not part of the library.)
 +    pub fn install_hashed_aggregation<BF>(
 +        left: Self,
@@ -13,6 +15,7 @@
 +        builder: &mut CircuitBuilder<F>,
 +        poseidon2_config: &crate::ops::Poseidon2Config,
 +        tag: F,
++        extra: usize,
 +    ) -> Result<StatementSchema, CircuitBuilderError>
 +    where
 +        BF: PrimeField64,
@@ -37,6 +40,13 @@
 +        {
 +            limbs.push(builder.recompose_base_coeffs_to_ext_with_coeff_lookups::<BF>(chunk)?);
 +        }
++        let one = builder.alloc_const(F::ONE, "one");
++        for _ in 0..extra {
++            let limb = builder.alloc_private_input("statement node extra limb");
++            // Every private input has to enter an arithmetic row; the sum is unused.
++            let _ = builder.add(limb, one);
++            limbs.push(limb);
++        }
 +        let out = builder.add_hash_slice(poseidon2_config, &limbs, true)?;
 +        builder.set_statement_exports::<BF>(&[
 +            StatementExport::Extension(out[0]),
@@ -49,7 +59,7 @@
      #[allow(
 --- a/recursion/src/prepared/trusted.rs
 +++ b/recursion/src/prepared/trusted.rs
-@@ -513,7 +513,29 @@
+@@ -513,7 +513,30 @@
          backend: B,
          params: ProveNextLayerParams,
      ) -> Result<Self, VerificationError> {
@@ -67,6 +77,7 @@
 +        params: ProveNextLayerParams,
 +        poseidon2_config: p3_circuit::ops::Poseidon2Config,
 +        tag: InSC::Challenge,
++        extra: usize,
 +    ) -> Result<Self, VerificationError> {
 +        Self::new_with_composition(
 +            left,
@@ -75,12 +86,12 @@
 +            backend,
 +            params,
 +            None,
-+            Some((poseidon2_config, tag)),
++            Some((poseidon2_config, tag, extra)),
 +        )
      }
  
      /// Prepare a reusable trusted merger for `[initial state, final state, count]` statements.
-@@ -527,7 +549,7 @@
+@@ -527,7 +550,7 @@
          params: ProveNextLayerParams,
          layout: StateTransitionLayout,
      ) -> Result<Self, VerificationError> {
@@ -89,26 +100,56 @@
      }
  
      #[allow(
-@@ -541,6 +563,7 @@
+@@ -541,6 +564,7 @@
          backend: B,
          params: ProveNextLayerParams,
          state_transition_layout: Option<StateTransitionLayout>,
-+        hashed: Option<(p3_circuit::ops::Poseidon2Config, InSC::Challenge)>,
++        hashed: Option<(p3_circuit::ops::Poseidon2Config, InSC::Challenge, usize)>,
      ) -> Result<Self, VerificationError> {
          preflight_trusted_source::<InSC, A1, B, D>(&backend, &left)?;
          preflight_trusted_source::<InSC, A2, B, D>(&backend, &right)?;
-@@ -638,6 +661,14 @@
+@@ -638,6 +662,15 @@
                  layout,
              )?;
              layout.statement_schema().clone()
-+        } else if let Some((poseidon2_config, tag)) = &hashed {
++        } else if let Some((poseidon2_config, tag, extra)) = &hashed {
 +            VerifiedStatementTargets::install_hashed_aggregation::<Val<InSC>>(
 +                left_targets,
 +                right_targets,
 +                &mut builder,
 +                poseidon2_config,
 +                *tag,
++                *extra,
 +            )?
          } else {
              VerifiedStatementTargets::install_ordered_aggregation::<Val<InSC>>(
                  left_targets,
+@@ -706,6 +739,20 @@
+     where
+         p3_batch_stark::BatchProof<OutSC>: ProvingMaybeSend,
+     {
++        self.prove_with_extra(left, right, &[])
++    }
++
++    /// As `prove`, with the values of the extra private limbs of `new_hashed`.
++    /// (Local addition for the Shielded Bitcoin study; not part of the library.)
++    pub fn prove_with_extra(
++        &self,
++        left: TrustedPreparedInput<'_, InSC>,
++        right: TrustedPreparedInput<'_, InSC>,
++        extra: &[InSC::Challenge],
++    ) -> Result<RecursionOutput<OutSC>, VerificationError>
++    where
++        p3_batch_stark::BatchProof<OutSC>: ProvingMaybeSend,
++    {
+         self.check_inputs(&left, &right)?;
+         let left_prev = self.left.recursion_input(&left)?;
+         let right_prev = self.right.recursion_input(&right)?;
+@@ -713,6 +760,7 @@
+         public.extend(self.right_result.pack_public_inputs(&right_prev)?);
+         let mut private = self.left_result.pack_private_inputs(&left_prev)?;
+         private.extend(self.right_result.pack_private_inputs(&right_prev)?);
++        private.extend_from_slice(extra);
+         let mut runner = self.circuit.runner();
+         runner
+             .set_public_inputs(&public)

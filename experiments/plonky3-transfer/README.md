@@ -44,7 +44,9 @@ Two files, both examples for `Plonky3/Plonky3-recursion` at `3a69ba6`:
   `TrustedPreparedAggregation::new_hashed` that uses it. With it
   applied, `SB_NODE_HASH=1 sb_batch 8 4 27 16 1 1 6 18 16 3 0 0`
   gives a root whose statement is 8 elements for any batch (§4.0j,
-  v2.21). The patch is ours, is not part of the library and has not
+  v2.21). The root node also hashes two limbs of its prover's
+  choosing after its children's statements (`new_hashed`'s count of
+  extra limbs, `prove_with_extra`): the aggregator's key (v2.25). The patch is ours, is not part of the library and has not
   been reviewed by anyone.
 
 The relation text differs between the standalone file and the other two in one call: the

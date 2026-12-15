@@ -419,16 +419,23 @@ const NODE_TAG: u64 = 9;
 fn node_hash() -> bool {
     std::env::var("SB_NODE_HASH").as_deref() == Ok("1")
 }
-fn node(perm: &Perm, l: &[Base], r: &[Base]) -> Vec<Base> {
+/// `key`: limbs hashed after the two statements. The root takes the aggregator's
+/// key there, so a batch lifted from the mempool cannot be republished to another.
+fn node(perm: &Perm, l: &[Base], r: &[Base], key: &[E]) -> Vec<Base> {
     let limbs: Vec<E> =
         l.chunks(4).chain(r.chunks(4)).map(|c| E::from_basis_coefficients_slice(c).unwrap()).collect();
-    flat(&h(perm, &tagged(NODE_TAG, &[&limbs])))
+    flat(&h(perm, &tagged(NODE_TAG, &[&limbs, key])))
+}
+/// This run's aggregator key: any two limbs.
+fn agg_key(perm: &Perm, who: u64) -> Digest {
+    h(perm, &[e(4242), e(who)])
 }
 /// The root statement of a list of leaf statements under SB_NODE_HASH.
-fn tree(perm: &Perm, leaves: &[Vec<Base>]) -> Vec<Base> {
+fn tree(perm: &Perm, leaves: &[Vec<Base>], key: &Digest) -> Vec<Base> {
     let mut level = leaves.to_vec();
     while level.len() > 1 {
-        level = level.chunks(2).map(|p| node(perm, &p[0], &p[1])).collect();
+        let k: &[E] = if level.len() == 2 { key } else { &[] };
+        level = level.chunks(2).map(|p| node(perm, &p[0], &p[1], k)).collect();
     }
     level.remove(0)
 }
@@ -447,9 +454,11 @@ macro_rules! level {
             TrustedPreparedSource::BatchStark { verifier: $verifier.clone(), proof: &$proofs[0], statement: &$statements[0] },
             TrustedPreparedSource::BatchStark { verifier: $verifier.clone(), proof: &$proofs[1], statement: &$statements[1] },
         );
+        let perm = default_koalabear_poseidon2_16();
+        let key: Vec<E> = if node_hash() && $proofs.len() == 2 { agg_key(&perm, 1).to_vec() } else { Vec::new() };
         let owner = if node_hash() {
             TrustedPreparedAggregation::<$in, Config, BatchOnly, BatchOnly, _, 4>::new_hashed(
-                src_l, src_r, config, backend, ProveNextLayerParams::default(), CFG, e(NODE_TAG),
+                src_l, src_r, config, backend, ProveNextLayerParams::default(), CFG, e(NODE_TAG), key.len(),
             )
         } else {
             TrustedPreparedAggregation::<$in, Config, BatchOnly, BatchOnly, _, 4>::new(
@@ -464,13 +473,14 @@ macro_rules! level {
         for pair in 0..$proofs.len() / 2 {
             let (l, r) = (2 * pair, 2 * pair + 1);
             let out = owner
-                .prove(
+                .prove_with_extra(
                     TrustedPreparedInput::BatchStark { proof: &$proofs[l], statement: &$statements[l] },
                     TrustedPreparedInput::BatchStark { proof: &$proofs[r], statement: &$statements[r] },
+                    &key,
                 )
                 .map_err(|e| format!("prove level {}: {e:?}", $level))?;
             let st = if node_hash() {
-                node(&default_koalabear_poseidon2_16(), &$statements[l], &$statements[r])
+                node(&perm, &$statements[l], &$statements[r], &key)
             } else {
                 let mut st = $statements[l].clone();
                 st.extend_from_slice(&$statements[r]);
@@ -539,7 +549,7 @@ macro_rules! run {
         }
     let root = &proofs[0];
     // Under SB_NODE_HASH the root's statement is recomputed from the leaves' statements.
-    let st = &if node_hash() { tree(&perm, &leaves) } else { statements[0].clone() };
+    let st = &if node_hash() { tree(&perm, &leaves, &agg_key(&perm, 1)) } else { statements[0].clone() };
     let t = Instant::now();
     verifier.verify(root, st)?;
     println!(
@@ -582,11 +592,16 @@ macro_rules! run {
         changed[1][3] += Base::ONE;
         let mut replaced = leaves.clone();
         replaced[n - 1] = leaves[0].clone();
+        let key = agg_key(&perm, 1);
+        let no = |list: &[Vec<Base>], k: &Digest| {
+            if verifier.verify(root, &tree(&perm, list, k)).is_err() { "refused" } else { "ACCEPTED" }
+        };
         println!(
-            "two transfers swapped: {}; one element changed: {}; last transfer replaced by the first: {}",
-            if verifier.verify(root, &tree(&perm, &swapped)).is_err() { "refused" } else { "ACCEPTED" },
-            if verifier.verify(root, &tree(&perm, &changed)).is_err() { "refused" } else { "ACCEPTED" },
-            if verifier.verify(root, &tree(&perm, &replaced)).is_err() { "refused" } else { "ACCEPTED" },
+            "two transfers swapped: {}; one element changed: {}; last transfer replaced by the first: {}; another aggregator's key: {}",
+            no(&swapped, &key),
+            no(&changed, &key),
+            no(&replaced, &key),
+            no(&leaves, &agg_key(&perm, 2)),
         );
     } else {
     let per = st.len() / n;
