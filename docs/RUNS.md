@@ -1586,3 +1586,35 @@ itself in a P2MR leaf. The node runs P2MR leaves as tapscript, so the
 envelope's script should fit beside `OP_CHECKSIGDILITHIUM` as it fits
 beside `OP_CHECKSIG` today, at about 7.2 KB more per reveal; that is a
 reading of the code, not a run.
+
+## Public signet, 15 December 2026: the README's demo with the published binary (deployment `signet-dev-3`, activation 335320)
+
+The command line as a newcomer gets it: `sb 0.1.0-pre.1` installed with
+`cargo install shbtc --version 0.1.0-pre.1 --locked` on the laptop, the profile
+`deployments/signet-dev-3.json` downloaded from `main` (48d675f), the default
+chain source (mempool.space's Esplora) and the default fee rate of 2 sat/vB. Two fresh wallets, alice and
+bob; alice's funding address received 67 180 sat in two payments
+(`102e61dcece9b79a05d382b9aff2ed39de3fb61000ed09d2857b745b7832fe68`, 66 180, and
+`11bfb52870009f76575b1dba69c21fdb758e398e886a00a7936539289b33d975`, 1 000). A `sync`
+from the activation height took a few seconds.
+
+| Step | Height | Carrier | Size | Fee |
+|---|---|---|---|---|
+| alice mints 20 000 (89-byte envelope; 20 000 to the vault) | 335321 | `49a5db36592b97dc17737a2ca8ee94ab8781413eb23a6558ee2840236b9cd725` | 242 vB | 484 |
+| alice pays bob 5 000 shielded, change 15 000 (700-byte envelope, anchor 335321) | 335323 | `c5437cdf8742d45b836bdd9d5f02b8f6ba0e637f3cb5791905f02b28b0e37eff` | 825 vB | 1 646 |
+
+Both envelopes were accepted (2 events, 0 rejections). Bob's scan found one note
+of 5 000; alice's showed the minted note spent and her change of 15 000. Replay's
+supply line: minted 20 000, burned 0, in the pool 20 000; the vault holds 20 000
+in one output against the pool's 20 000, backed.
+
+`sb mint` took 5.3 s; `sb send` took 9.9 s, loading the proving parameters and
+proving included.
+
+What the transfer shows on the chain: one input, alice's fee coin (the mint's
+change, `tb1q30elege28wxz83ekxyvlw3u54avgctjn6yjxpj`, 45 696), a 704-byte
+`OP_RETURN` (the 700-byte envelope and its push) and the fee coin's change
+(`tb1q6dg2fm88wdalm0qwxgj4x83lfwlktkchfytack`, 44 050). Neither bob, nor the 5 000,
+nor which note was spent. The fee coin links the transfer's carrier to the mint's
+at the Bitcoin layer, as self-funding does (`BOUNDARY.md`, "Fee funding"); the
+mint itself is public by design: 20 000 to the vault from alice's funding address.
