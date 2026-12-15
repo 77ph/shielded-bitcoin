@@ -46,8 +46,24 @@ Two files, both examples for `Plonky3/Plonky3-recursion` at `3a69ba6`:
   gives a root whose statement is 8 elements for any batch (§4.0j,
   v2.21). The root node also hashes two limbs of its prover's
   choosing after its children's statements (`new_hashed`'s count of
-  extra limbs, `prove_with_extra`): the aggregator's key (v2.25). The patch is ours, is not part of the library and has not
-  been reviewed by anyone.
+  extra limbs, `prove_with_extra`): the aggregator's key (v2.25).
+  Since v2.26 it also adds a one-child layer whose statement a
+  caller's relation defines over the verified child's statement
+  (`VerifiedStatementTargets::install_relation`,
+  `TrustedPreparedLayer::new_with_relation` and its
+  `prove_with_extra`). The patch is ours, is not part of the library
+  and has not been reviewed by anyone.
+
+* `sb_step.rs`, also for `recursion/examples/`, needs that patch. A
+  step of the pool as a leaf of the library's state-transition
+  composition (§4.0k): it verifies one batch root and proves what the
+  batch does to the pool's state, with the statement
+  [state before, state after, 1]; two steps are then merged into
+  [state before, state after, 2].
+  `sb_step <transfers per batch> <log_blowup> <queries> <query_pow_bits>`,
+  for example `sb_step 8 4 27 16`; `sb_step relation 8` proves the
+  step's relation alone, without a batch proof under it and with the
+  prover's lookup debugger on.
 
 The relation text differs between the standalone file and the other two in one call: the
 recursive example packs the tag and the value through the recompose

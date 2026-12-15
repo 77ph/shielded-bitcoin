@@ -1,6 +1,39 @@
 --- a/circuit/src/builder/circuit_builder.rs
 +++ b/circuit/src/builder/circuit_builder.rs
-@@ -136,6 +136,56 @@
+@@ -102,6 +102,32 @@
+         )
+     }
+ 
++    /// Consume one verified capability and let `relation` constrain a statement of its own
++    /// over the child's flattened statement targets; what it returns is exported.
++    /// Private inputs it allocates come after the child's, in its order.
++    /// (Local addition for the Shielded Bitcoin study; not part of the library.)
++    pub fn install_relation<BF>(
++        self,
++        builder: &mut CircuitBuilder<F>,
++        relation: &dyn Fn(
++            &mut CircuitBuilder<F>,
++            &[ExprId],
++        ) -> Result<Vec<StatementExport>, CircuitBuilderError>,
++    ) -> Result<StatementSchema, CircuitBuilderError>
++    where
++        BF: PrimeField64,
++        F: ExtensionField<BF> + PrimeCharacteristicRing + Eq + Hash,
++    {
++        if !Arc::ptr_eq(
++            &self.builder_capability,
++            &builder.statement_target_capability,
++        ) {
++            return Err(CircuitBuilderError::StatementTargetCapabilityMismatch);
++        }
++        let exports = relation(builder, &self.base_targets)?;
++        builder.set_statement_exports::<BF>(&exports)
++    }
++
+     /// Consume two capabilities to install one ordered left-then-right aggregation statement.
+     pub fn install_ordered_aggregation<BF>(
+         left: Self,
+@@ -136,6 +162,56 @@
          builder.set_aggregation_statement_layout(left_schema, right_schema)
      }
  
@@ -59,7 +92,102 @@
      #[allow(
 --- a/recursion/src/prepared/trusted.rs
 +++ b/recursion/src/prepared/trusted.rs
-@@ -513,7 +513,30 @@
+@@ -287,6 +287,39 @@
+         backend: B,
+         params: ProveNextLayerParams,
+     ) -> Result<Self, VerificationError> {
++        Self::new_inner(source, output_config, backend, params, None)
++    }
++
++    /// As `new`, with the output statement defined by `relation` over the child's
++    /// verified statement targets (see `VerifiedStatementTargets::install_relation`).
++    /// (Local addition for the Shielded Bitcoin study; not part of the library.)
++    #[allow(clippy::needless_pass_by_value)]
++    pub fn new_with_relation(
++        source: TrustedPreparedSource<'air, '_, InSC, A>,
++        output_config: OutSC,
++        backend: B,
++        params: ProveNextLayerParams,
++        relation: &dyn Fn(
++            &mut CircuitBuilder<InSC::Challenge>,
++            &[p3_circuit::ExprId],
++        ) -> Result<alloc::vec::Vec<p3_circuit::StatementExport>, p3_circuit::CircuitBuilderError>,
++    ) -> Result<Self, VerificationError> {
++        Self::new_inner(source, output_config, backend, params, Some(relation))
++    }
++
++    #[allow(clippy::needless_pass_by_value)]
++    fn new_inner(
++        source: TrustedPreparedSource<'air, '_, InSC, A>,
++        output_config: OutSC,
++        backend: B,
++        params: ProveNextLayerParams,
++        relation: Option<
++            &dyn Fn(
++            &mut CircuitBuilder<InSC::Challenge>,
++            &[p3_circuit::ExprId],
++        ) -> Result<alloc::vec::Vec<p3_circuit::StatementExport>, p3_circuit::CircuitBuilderError>,
++        >,
++    ) -> Result<Self, VerificationError> {
+         match &source {
+             TrustedPreparedSource::UniStark {
+                 config,
+@@ -353,16 +386,23 @@
+             &result,
+             source.authority.expected_preprocessed(),
+         )?;
+-        backend
+-            .verified_statement_targets(&result, &statement_layout, &builder)?
+-            .install::<Val<OutSC>>(&mut builder)?;
++        let targets = backend.verified_statement_targets(&result, &statement_layout, &builder)?;
++        let output_schema = match relation {
++            Some(relation) => targets
++                .install_relation::<Val<OutSC>>(&mut builder, relation)
++                .map_err(VerificationError::CircuitBuilder)?,
++            None => {
++                targets.install::<Val<OutSC>>(&mut builder)?;
++                statement_layout.schema().clone()
++            }
++        };
+         let circuit = builder.build().map_err(VerificationError::CircuitBuilder)?;
+         let prep = prepare_prover_with_statement::<OutSC, BatchOnly, B, D>(
+             &circuit,
+             &output_config,
+             &backend,
+             &params,
+-            statement_layout.schema(),
++            &output_schema,
+         )?;
+         Ok(Self {
+             child: source.authority,
+@@ -395,10 +435,25 @@
+     where
+         p3_batch_stark::BatchProof<OutSC>: ProvingMaybeSend,
+     {
++        self.prove_with_extra(input, &[])
++    }
++
++    /// As `prove`, with the values of the private inputs a relation of
++    /// `new_with_relation` allocated, in its order.
++    /// (Local addition for the Shielded Bitcoin study; not part of the library.)
++    pub fn prove_with_extra(
++        &self,
++        input: TrustedPreparedInput<'_, InSC>,
++        extra: &[InSC::Challenge],
++    ) -> Result<RecursionOutput<OutSC>, VerificationError>
++    where
++        p3_batch_stark::BatchProof<OutSC>: ProvingMaybeSend,
++    {
+         self.check_input(&input)?;
+         let prev = self.child.recursion_input(&input)?;
+         let public = self.result.pack_public_inputs(&prev)?;
+-        let private = self.result.pack_private_inputs(&prev)?;
++        let mut private = self.result.pack_private_inputs(&prev)?;
++        private.extend_from_slice(extra);
+         let mut runner = self.circuit.runner();
+         runner
+             .set_public_inputs(&public)
+@@ -513,7 +568,30 @@
          backend: B,
          params: ProveNextLayerParams,
      ) -> Result<Self, VerificationError> {
@@ -91,7 +219,7 @@
      }
  
      /// Prepare a reusable trusted merger for `[initial state, final state, count]` statements.
-@@ -527,7 +550,7 @@
+@@ -527,7 +605,7 @@
          params: ProveNextLayerParams,
          layout: StateTransitionLayout,
      ) -> Result<Self, VerificationError> {
@@ -100,7 +228,7 @@
      }
  
      #[allow(
-@@ -541,6 +564,7 @@
+@@ -541,6 +619,7 @@
          backend: B,
          params: ProveNextLayerParams,
          state_transition_layout: Option<StateTransitionLayout>,
@@ -108,7 +236,7 @@
      ) -> Result<Self, VerificationError> {
          preflight_trusted_source::<InSC, A1, B, D>(&backend, &left)?;
          preflight_trusted_source::<InSC, A2, B, D>(&backend, &right)?;
-@@ -638,6 +662,15 @@
+@@ -638,6 +717,15 @@
                  layout,
              )?;
              layout.statement_schema().clone()
@@ -124,7 +252,7 @@
          } else {
              VerifiedStatementTargets::install_ordered_aggregation::<Val<InSC>>(
                  left_targets,
-@@ -706,6 +739,20 @@
+@@ -706,6 +794,20 @@
      where
          p3_batch_stark::BatchProof<OutSC>: ProvingMaybeSend,
      {
@@ -145,7 +273,7 @@
          self.check_inputs(&left, &right)?;
          let left_prev = self.left.recursion_input(&left)?;
          let right_prev = self.right.recursion_input(&right)?;
-@@ -713,6 +760,7 @@
+@@ -713,6 +815,7 @@
          public.extend(self.right_result.pack_public_inputs(&right_prev)?);
          let mut private = self.left_result.pack_private_inputs(&left_prev)?;
          private.extend(self.right_result.pack_private_inputs(&right_prev)?);
