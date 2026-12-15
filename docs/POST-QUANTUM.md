@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.14)
+# The post-quantum thread: a study before any code (draft v2.15)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -2114,6 +2114,31 @@ it, and the envelope was read back; sizes 1 474, 412, 2 781, 1 719,
 refused by block validation. Its mempool refuses every one of these
 reveals (`bad-witness-nonstandard`), as at `81b42da`.
 
+**The branch relays SHRINCS spends itself (v2.15).** On 13 December
+its authors changed the relay rule (`a24c780`, "policy: relay
+SHRINCS signatures: 5778-byte items in tapscripts with
+OP_CHECKSHRINCS*"; the script is scanned only when an item exceeds
+80 bytes, `ff5ae3e`), with functional tests for it. That is the
+change this section's local patch made; nobody here had written to
+them. A node built from the branch's head `4c336d6` with **no local
+change**, and a second one beside it, on 15 December:
+
+| Envelope | Reveal | Mempool | Reached the second node | Mined, read back |
+|---|---|---|---|---|
+| 4 924 bytes, stateful | 1 474 vB (1 467 with 6 000-byte pushes) | accepted | yes | yes |
+| 700 bytes, stateful | 412 vB (411) | accepted | yes | yes |
+| 4 924 bytes, stateless | 2 781 vB | accepted | yes | yes |
+| 700 bytes, stateless | 1 719 vB | accepted | yes | yes |
+| the batch of eight, 123 512 bytes | 31 130 vB | accepted | yes | yes |
+
+Twenty-eight tampered spends were refused by block validation as
+before. So the relay finding of this section is closed at the
+source, `hashcover-relay.patch` is history (it is kept in the
+experiment for the earlier heads), and "relay by an unpatched node"
+leaves the list below. A reveal of 31 130 vB is relayed by default
+policy here because it is one transaction under 100 000 vB whose
+only large items sit in a leaf with the opcode.
+
 **A boundary the drafts' vectors do not reach (v2.9)** [cited]. A
 pull request to the BIP repository of 12 December (`bitcoin/bips`
 #2415) observes that BIP 360's construction vectors hold scripts of
@@ -2129,7 +2154,7 @@ an implementation. No vector in the drafts covers the five-byte
 form.
 
 **Still not shown.** A public test network with these rules (none
-exists); relay by an unpatched node; the stateful path past its first signature on a
+exists); the stateful path past its first signature on a
 node; P-521 or the larger curves of the same post's second tier; the
 other draft (CHECKSIGMUX), which has no implementation.
 
@@ -2410,7 +2435,7 @@ version of the study that moves a row says so in the changelog.
 
 | # | Question | State on 11 December 2026 | Where |
 |---|---|---|---|
-| 1 | Does the witness carrier fit Bitcoin's next output type? | yes for both families, on the drafts; **a node built from one draft mined the reveal** (regtest); that node relays it only with a local policy fix | §5.1d, §5.1f |
+| 1 | Does the witness carrier fit Bitcoin's next output type? | yes for both families, on the drafts; **a node built from one draft mined the reveal** (regtest), and since 13 December the draft's own relay rule passes it between nodes | §5.1d, §5.1f |
 | 2 | What does a signature cost the carrier and the boundary? | computed; the reveal's SHRINCS rows measured against the reference; the P-521 and hybrid rows wait for an encoding | §5.1d, §5.1e |
 | 3 | How does a reveal key keep its state? | it keeps none: one key, one message, by derivation; run in the experiment, not in the wallet | §5.1e |
 | 4 | How does the vault's key keep its state, one key signing every payout? | open | §5.1d |
@@ -2515,6 +2540,12 @@ Machine's copy, arXiv directly):
   SHRINCS keys from a BIP39 seed phrase"), read 12 December 2026.
 
 ## 8. Changelog
+
+* **v2.15** (15 December 2026) — §5.1f: the Hashcover branch relays
+  SHRINCS spends by its own rule since 13 December (`a24c780`); a
+  node built from its head `4c336d6` with no local change accepts,
+  relays and mines every reveal of this study, the 123.5 KB batch
+  envelope among them. The local patch is no longer needed.
 
 * **v2.14** (12 December 2026) — §4.0g: Plonky3's recursion library
   built and its aggregation example measured at blow-ups of 4 to 256

@@ -75,3 +75,7 @@ refused).
 
 `--envelope-file` may be given several times: one commit and reveal a
 file, in that order, in one chain of blocks.
+
+From the branch's head `4c336d6` (13 December) on, the node relays
+these spends by its own rule and `hashcover-relay.patch` is not
+needed; it is kept for the earlier heads.
