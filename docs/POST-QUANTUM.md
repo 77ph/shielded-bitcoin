@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.22)
+# The post-quantum thread: a study before any code (draft v2.23)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -2085,6 +2085,17 @@ of it.
   per level. A draft security proof and two formalisations are
   announced as work in progress, and an independent implementation in
   C reproduces the test vectors.
+  *Since 15 December (v2.23):* the working repository, at `74180e3`,
+  encodes the leaf index of the stateful tree as a 32-bit integer in
+  four bytes instead of eight, so its largest stateful signature is
+  4 615 bytes, not 4 619; the smallest (548) and the stateless one
+  (5 777) are unchanged. The pull request in the BIP repository
+  (2407, still `7bfbd44`, version 0.2.0) and the Hashcover branch
+  (still `4c336d6`) carry the eight-byte form, so the three do not
+  agree today. Every signature measured in §5.1e–§5.1g was made in
+  the eight-byte form; the reveals' sizes would fall by four bytes a
+  stateful signature, which changes no conclusion. To re-run when
+  the branch follows.
 * *A P-521 Schnorr signature* encoded as BIP 340's would be 132 bytes
   (topic 3493); the public key's encoding is not fixed anywhere.
   Below it is taken as 67 bytes **[estimate]**.
@@ -2891,6 +2902,12 @@ Machine's copy, arXiv directly):
   SHRINCS keys from a BIP39 seed phrase"), read 12 December 2026.
 
 ## 8. Changelog
+
+* **v2.23** (15 December 2026) — §5.1d: the SHRINCS working
+  repository moved the stateful leaf index to four bytes (largest
+  stateful signature 4 615 bytes, was 4 619); the BIP pull request
+  and the Hashcover branch still carry eight; the study's measured
+  signatures are in the eight-byte form.
 
 * **v2.22** (15 December 2026) — §4.0j: 32 transfers in the tree
   with hashed statements: a root of 125.3 KB in about 1 000 s on two
