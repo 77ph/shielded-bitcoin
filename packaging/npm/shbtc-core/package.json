@@ -1,0 +1,11 @@
+{
+  "name": "shbtc-core",
+  "version": "0.0.1",
+  "description": "Not an npm package: shbtc-core (keys, addresses, notes and envelopes of shielded-bitcoin) is a Rust crate. This only says where to get it.",
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/77ph/shielded-bitcoin",
+  "repository": { "type": "git", "url": "git+https://github.com/77ph/shielded-bitcoin.git", "directory": "packaging/npm/shbtc-core" },
+  "main": "index.js",
+  "files": ["index.js", "README.md"],
+  "keywords": ["shielded-bitcoin", "bitcoin", "privacy", "zero-knowledge"]
+}

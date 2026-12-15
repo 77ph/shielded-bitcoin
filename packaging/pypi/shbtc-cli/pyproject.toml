@@ -1,0 +1,20 @@
+[build-system]
+requires = ["uv_build>=0.11,<0.12"]
+build-backend = "uv_build"
+
+[project]
+name = "shbtc-cli"
+version = "0.0.1"
+description = "Not a Python package: shielded-bitcoin (private transfers on the Bitcoin L1, an implementation of Shielded Bitcoin) is a Rust program, sb. This only says where to get it."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.8"
+keywords = ["shielded-bitcoin", "bitcoin", "privacy", "zero-knowledge"]
+
+[project.urls]
+Homepage = "https://github.com/77ph/shielded-bitcoin"
+Repository = "https://github.com/77ph/shielded-bitcoin"
+
+[project.scripts]
+shbtc-cli = "shbtc_cli:main"
+

@@ -1,0 +1,11 @@
+{
+  "name": "shbtc",
+  "version": "0.0.1",
+  "description": "Not an npm package: shielded-bitcoin (private transfers on the Bitcoin L1, an implementation of Shielded Bitcoin) is a Rust program, sb. This only says where to get it.",
+  "license": "Apache-2.0",
+  "homepage": "https://github.com/77ph/shielded-bitcoin",
+  "repository": { "type": "git", "url": "git+https://github.com/77ph/shielded-bitcoin.git", "directory": "packaging/npm/shbtc" },
+  "bin": { "shbtc": "cli.js" },
+  "files": ["cli.js", "README.md"],
+  "keywords": ["shielded-bitcoin", "bitcoin", "privacy", "zero-knowledge"]
+}

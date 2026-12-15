@@ -1,0 +1,17 @@
+[build-system]
+requires = ["uv_build>=0.11,<0.12"]
+build-backend = "uv_build"
+
+[project]
+name = "shbtc-core"
+version = "0.0.1"
+description = "Not a Python package: shbtc-core, the keys, addresses, notes and envelopes of shielded-bitcoin, is a Rust crate. This only says where to get it."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.8"
+keywords = ["shielded-bitcoin", "bitcoin", "privacy", "zero-knowledge"]
+
+[project.urls]
+Homepage = "https://github.com/77ph/shielded-bitcoin"
+Repository = "https://github.com/77ph/shielded-bitcoin"
+

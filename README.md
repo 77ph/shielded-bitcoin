@@ -283,7 +283,9 @@ proof now follows public signet live. The security reviewer's firsthand
 reviews are the `docs/REVIEW-*.md` files; the internal audits, each
 finding with its issue and its fix, are in [`audits/`](audits/README.md).
 
-Rust 1.88+ (edition 2024).
+Rust 1.88+ (edition 2024). The command line is on crates.io as `shbtc`, a pre-release, so the
+version is named: `cargo install shbtc --version 0.1.0-pre.1 --locked`
+([docs/RELEASES.md](docs/RELEASES.md) lists every published name).
 
 ## Secrets and addresses
 
