@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.21)
+# The post-quantum thread: a study before any code (draft v2.22)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -1579,10 +1579,35 @@ replaced by a copy of the first.
   it. A leaf's hash and a node's hash are not confused because each
   level has its own verifier key, so the depth is fixed by the key
   the root is verified with.
-* *Not done:* the step; 32 and 64 transfers (the root should not
-  move; the tree's time should scale with the count); the tree at a
-  blow-up other than 16; any review of the patch; an upstream
-  proposal of the composition.
+* *Not done:* the step; the tree at a blow-up other than 16; any
+  review of the patch; an upstream proposal of the composition.
+
+**Thirty-two transfers (v2.22).** The same run with 32 leaves and
+five levels, root at a blow-up of 64 folded by 8:
+
+| Level | Proofs | Each | Made in |
+|---|---|---|---|
+| 1 | 16 | 178 KB | 9 s + 477 s |
+| 2 | 8 | 172 KB | 6 s + 250 s |
+| 3 | 4 | 160 KB | 6 s + 93 s |
+| 4 | 2 | 165 KB | 7 s + 46 s |
+| root | 1 | **125.3 KB** | 23 s + 89 s |
+
+About 1 000 s for the tree on two threads, 31 s a transfer (36 s a
+transfer at eight); the root verifies in 8 ms against 8 elements and
+refuses the same three wrong lists.
+
+* *The root's statement, opened rows and point values are those of
+  the batch of eight to the byte* (39.9 KB and 16.3 KB). The root is
+  still 6.2 KB larger, all of it Merkle paths: 35.3 KB against
+  33.9 KB to the rows and 24.9 KB against 19.2 KB in the folding
+  rounds. Whether that is the draw of query positions, which decides
+  how much of the paths one shared proof saves, or a taller table in
+  the last level was not established; one run of each size is not
+  enough to say.
+* *Time is linear in the count*, as a tree's must be, and it is the
+  first level that costs: 30 s a pair on two threads. An aggregator
+  with eight cores has room for four such pairs at once; not run.
 
 ### 4.1 What C adds, as analysis
 
@@ -2866,6 +2891,12 @@ Machine's copy, arXiv directly):
   SHRINCS keys from a BIP39 seed phrase"), read 12 December 2026.
 
 ## 8. Changelog
+
+* **v2.22** (15 December 2026) — §4.0j: 32 transfers in the tree
+  with hashed statements: a root of 125.3 KB in about 1 000 s on two
+  threads; statement, opened rows and point values as for eight, the
+  6 KB over the root of eight all in Merkle paths, cause not
+  established.
 
 * **v2.21** (15 December 2026) — §4.0j: every node of the Plonky3
   tree exports one hash of its children's statements (a local patch
