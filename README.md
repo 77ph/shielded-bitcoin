@@ -50,8 +50,8 @@ consensus rules do not change. This repository is an independent implementation 
   rolled back by checkpoint, the state in a JSON file or PostgreSQL; and a multi-party parameter
   ceremony, `sb ceremony` ([`docs/CEREMONY.md`](docs/CEREMONY.md)).
 
-**What you do not get yet:** an external audit, a trustless peg (bitcoin enters and leaves through a
-custodial development vault), and mainnet. See [Status](#status).
+**What you do not get yet:** an external audit and a trustless peg (bitcoin enters and leaves through a
+custodial development vault). It runs on signet, a Bitcoin test network. See [Status](#status).
 
 ## See it work
 

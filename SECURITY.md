@@ -13,8 +13,6 @@ findings.
 Report it privately through GitHub: the **Report a vulnerability** button on the repository's
 Security tab. Only the maintainers see the report. Please do not open a public issue for it.
 Direct link: <https://github.com/77ph/shielded-bitcoin/security/advisories/new>.
-<!-- owner: the link works only once "Private vulnerability reporting" is enabled in the repository settings
-     (Settings → Code security). -->
 
 We aim to acknowledge a report within 5 business days.
 

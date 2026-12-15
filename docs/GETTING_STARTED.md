@@ -119,7 +119,8 @@ funding of an unfunded carrier template by any other wallet (Bitcoin Core's
 relayer (`sb relay-serve`, `sb send --relay`) that checks and pays
 transfers from its own coins. Who pays, what each party sees and what
 happens when a service is down are stated per model in "Fee funding" in
-`docs/BOUNDARY.md`.
+`docs/BOUNDARY.md`, which also has the fourth way: a fee vault paying in
+shielded credit ([`FEE-VAULT.md`](FEE-VAULT.md)).
 
 ## Indexer state in PostgreSQL
 
