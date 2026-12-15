@@ -1,0 +1,114 @@
+--- a/circuit/src/builder/circuit_builder.rs
++++ b/circuit/src/builder/circuit_builder.rs
+@@ -136,6 +136,46 @@
+         builder.set_aggregation_statement_layout(left_schema, right_schema)
+     }
+ 
++    /// Consume two capabilities and install one hash of the two statements, left then right,
++    /// under a domain tag: a statement of two extension limbs at every node of a tree.
++    /// (Local addition for the Shielded Bitcoin study; not part of the library.)
++    pub fn install_hashed_aggregation<BF>(
++        left: Self,
++        right: Self,
++        builder: &mut CircuitBuilder<F>,
++        poseidon2_config: &crate::ops::Poseidon2Config,
++        tag: F,
++    ) -> Result<StatementSchema, CircuitBuilderError>
++    where
++        BF: PrimeField64,
++        F: ExtensionField<BF> + PrimeCharacteristicRing + Eq + Hash,
++    {
++        if !Arc::ptr_eq(
++            &left.builder_capability,
++            &builder.statement_target_capability,
++        ) || !Arc::ptr_eq(
++            &right.builder_capability,
++            &builder.statement_target_capability,
++        ) {
++            return Err(CircuitBuilderError::StatementTargetCapabilityMismatch);
++        }
++        let d = <F as BasedVectorSpace<BF>>::DIMENSION;
++        assert!(left.base_targets.len() % d == 0 && right.base_targets.len() % d == 0);
++        let mut limbs = vec![builder.alloc_const(tag, "statement node tag")];
++        for chunk in left
++            .base_targets
++            .chunks(d)
++            .chain(right.base_targets.chunks(d))
++        {
++            limbs.push(builder.recompose_base_coeffs_to_ext_with_coeff_lookups::<BF>(chunk)?);
++        }
++        let out = builder.add_hash_slice(poseidon2_config, &limbs, true)?;
++        builder.set_statement_exports::<BF>(&[
++            StatementExport::Extension(out[0]),
++            StatementExport::Extension(out[1]),
++        ])
++    }
++
+     /// Consume two verified capabilities and install a compact state-transition statement.
+     /// Equality and three integer range checks are compiled into the parent relation.
+     #[allow(
+--- a/recursion/src/prepared/trusted.rs
++++ b/recursion/src/prepared/trusted.rs
+@@ -513,7 +513,29 @@
+         backend: B,
+         params: ProveNextLayerParams,
+     ) -> Result<Self, VerificationError> {
+-        Self::new_with_composition(left, right, output_config, backend, params, None)
++        Self::new_with_composition(left, right, output_config, backend, params, None, None)
++    }
++
++    /// Prepare a merger whose statement is one hash of its two children's statements.
++    /// (Local addition for the Shielded Bitcoin study; not part of the library.)
++    pub fn new_hashed(
++        left: TrustedPreparedSource<'left_air, '_, InSC, A1>,
++        right: TrustedPreparedSource<'right_air, '_, InSC, A2>,
++        output_config: OutSC,
++        backend: B,
++        params: ProveNextLayerParams,
++        poseidon2_config: p3_circuit::ops::Poseidon2Config,
++        tag: InSC::Challenge,
++    ) -> Result<Self, VerificationError> {
++        Self::new_with_composition(
++            left,
++            right,
++            output_config,
++            backend,
++            params,
++            None,
++            Some((poseidon2_config, tag)),
++        )
+     }
+ 
+     /// Prepare a reusable trusted merger for `[initial state, final state, count]` statements.
+@@ -527,7 +549,7 @@
+         params: ProveNextLayerParams,
+         layout: StateTransitionLayout,
+     ) -> Result<Self, VerificationError> {
+-        Self::new_with_composition(left, right, output_config, backend, params, Some(layout))
++        Self::new_with_composition(left, right, output_config, backend, params, Some(layout), None)
+     }
+ 
+     #[allow(
+@@ -541,6 +563,7 @@
+         backend: B,
+         params: ProveNextLayerParams,
+         state_transition_layout: Option<StateTransitionLayout>,
++        hashed: Option<(p3_circuit::ops::Poseidon2Config, InSC::Challenge)>,
+     ) -> Result<Self, VerificationError> {
+         preflight_trusted_source::<InSC, A1, B, D>(&backend, &left)?;
+         preflight_trusted_source::<InSC, A2, B, D>(&backend, &right)?;
+@@ -638,6 +661,14 @@
+                 layout,
+             )?;
+             layout.statement_schema().clone()
++        } else if let Some((poseidon2_config, tag)) = &hashed {
++            VerifiedStatementTargets::install_hashed_aggregation::<Val<InSC>>(
++                left_targets,
++                right_targets,
++                &mut builder,
++                poseidon2_config,
++                *tag,
++            )?
+         } else {
+             VerifiedStatementTargets::install_ordered_aggregation::<Val<InSC>>(
+                 left_targets,

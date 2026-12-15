@@ -412,6 +412,27 @@ where
     postcard::to_allocvec(proof).unwrap().len()
 }
 
+/// The tag of a statement node: H(tag, left statement, right statement).
+const NODE_TAG: u64 = 9;
+/// SB_NODE_HASH=1: every node of the tree exports one hash of its two children's
+/// statements (this needs `hashed-statement.patch` applied to the library).
+fn node_hash() -> bool {
+    std::env::var("SB_NODE_HASH").as_deref() == Ok("1")
+}
+fn node(perm: &Perm, l: &[Base], r: &[Base]) -> Vec<Base> {
+    let limbs: Vec<E> =
+        l.chunks(4).chain(r.chunks(4)).map(|c| E::from_basis_coefficients_slice(c).unwrap()).collect();
+    flat(&h(perm, &tagged(NODE_TAG, &[&limbs])))
+}
+/// The root statement of a list of leaf statements under SB_NODE_HASH.
+fn tree(perm: &Perm, leaves: &[Vec<Base>]) -> Vec<Base> {
+    let mut level = leaves.to_vec();
+    while level.len() > 1 {
+        level = level.chunks(2).map(|p| node(perm, &p[0], &p[1])).collect();
+    }
+    level.remove(0)
+}
+
 fn sz<T: serde::Serialize>(t: &T) -> usize {
     postcard::to_allocvec(t).unwrap().len()
 }
@@ -422,13 +443,19 @@ macro_rules! level {
         let config = koala_bear_d4_poseidon2_binary($d, &$limits.verifier)?;
         let backend = FriRecursionBackend::<16, 8, _>::new(Poseidon2Config::KOALA_BEAR_D4_W16)
             .for_extension_degree::<4>();
-        let owner = TrustedPreparedAggregation::<$in, Config, BatchOnly, BatchOnly, _, 4>::new(
+        let (src_l, src_r) = (
             TrustedPreparedSource::BatchStark { verifier: $verifier.clone(), proof: &$proofs[0], statement: &$statements[0] },
             TrustedPreparedSource::BatchStark { verifier: $verifier.clone(), proof: &$proofs[1], statement: &$statements[1] },
-            config,
-            backend,
-            ProveNextLayerParams::default(),
-        )
+        );
+        let owner = if node_hash() {
+            TrustedPreparedAggregation::<$in, Config, BatchOnly, BatchOnly, _, 4>::new_hashed(
+                src_l, src_r, config, backend, ProveNextLayerParams::default(), CFG, e(NODE_TAG),
+            )
+        } else {
+            TrustedPreparedAggregation::<$in, Config, BatchOnly, BatchOnly, _, 4>::new(
+                src_l, src_r, config, backend, ProveNextLayerParams::default(),
+            )
+        }
         .map_err(|e| format!("prepare level {}: {e:?}", $level))?;
         let prepared_in = t.elapsed().as_secs_f64();
         let t = Instant::now();
@@ -442,8 +469,13 @@ macro_rules! level {
                     TrustedPreparedInput::BatchStark { proof: &$proofs[r], statement: &$statements[r] },
                 )
                 .map_err(|e| format!("prove level {}: {e:?}", $level))?;
-            let mut st = $statements[l].clone();
-            st.extend_from_slice(&$statements[r]);
+            let st = if node_hash() {
+                node(&default_koalabear_poseidon2_16(), &$statements[l], &$statements[r])
+            } else {
+                let mut st = $statements[l].clone();
+                st.extend_from_slice(&$statements[r]);
+                st
+            };
             next.push(out.0);
             next_statements.push(st);
         }
@@ -492,6 +524,7 @@ macro_rules! run {
     }
 
         let mut level = 1;
+        let leaves = statements.clone();
         // The last level may run under its own descriptor: a larger blow-up
         // for the one proof that goes on chain.
         let first = if proofs.len() == 2 { &$dr } else { &$d };
@@ -505,7 +538,8 @@ macro_rules! run {
             verifier = v;
         }
     let root = &proofs[0];
-    let st = &statements[0];
+    // Under SB_NODE_HASH the root's statement is recomputed from the leaves' statements.
+    let st = &if node_hash() { tree(&perm, &leaves) } else { statements[0].clone() };
     let t = Instant::now();
     verifier.verify(root, st)?;
     println!(
@@ -540,6 +574,20 @@ macro_rules! run {
             o.input_openings.iter().map(|b| b.opened_values[0].iter().map(|r| r.len()).sum::<usize>()).collect::<Vec<_>>()
         );
     }
+    if node_hash() {
+        let mut swapped = leaves.clone();
+        swapped.swap(0, 1);
+        let mut changed = leaves.clone();
+        changed[1][3] += Base::ONE;
+        let mut replaced = leaves.clone();
+        replaced[n - 1] = leaves[0].clone();
+        println!(
+            "two transfers swapped: {}; one element changed: {}; last transfer replaced by the first: {}",
+            if verifier.verify(root, &tree(&perm, &swapped)).is_err() { "refused" } else { "ACCEPTED" },
+            if verifier.verify(root, &tree(&perm, &changed)).is_err() { "refused" } else { "ACCEPTED" },
+            if verifier.verify(root, &tree(&perm, &replaced)).is_err() { "refused" } else { "ACCEPTED" },
+        );
+    } else {
     let per = st.len() / n;
     let mut swapped = st.clone();
     for k in 0..per {
@@ -553,6 +601,7 @@ macro_rules! run {
         if verifier.verify(root, &changed).is_err() { "refused" } else { "ACCEPTED" },
         if verifier.verify(root, &st[..st.len() - per]).is_err() { "refused" } else { "ACCEPTED" },
     );
+    }
     let artifact = verifier.encode_proof_artifact(root, limits).map(|b| b.len());
     println!("root as a portable artifact: {artifact:?} bytes");
     }};

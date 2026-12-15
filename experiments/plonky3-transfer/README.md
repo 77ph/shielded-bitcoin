@@ -37,6 +37,16 @@ Two files, both examples for `Plonky3/Plonky3-recursion` at `3a69ba6`:
   run prints the parts of the root),
   for example `sb_batch 8 4 27 16 1 1`.
 
+* `hashed-statement.patch` is a change to the library itself, not an
+  example: `patch -p1` at the library's root. It adds one way to
+  install the statement of a trusted aggregation — a hash of the two
+  children's statements under a tag — and a constructor
+  `TrustedPreparedAggregation::new_hashed` that uses it. With it
+  applied, `SB_NODE_HASH=1 sb_batch 8 4 27 16 1 1 6 18 16 3 0 0`
+  gives a root whose statement is 8 elements for any batch (§4.0j,
+  v2.21). The patch is ours, is not part of the library and has not
+  been reviewed by anyone.
+
 The relation text differs between the standalone file and the other two in one call: the
 recursive example packs the tag and the value through the recompose
 table "with coefficient lookups", the form the recursive layers use.
