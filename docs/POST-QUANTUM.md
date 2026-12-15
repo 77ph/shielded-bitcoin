@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.16)
+# The post-quantum thread: a study before any code (draft v2.17)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -1323,6 +1323,51 @@ proof (§4.0d), and the follower there has to catch it.
   in this library; its quintic extension; a blow-up of 256 within
   the memory at hand; any review of the relation.
 
+### 4.0i Transfers as the leaves of the library's aggregation (v2.17) [measured]
+
+The library's aggregation example with its dummy leaf replaced by
+§4.0h's transfer, every leaf a different transfer proved in zero
+knowledge (`sb_transfer_agg.rs`). Default parameters (blow-up 4,
+target 124 conjectured), two threads; a leaf is 238–241 KB in about
+a second.
+
+| Transfers | Tree | Root proof | Time for the tree |
+|---|---|---|---|
+| 2 | one 2-to-1 circuit | 360.1 KB | 61 s |
+| 8 | one 8-to-1 circuit | 420.6 KB | 212 s |
+| 8 | binary, three levels | 347.5 KB | 278 s (169 + 71 + 38) |
+
+**What this is and is not.** The root says that every leaf proof
+verifies. It does **not** carry the leaves' public inputs, so nobody
+can read from it which nullifiers and commitments it covers: this is
+a measurement of size and time, not yet a batch proof. §4.0a's
+Plonky2 batch needed a layer of its own for that (a digest of the
+statements).
+
+**The library has the missing piece, and more.** Its guide describes
+a second aggregation path in which a parent exports its children's
+*statements*: either their ordered concatenation, or, for children
+that each state "initial state, final state, count", one statement
+of the same width, with the left child's final state tied to the
+right child's initial state and the counts added. The second form is
+the shape of this study's chain step (§4.0b–§4.0e), as a tree and
+not a chain. Neither was run here.
+
+**Reading.**
+
+* *The tree settles near 350 KB at this blow-up*, as §4.0g's dummy
+  leaves did (344–346 KB): the transfer as a leaf costs the tree
+  nothing visible. A last proof at a high blow-up is still to be
+  put on top (§4.0h: about 150 KB at 64, minutes).
+* *Eight in one circuit is cheaper in time than the binary tree and
+  dearer in bytes* (212 s and 421 KB against 278 s and 348 KB); the
+  binary tree's levels can run in parallel, this run did not.
+* *Against Plonky2:* the batch of eight there is 130 KB in about
+  105 s with its statements bound (§4.0e). Here the tree alone takes
+  two to three times as long before the last proof.
+* *Next:* statements through the tree, first by concatenation, then
+  the state-transition form with the step's state.
+
 ### 4.1 What C adds, as analysis
 
 * Note encryption: ML-KEM-768 (FIPS 203) has 1 184-byte encapsulation
@@ -2514,7 +2559,7 @@ version of the study that moves a row says so in the changelog.
 | 13 | Who aggregates, how it is paid, and what a batch's anchor is | **a first answer runs**: the fees as one note to a key the batch's proof binds; ordering between aggregators and the note's spending not shown | §4.0e |
 | 14 | Is "zero knowledge only in the inner proof" sound as a composition? | written out: a post-processing argument that holds in an oracle model where proofs can speak about the oracle, and by the usual instantiation heuristic outside it; the transfer proof's own zero knowledge is the library's claim | §4.0f |
 | 15 | The hash-only transfer relation: review, note encryption, addresses | an experiment's relation, unreviewed | §4.0a |
-| 16 | The same batch in a maintained system (Plonky3 recursion) and at a stated full soundness | first measurement: Plonky3's recursion library builds and aggregates; its last proof is 1.3 × Plonky2's in bytes and far heavier to make; **the transfer relation is ported**, hidden and verified in a layer, and damaged proofs are refused without a panic; the step and the aggregation of transfers are not ported | §4.0g, §4.0h |
+| 16 | The same batch in a maintained system (Plonky3 recursion) and at a stated full soundness | first measurement: Plonky3's recursion library builds and aggregates; its last proof is 1.3 × Plonky2's in bytes and far heavier to make; **the transfer relation is ported**, hidden and verified in a layer, and damaged proofs are refused without a panic; transfers aggregate as leaves (348–421 KB for eight at the default blow-up) but the root does not yet carry their statements; the step is not ported | §4.0g, §4.0h, §4.0i |
 | 12 | A test network of Bitcoin's own with the output type | no public one; a regtest of a Core branch is run here | §5.1f |
 
 ## 7. Sources
@@ -2605,6 +2650,12 @@ Machine's copy, arXiv directly):
   SHRINCS keys from a BIP39 seed phrase"), read 12 December 2026.
 
 ## 8. Changelog
+
+* **v2.17** (15 December 2026) — §4.0i: transfers as the leaves of
+  Plonky3's aggregation: two in 360 KB and 61 s, eight in 348–421 KB
+  and 212–278 s at the default blow-up; the root does not yet carry
+  the leaves' statements, and the library has a statement path (and
+  a state-transition composition) not yet run.
 
 * **v2.16** (15 December 2026) — §4.0h: the transfer relation in
   Plonky3's recursion library: proved in zero knowledge (234 KB in

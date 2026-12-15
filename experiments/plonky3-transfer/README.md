@@ -22,7 +22,13 @@ Two files, both examples for `Plonky3/Plonky3-recursion` at `3a69ba6`:
   original's: `--num-recursive-layers`, `--zk`, `--log-blowup`,
   `--security-level`.
 
-The relation text differs between the two files in one call: the
+* `sb_transfer_agg.rs` also goes to `recursion/examples/`. It is the
+  library's `recursive_aggregation.rs` with its dummy leaf replaced by
+  the same relation and every leaf a different transfer
+  (`--aggregation-arity`, `--num-recursive-layers` for the depth,
+  `--zk`). Its root does not carry the leaves' public inputs: §4.0i.
+
+The relation text differs between the standalone file and the other two in one call: the
 recursive example packs the tag and the value through the recompose
 table "with coefficient lookups", the form the recursive layers use.
 
