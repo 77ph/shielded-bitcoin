@@ -1,7 +1,7 @@
 //! `sb`: Shielded Bitcoin wallet and indexer.
 //!
 //! ```text
-//! sb --profile deployments/signet-dev.json --data-dir ./sb-data --chain esplora:https://mempool.space/signet/api <command>
+//! sb --profile deployments/signet-dev-3.json --data-dir ./sb-data --chain esplora:https://mempool.space/signet/api <command>
 //! ```
 
 mod ceremony;
@@ -44,7 +44,7 @@ use zeroize::Zeroizing;
 )]
 struct Cli {
     /// Deployment profile JSON.
-    #[arg(long, global = true, default_value = "deployments/signet-dev.json")]
+    #[arg(long, global = true, default_value = "deployments/signet-dev-3.json")]
     profile: PathBuf,
     /// Directory for indexer state and wallets.
     #[arg(long, global = true, default_value = "sb-data")]

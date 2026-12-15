@@ -1,0 +1,20 @@
+{
+  "profile": "0.3",
+  "name": "signet-dev-3",
+  "network": "signet",
+  "activation_height": 335320,
+  "const_salt": "49a35037f20024ff6cf4de61d0cf62d2de3101885ea8bbf135c54173ec170d92",
+  "transfer_vk_sha256": "557bfd07445b0ff4478db4fa52b2868ef675e7aa64c0e67603ab3cb72fdfc826",
+  "setup": {
+    "kind": "insecure-seed",
+    "seed": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "window_w": 100,
+  "k_min": 1,
+  "anchor_depth": 3,
+  "boundary": {
+    "vault_script_hex": "001469760f2afd36121e9c025c745b9e5a4c49212b59",
+    "operator_address": "tsb14xhs56mnwgnr6er072f93d06acahmuzlqgxue28lps7nl39a4wzu287n0msupty4zdma6eepanx"
+  },
+  "carrier": "op-return"
+}

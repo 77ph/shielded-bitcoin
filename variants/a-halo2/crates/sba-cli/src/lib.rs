@@ -45,7 +45,7 @@ pub fn is_family_a(args: &[String]) -> bool {
         }
         return args.iter().any(|a| a == &format!("--family={FAMILY}"));
     }
-    let mut profile = PathBuf::from("deployments/signet-dev.json");
+    let mut profile = PathBuf::from("deployments/signet-dev-3.json");
     for (i, a) in args.iter().enumerate() {
         if a == "--profile" {
             if let Some(p) = args.get(i + 1) {
@@ -74,7 +74,7 @@ pub fn is_family_a(args: &[String]) -> bool {
     about = "Shielded Bitcoin, variant A (Halo 2 over Pasta, no trusted setup)"
 )]
 struct Cli {
-    #[arg(long, global = true, default_value = "deployments/signet-dev.json")]
+    #[arg(long, global = true, default_value = "deployments/signet-dev-3.json")]
     profile: PathBuf,
     #[arg(long, global = true, default_value = "sb-data")]
     data_dir: PathBuf,
