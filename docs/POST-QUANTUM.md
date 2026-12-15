@@ -2103,9 +2103,10 @@ of it.
   four bytes instead of eight, so its largest stateful signature is
   4 615 bytes, not 4 619; the smallest (548) and the stateless one
   (5 777) are unchanged. The pull request in the BIP repository
-  (2407, still `7bfbd44`, version 0.2.0) and the Hashcover branch
-  (still `4c336d6`) carry the eight-byte form, so the three do not
-  agree today. Every signature measured in §5.1e–§5.1g was made in
+  (2407) followed the same day at `8a7141a`, still version 0.2.0,
+  and was given the number BIP 363; the Hashcover branch (still
+  `4c336d6`) carries the eight-byte form, so the specification and
+  the code that runs it do not agree today. Every signature measured in §5.1e–§5.1g was made in
   the eight-byte form; the reveals' sizes would fall by four bytes a
   stateful signature, which changes no conclusion. To re-run when
   the branch follows.
