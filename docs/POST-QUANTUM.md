@@ -1683,8 +1683,10 @@ left's "after" is the right's "before" and adds the counts.
   library (a child's key as a hashed input, which it does not offer),
   is open.
 * *Not built.* The step leaf is the pool's logic in this builder,
-  about 2 000 permutations by count from `pool.rs` against the
-  transfer's 92; it needs the hook the patch already adds, with the
+  on the order of 2 000 permutations by a rough count for eight
+  transfers (sixteen nullifier insertions and seventeen appended
+  notes at depth 32, the batch's tree of hashes) against the
+  transfer's 92; an estimate, not a circuit; it needs the hook the patch already adds, with the
   transition's fields exported in place of a hash.
 
 ### 4.1 What C adds, as analysis
