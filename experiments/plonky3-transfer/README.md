@@ -28,6 +28,13 @@ Two files, both examples for `Plonky3/Plonky3-recursion` at `3a69ba6`:
   (`--aggregation-arity`, `--num-recursive-layers` for the depth,
   `--zk`). Its root does not carry the leaves' public inputs: §4.0i.
 
+* `sb_batch.rs`, also for `recursion/examples/`, is written from the
+  library's tests and not from an example: leaves that export a
+  statement, the trusted 2-to-1 aggregation, a root verified against
+  the whole batch's statements and against three wrong lists (§4.0j).
+  `sb_batch <transfers> <log_blowup> <queries> <query_pow_bits> [digest 0|1] [hiding 0|1]`,
+  for example `sb_batch 8 4 27 16 1 1`.
+
 The relation text differs between the standalone file and the other two in one call: the
 recursive example packs the tag and the value through the recompose
 table "with coefficient lookups", the form the recursive layers use.

@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.17)
+# The post-quantum thread: a study before any code (draft v2.18)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -1365,8 +1365,72 @@ not a chain. Neither was run here.
 * *Against Plonky2:* the batch of eight there is 130 KB in about
   105 s with its statements bound (§4.0e). Here the tree alone takes
   two to three times as long before the last proof.
-* *Next:* statements through the tree, first by concatenation, then
-  the state-transition form with the step's state.
+* *Next:* statements through the tree: §4.0j.
+
+### 4.0j A batch proof in that library: statements through the tree (v2.18) [measured]
+
+§4.0i's root covered nobody's nullifiers. Here it does
+(`sb_batch.rs`): each leaf exports a statement, the library's
+trusted 2-to-1 aggregation exports its children's statements in
+order, and the root is verified against the list for the whole
+batch. Leaves are proved in zero knowledge under the library's
+random-codeword configuration and the tree above them under the
+plain one, the split §4.0f argues for; two threads, 16 bits of
+grinding, queries for about 124 conjectured.
+
+**Eight transfers.**
+
+| Leaf exports | Leaves | Blow-up | Leaf | Level 1 | Level 2 | Root | Tree made in |
+|---|---|---|---|---|---|---|---|
+| its 14 public inputs (50 elements) | plain | 4 | 248 KB | 429 KB | 566 KB | 893 KB | 213 s |
+| the same | plain | 16 | 155 KB | 251 KB | 320 KB | 504 KB | 306 s |
+| one hash of them (8 elements) | plain | 4 | 189 KB | 310 KB | 328 KB | 378 KB | 216 s |
+| the same | plain | 16 | 120 KB | 182 KB | 192 KB | 218 KB | 329 s |
+| the same | **hiding** | 16 | 191 KB, 4.8 s | 183 KB | 194 KB | **221.8 KB** | 286 s |
+
+The root verifies in 11–40 ms. Against it, in every row: the same
+list with two transfers swapped, with one element changed, and with
+the last transfer cut off are each refused. The library's portable
+form of the root (a proof artifact for a verifier built from bytes)
+is 3 KB larger.
+
+**What was met on the way.**
+
+* *The proof grows with the statement.* The parent carries its
+  children's statements side by side, and 400 elements at the root
+  cost about 500 KB at a blow-up of 4. A leaf that exports one hash
+  of its public inputs brings the root's statement to 64 elements;
+  whoever verifies recomputes the eight hashes from the envelope.
+  That is §4.0a's digest layer, placed inside the leaf at the price
+  of three more permutations.
+* *It still grows*, by about 10 KB and then 26 KB a level at a
+  blow-up of 16: at 32 transfers the root would carry 256 elements.
+  The library's other composition, with a statement of fixed width
+  (§4.0i), needs each leaf to name its place in a chain, which a
+  client does not know; it would take a layer of the aggregator's
+  over every transfer. Not run.
+* *The hiding commitment has a budget.* With tables of 32 rows the
+  prover refuses ("HidingBudgetExceeded": too few masked rows for
+  what 27–54 queries open), so every table of a hiding leaf is at
+  least 1 024 rows. The library checks what Plonky2 leaves to its
+  user.
+* *An exported extension value needs the recompose table "with
+  coefficient lookups"* registered, or the prover has no table for
+  it.
+
+**Reading.**
+
+* *This is a batch proof in a maintained library*: zero knowledge in
+  the leaves, statements bound in order, wrong lists refused, a
+  verifier that can be shipped as bytes.
+* *It is not yet a better one.* Eight transfers: 222 KB and 286 s
+  here against 130 KB and about 105 s on Plonky2 (§4.0e), which
+  also carries the chain's step. The last proof here is at a blow-up
+  of 16, Plonky2's at 256; a blow-up of 64 or more for the root
+  alone was not run and is where the bytes are (§4.0g, §4.0h).
+* *Not done:* a root at a higher blow-up than its tree; the
+  fixed-width statement; the step; the library's quintic extension;
+  any review.
 
 ### 4.1 What C adds, as analysis
 
@@ -2559,7 +2623,7 @@ version of the study that moves a row says so in the changelog.
 | 13 | Who aggregates, how it is paid, and what a batch's anchor is | **a first answer runs**: the fees as one note to a key the batch's proof binds; ordering between aggregators and the note's spending not shown | §4.0e |
 | 14 | Is "zero knowledge only in the inner proof" sound as a composition? | written out: a post-processing argument that holds in an oracle model where proofs can speak about the oracle, and by the usual instantiation heuristic outside it; the transfer proof's own zero knowledge is the library's claim | §4.0f |
 | 15 | The hash-only transfer relation: review, note encryption, addresses | an experiment's relation, unreviewed | §4.0a |
-| 16 | The same batch in a maintained system (Plonky3 recursion) and at a stated full soundness | first measurement: Plonky3's recursion library builds and aggregates; its last proof is 1.3 × Plonky2's in bytes and far heavier to make; **the transfer relation is ported**, hidden and verified in a layer, and damaged proofs are refused without a panic; transfers aggregate as leaves (348–421 KB for eight at the default blow-up) but the root does not yet carry their statements; the step is not ported | §4.0g, §4.0h, §4.0i |
+| 16 | The same batch in a maintained system (Plonky3 recursion) and at a stated full soundness | first measurement: Plonky3's recursion library builds and aggregates; its last proof is 1.3 × Plonky2's in bytes and far heavier to make; **the transfer relation is ported**, hidden and verified in a layer, and damaged proofs are refused without a panic; **a batch of eight with its statements bound is 222 KB in 286 s** (Plonky2: 130 KB, about 105 s); the step is not ported, and the root was not made at a high blow-up | §4.0g–§4.0j |
 | 12 | A test network of Bitcoin's own with the output type | no public one; a regtest of a Core branch is run here | §5.1f |
 
 ## 7. Sources
@@ -2650,6 +2714,12 @@ Machine's copy, arXiv directly):
   SHRINCS keys from a BIP39 seed phrase"), read 12 December 2026.
 
 ## 8. Changelog
+
+* **v2.18** (15 December 2026) — §4.0j: a batch proof in Plonky3's
+  recursion library with the transfers' statements carried through
+  the tree: eight transfers, zero knowledge in the leaves, a root of
+  221.8 KB made in 286 s, wrong lists refused; the proof grows with
+  the statement, so a leaf exports one hash of its public inputs.
 
 * **v2.17** (15 December 2026) — §4.0i: transfers as the leaves of
   Plonky3's aggregation: two in 360 KB and 61 s, eight in 348–421 KB
