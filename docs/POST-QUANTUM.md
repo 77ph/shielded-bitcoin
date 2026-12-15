@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.19)
+# The post-quantum thread: a study before any code (draft v2.20)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -1463,8 +1463,68 @@ in every row; the portable artifact is 2 KB larger; no run met the
 * *Against Plonky2*: 153 KB against 130 KB, and about 18 minutes
   against about 105 s. A higher blow-up for the root does not close
   the gap; what remains to try is on the other side — fewer or
-  narrower tables in the last level, the fixed-width statement, the
-  quintic extension with fewer queries at a stated full soundness.
+  narrower tables in the last level and a statement of fixed width.
+  (v2.19 also named the quintic extension here. That was wrong: its
+  elements are larger, and it serves a stated full soundness, not
+  bytes.)
+
+**Where the root's bytes are (v2.20).** `sb_batch` now prints the
+parts of the root, and takes three more settings for the root
+alone: the largest folding arity, the length of the final polynomial
+and the height of the Merkle cap. Root at a blow-up of 64, 18
+queries, folding by 4 as in every run above:
+
+| Part of the root | Two transfers (16 elements) | Eight transfers (64 elements) |
+|---|---|---|
+| table rows opened at the queries | 43.4 KB (595 columns) | 64.2 KB (883 columns) |
+| Merkle paths to those rows | 36.6 KB | 36.9 KB |
+| Merkle paths in the folding rounds | 42.5 KB | 40.5 KB |
+| siblings in the folding rounds | 6.2 KB | 6.2 KB |
+| values at the out-of-domain point | 17.6 KB | 25.3 KB |
+| commitments and the rest | 0.5 KB | 0.6 KB |
+| **root** | **147.2 KB** | **174.1 KB** |
+
+* *The statement's width costs 27–29 KB between two and eight
+  transfers*, all of it in opened columns and point values: 48 more
+  statement elements open 288 more columns at every query. The paths
+  do not move.
+* *Half of the root is Merkle paths* (77–79 KB), though the library
+  already shares them between queries in one proof per tree.
+
+**Settings of the last level** (two transfers, blow-up 64):
+
+| Folding arity | Merkle cap | Root | Paths in folding | Siblings in folding |
+|---|---|---|---|---|
+| 4 | none | 147.2 KB | 42.5 KB | 6.2 KB |
+| **8** | none | **135.3 KB** | 30.0 KB | 8.5 KB |
+| 16 | none | 143.0 KB | 30.1 KB | 13.9 KB |
+| 8 | height 3 | 142.8 KB | 33.0 KB | 8.5 KB |
+| 8 | height 5 | 145.7 KB | 29.5 KB | 8.5 KB |
+
+Folding by 8 saves 12 KB; by 16 the siblings take back what the
+paths give. A cap makes the root larger: the shared proof already
+spends little on the top of a tree, and the cap is paid in every
+commitment. A final polynomial longer than one coefficient is
+refused ("InputHeightTooSmall") while the batch has a table of one
+row.
+
+**Eight transfers with the root folded by 8:**
+
+| Root's blow-up | Root | Last level: prepared + proved |
+|---|---|---|
+| 64 | **164.3 KB** (170.4 KB by 4) | 35 s + 141 s |
+| 256 | **145.5 KB** (153.1 KB by 4) | 170 s + 603 s |
+
+The three wrong lists are refused in both.
+
+* *Reading.* The best root of eight is 145.5 KB against Plonky2's
+  130 KB, and of that about 29 KB is the 64-element statement. A
+  tree whose every node exports one hash of its two children's
+  statements would hold the root at the width of a leaf for any
+  batch: by these parts near 135 KB at a blow-up of 64 and, as an
+  estimate not a measurement, under 125 KB at 256. The library's
+  ready aggregation concatenates statements, so that node has to be
+  written as its own circuit. *Next.*
 
 ### 4.1 What C adds, as analysis
 
@@ -2657,7 +2717,7 @@ version of the study that moves a row says so in the changelog.
 | 13 | Who aggregates, how it is paid, and what a batch's anchor is | **a first answer runs**: the fees as one note to a key the batch's proof binds; ordering between aggregators and the note's spending not shown | §4.0e |
 | 14 | Is "zero knowledge only in the inner proof" sound as a composition? | written out: a post-processing argument that holds in an oracle model where proofs can speak about the oracle, and by the usual instantiation heuristic outside it; the transfer proof's own zero knowledge is the library's claim | §4.0f |
 | 15 | The hash-only transfer relation: review, note encryption, addresses | an experiment's relation, unreviewed | §4.0a |
-| 16 | The same batch in a maintained system (Plonky3 recursion) and at a stated full soundness | first measurement: Plonky3's recursion library builds and aggregates; its last proof is 1.3 × Plonky2's in bytes and far heavier to make; **the transfer relation is ported**, hidden and verified in a layer, and damaged proofs are refused without a panic; **a batch of eight with its statements bound is 222 KB in 286 s** (Plonky2: 130 KB, about 105 s); the step is not ported, and **the root alone at a blow-up of 64–256 is 170–153 KB** for a last level of 4–14 minutes, so the blow-up does not close the gap | §4.0g–§4.0j |
+| 16 | The same batch in a maintained system (Plonky3 recursion) and at a stated full soundness | first measurement: Plonky3's recursion library builds and aggregates; its last proof is 1.3 × Plonky2's in bytes and far heavier to make; **the transfer relation is ported**, hidden and verified in a layer, and damaged proofs are refused without a panic; **a batch of eight with its statements bound is 222 KB in 286 s** (Plonky2: 130 KB, about 105 s); the step is not ported, and **the root alone at a blow-up of 64–256 is 170–153 KB** for a last level of 4–14 minutes, so the blow-up does not close the gap; **folded by 8 the root is 164–145.5 KB**, about 29 KB of it the statement's width, which a hash of the statements at every node would remove (not built) | §4.0g–§4.0j |
 | 12 | A test network of Bitcoin's own with the output type | no public one; a regtest of a Core branch is run here | §5.1f |
 
 ## 7. Sources
@@ -2748,6 +2808,13 @@ Machine's copy, arXiv directly):
   SHRINCS keys from a BIP39 seed phrase"), read 12 December 2026.
 
 ## 8. Changelog
+
+* **v2.20** (15 December 2026) — §4.0j: the parts of the Plonky3
+  root measured: half is Merkle paths, and the statement's width
+  costs 27–29 KB between two and eight transfers; folding the root
+  by 8 gives 164.3 KB at a blow-up of 64 and 145.5 KB at 256; a
+  Merkle cap and folding by 16 make it larger; v2.19's mention of
+  the quintic extension as a way to fewer bytes withdrawn.
 
 * **v2.19** (15 December 2026) — §4.0j: the root of the Plonky3
   batch alone at a higher blow-up than its tree: 170.4 KB at 64,

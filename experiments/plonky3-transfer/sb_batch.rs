@@ -8,7 +8,7 @@
 //! statements in order. The root is checked against all leaves' statements, against
 //! the same list with two leaves swapped, and against one changed element.
 //!
-//!   sb_batch <transfers> <log_blowup> <queries> <query_pow_bits> [digest 0|1] [hiding 0|1] [root_log_blowup root_queries root_pow_bits]
+//!   sb_batch <transfers> <log_blowup> <queries> <query_pow_bits> [digest 0|1] [hiding 0|1] [root_log_blowup root_queries root_pow_bits [root_log_arity root_log_final_poly root_cap_height]]
 //!
 //! With `digest` a leaf exports one hash of its public inputs (8 elements); with
 //! `hiding` the leaves are proved in zero knowledge and the tree above them is not.
@@ -412,6 +412,10 @@ where
     postcard::to_allocvec(proof).unwrap().len()
 }
 
+fn sz<T: serde::Serialize>(t: &T) -> usize {
+    postcard::to_allocvec(t).unwrap().len()
+}
+
 macro_rules! level {
     ($in:ty, $proofs:ident, $statements:ident, $verifier:ident, $level:ident, $limits:ident, $d:expr) => {{
         let t = Instant::now();
@@ -511,6 +515,31 @@ macro_rules! run {
         st.len(),
         t.elapsed().as_secs_f64() * 1e3
     );
+    {
+        // Where the root's bytes sit.
+        let p = &root.proof;
+        let o = &p.opening_proof;
+        println!(
+            "root parts: commitments {}, values at the point {}, opening {}, the rest {}",
+            sz(&p.commitments),
+            sz(&p.opened_values),
+            sz(o),
+            size(root) - sz(&p.commitments) - sz(&p.opened_values) - sz(o)
+        );
+        println!(
+            "opening parts: rows opened at the queries {} with paths {}, folding siblings {} with paths {}, final polynomial {}",
+            o.input_openings.iter().map(|b| sz(&b.opened_values)).sum::<usize>(),
+            o.input_openings.iter().map(|b| sz(&b.opening_proof)).sum::<usize>(),
+            o.commit_phase_openings.iter().map(|c| sz(&c.sibling_values)).sum::<usize>(),
+            o.commit_phase_openings.iter().map(|c| sz(&c.opening_proof)).sum::<usize>(),
+            sz(&o.final_poly)
+        );
+        println!(
+            "tables: {}, columns opened at a query per commitment: {:?}",
+            p.opened_values.instances.len(),
+            o.input_openings.iter().map(|b| b.opened_values[0].iter().map(|r| r.len()).sum::<usize>()).collect::<Vec<_>>()
+        );
+    }
     let per = st.len() / n;
     let mut swapped = st.clone();
     for k in 0..per {
@@ -538,7 +567,21 @@ fn main() -> Result<(), Box<dyn Error>> {
     let limits = ArtifactLimits::default();
     let d = descriptor(SuiteIdV1::KoalaBearD4Poseidon2BinaryFri, log_blowup, queries, pow, 0);
     let dr = match (a.get(6), a.get(7), a.get(8)) {
-        (Some(&b), Some(&q), Some(&p)) => descriptor(SuiteIdV1::KoalaBearD4Poseidon2BinaryFri, b, q, p, 0),
+        // Optional after them: the root's largest folding arity (log), the
+        // length of its final polynomial (log) and its Merkle cap height.
+        (Some(&b), Some(&q), Some(&p)) => FriConfigV1::new(
+            SuiteIdV1::KoalaBearD4Poseidon2BinaryFri,
+            b,
+            a.get(10).copied().unwrap_or(0),
+            a.get(9).copied().unwrap_or(2),
+            q,
+            0,
+            p,
+            a.get(11).copied().unwrap_or(0),
+            a.get(11).copied().unwrap_or(0),
+            0,
+            0,
+        ),
         _ => descriptor(SuiteIdV1::KoalaBearD4Poseidon2BinaryFri, log_blowup, queries, pow, 0),
     };
     if hiding {
