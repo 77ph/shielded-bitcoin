@@ -1,0 +1,182 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 1330" width="1200" height="1330" font-family="Inter, 'Segoe UI', Helvetica, Arial, sans-serif" role="img" aria-label="shielded-bitcoin: an ordinary payment against a shielded transfer, how one transfer goes, and the boundary">
+<title>shielded-bitcoin — how a private transfer works on Bitcoin as it is</title>
+<defs>
+<symbol id="i-eye" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+<symbol id="i-shield" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7"/></symbol>
+<symbol id="i-x" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+<symbol id="i-user" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></symbol>
+<symbol id="i-blocks" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="8" width="5.5" height="8" rx="1"/><rect x="9.25" y="8" width="5.5" height="8" rx="1"/><rect x="16.5" y="8" width="5.5" height="8" rx="1"/></symbol>
+<symbol id="i-db" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></symbol>
+<symbol id="i-lock" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
+<symbol id="i-envelope" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></symbol>
+<symbol id="i-server" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></symbol>
+<symbol id="i-terminal" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/></symbol>
+<symbol id="i-vault" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="12" cy="12" r="4"/><path d="M12 8v1M12 15v1M8 12h1M15 12h1M3 20v1.5M21 20v1.5"/></symbol>
+<symbol id="i-layers" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/></symbol>
+<symbol id="i-route" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="5" r="2.5"/><path d="M8.5 19H16a3.5 3.5 0 0 0 0-7H8a3.5 3.5 0 0 1 0-7h7.5"/></symbol>
+<symbol id="i-phone" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></symbol>
+<symbol id="i-proof" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4"/><path d="M9 14l2 2 4-4"/></symbol>
+<marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M1 1 L9 5 L1 9" fill="none" stroke="#64748B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></marker>
+<pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M40 0H0V40" fill="none" stroke="#FFFFFF" stroke-opacity="0.045" stroke-width="1"/></pattern>
+<radialGradient id="gA" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#F59E0B" stop-opacity="0.26"/><stop offset="0.7" stop-color="#F59E0B" stop-opacity="0"/></radialGradient>
+<radialGradient id="gI" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#4F46E5" stop-opacity="0.32"/><stop offset="0.7" stop-color="#4F46E5" stop-opacity="0"/></radialGradient>
+<linearGradient id="blkG" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#FBBF24"/><stop offset="1" stop-color="#B45309"/></linearGradient>
+</defs>
+<rect width="1200" height="1330" fill="#0A1022"/>
+<rect width="1200" height="250" fill="#0A1022"/>
+<ellipse cx="0" cy="0" rx="620" ry="380" fill="url(#gI)"/>
+<rect width="1200" height="250" fill="url(#grid)"/>
+<ellipse cx="990" cy="125.0" rx="300" ry="200" fill="url(#gA)"/>
+<text x="60" y="66" font-size="18" fill="#FFFFFF" font-weight="800">shielded-bitcoin</text>
+<g font-size="46" font-weight="800" letter-spacing="-1.1"><text x="60" y="130" fill="#FFFFFF">Private transfers on Bitcoin,</text><text x="60" y="182" fill="#FCD34D">as it is: no fork, no new chain</text></g>
+<text x="60" y="218" font-size="19" fill="#CBD5E1" font-weight="500">Encrypted notes and a proof in one OP_RETURN, replayed by every indexer</text>
+<rect x="820" y="75.0" width="100" height="100" rx="20" fill="#FFFFFF" fill-opacity=".05" stroke="#FCD34D" stroke-opacity=".45" stroke-width="3"/>
+<rect x="842" y="101.0" width="56" height="6" rx="3" fill="#FCD34D" fill-opacity=".35"/>
+<rect x="842" y="119.0" width="44" height="6" rx="3" fill="#FCD34D" fill-opacity=".35"/>
+<rect x="842" y="137.0" width="32" height="6" rx="3" fill="#FCD34D" fill-opacity=".35"/>
+<line x1="920" y1="125.0" x2="940" y2="125.0" stroke="#FCD34D" stroke-opacity=".5" stroke-width="4" stroke-linecap="round"/>
+<rect x="940" y="75.0" width="100" height="100" rx="20" fill="url(#blkG)" stroke="#FDE68A" stroke-width="4"/>
+<use href="#i-envelope" x="962" y="91.0" width="56" height="56" stroke="#FFFFFF" stroke-width="2"/>
+<use href="#i-lock" x="996" y="127.0" width="34" height="34" stroke="#FFFFFF" stroke-width="2.4"/>
+<line x1="1040" y1="125.0" x2="1060" y2="125.0" stroke="#FCD34D" stroke-opacity=".5" stroke-width="4" stroke-linecap="round"/>
+<rect x="1060" y="75.0" width="100" height="100" rx="20" fill="#FFFFFF" fill-opacity=".05" stroke="#FCD34D" stroke-opacity=".45" stroke-width="3"/>
+<rect x="1082" y="101.0" width="56" height="6" rx="3" fill="#FCD34D" fill-opacity=".35"/>
+<rect x="1082" y="119.0" width="44" height="6" rx="3" fill="#FCD34D" fill-opacity=".35"/>
+<rect x="1082" y="137.0" width="32" height="6" rx="3" fill="#FCD34D" fill-opacity=".35"/>
+<rect x="40" y="275" width="545" height="400" rx="20" fill="#FFFFFF" fill-opacity=".045" stroke="#FFFFFF" stroke-opacity=".1" stroke-width="1.5"/>
+<rect x="68" y="275" width="48" height="3" rx="1.5" fill="#FDA4AF"/>
+<rect x="70" y="304" width="73" height="26" rx="13" fill="#FDA4AF" fill-opacity=".09"/>
+<text x="83" y="322" font-size="13" fill="#FDA4AF" font-weight="800" letter-spacing="1.5">TODAY</text>
+<text x="70" y="367" font-size="26" fill="#F1F5F9" font-weight="800" letter-spacing="-0.4">An ordinary payment</text>
+<rect x="511" y="327" width="46" height="46" rx="14" fill="#FDA4AF" fill-opacity=".16"/>
+<rect x="511" y="327" width="46" height="46" rx="14" fill="none" stroke="#FDA4AF" stroke-opacity=".35"/>
+<use href="#i-eye" x="521.12" y="337.12" width="25.76" height="25.76" stroke="#FDA4AF" stroke-width="2"/>
+<rect x="70" y="393" width="485" height="118" rx="12" fill="#FDA4AF" fill-opacity=".05" stroke="#FDA4AF" stroke-opacity=".3"/>
+<text x="88" y="425" font-size="13" fill="#7C8BA1" font-weight="700" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, monospace">in</text>
+<text x="140" y="425" font-size="14.5" fill="#F1F5F9" font-weight="600" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, monospace">alice&#x27;s coin, 0.005 BTC</text>
+<text x="537" y="425" font-size="13.5" fill="#FDA4AF" font-weight="700" text-anchor="end">public</text>
+<text x="88" y="459" font-size="13" fill="#7C8BA1" font-weight="700" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, monospace">out</text>
+<text x="140" y="459" font-size="14.5" fill="#F1F5F9" font-weight="600" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, monospace">bob&#x27;s address, 0.004 BTC</text>
+<text x="537" y="459" font-size="13.5" fill="#FDA4AF" font-weight="700" text-anchor="end">public</text>
+<text x="88" y="493" font-size="13" fill="#7C8BA1" font-weight="700" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, monospace">out</text>
+<text x="140" y="493" font-size="14.5" fill="#F1F5F9" font-weight="600" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, monospace">alice&#x27;s change, 0.001 BTC</text>
+<text x="537" y="493" font-size="13.5" fill="#FDA4AF" font-weight="700" text-anchor="end">public</text>
+<text x="70" y="541" font-size="14" fill="#7C8BA1">and the change is alice&#x27;s next coin, so her trail goes on</text>
+<circle cx="81" cy="588" r="11" fill="#FDA4AF" fill-opacity=".13"/>
+<use href="#i-x" x="74" y="581" width="14" height="14" stroke="#FDA4AF" stroke-width="2.6"/>
+<text x="102" y="593" font-size="16.5" fill="#CBD5E1">Who paid whom, and how much: public for good</text>
+<circle cx="81" cy="624" r="11" fill="#FDA4AF" fill-opacity=".13"/>
+<use href="#i-x" x="74" y="617" width="14" height="14" stroke="#FDA4AF" stroke-width="2.6"/>
+<text x="102" y="629" font-size="16.5" fill="#CBD5E1">Anyone can follow the coins onward</text>
+<rect x="615" y="275" width="545" height="400" rx="20" fill="#FFFFFF" fill-opacity=".045" stroke="#FFFFFF" stroke-opacity=".1" stroke-width="1.5"/>
+<rect x="643" y="275" width="48" height="3" rx="1.5" fill="#6EE7B7"/>
+<rect x="645" y="304" width="101" height="26" rx="13" fill="#6EE7B7" fill-opacity=".09"/>
+<text x="658" y="322" font-size="13" fill="#6EE7B7" font-weight="800" letter-spacing="1.5">SHIELDED</text>
+<text x="645" y="367" font-size="26" fill="#F1F5F9" font-weight="800" letter-spacing="-0.4">A shielded transfer</text>
+<rect x="1086" y="327" width="46" height="46" rx="14" fill="#6EE7B7" fill-opacity=".16"/>
+<rect x="1086" y="327" width="46" height="46" rx="14" fill="none" stroke="#6EE7B7" stroke-opacity=".35"/>
+<use href="#i-shield" x="1096.12" y="337.12" width="25.76" height="25.76" stroke="#6EE7B7" stroke-width="2"/>
+<rect x="645" y="393" width="485" height="118" rx="12" fill="#6EE7B7" fill-opacity=".05" stroke="#6EE7B7" stroke-opacity=".3"/>
+<text x="663" y="425" font-size="13" fill="#7C8BA1" font-weight="700" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, monospace">in</text>
+<text x="715" y="425" font-size="14.5" fill="#F1F5F9" font-weight="600" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, monospace">a fee coin</text>
+<text x="1112" y="425" font-size="13.5" fill="#6EE7B7" font-weight="700" text-anchor="end">fee only</text>
+<text x="663" y="459" font-size="13" fill="#7C8BA1" font-weight="700" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, monospace">out</text>
+<text x="715" y="459" font-size="14.5" fill="#F1F5F9" font-weight="600" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, monospace">OP_RETURN, 700 bytes</text>
+<text x="1112" y="459" font-size="13.5" fill="#6EE7B7" font-weight="700" text-anchor="end">sealed</text>
+<text x="663" y="493" font-size="13" fill="#7C8BA1" font-weight="700" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, monospace">out</text>
+<text x="715" y="493" font-size="14.5" fill="#F1F5F9" font-weight="600" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, monospace">the fee coin&#x27;s change</text>
+<text x="1112" y="493" font-size="13.5" fill="#6EE7B7" font-weight="700" text-anchor="end">fee only</text>
+<text x="645" y="541" font-size="14" fill="#7C8BA1">inside the envelope: two encrypted notes, two nullifiers, the proof</text>
+<circle cx="656" cy="588" r="11" fill="#6EE7B7" fill-opacity=".13"/>
+<use href="#i-check" x="649" y="581" width="14" height="14" stroke="#6EE7B7" stroke-width="2.6"/>
+<text x="677" y="593" font-size="16.5" fill="#CBD5E1">Who paid whom, and how much: hidden by the proof</text>
+<circle cx="656" cy="624" r="11" fill="#6EE7B7" fill-opacity=".13"/>
+<use href="#i-check" x="649" y="617" width="14" height="14" stroke="#6EE7B7" stroke-width="2.6"/>
+<text x="677" y="629" font-size="16.5" fill="#CBD5E1">An ordinary transaction: consensus unchanged</text>
+<text x="40" y="735" font-size="26" fill="#F1F5F9" font-weight="800" letter-spacing="-0.4">How one transfer goes</text>
+<rect x="40" y="760" width="208" height="176" rx="18" fill="#FFFFFF" fill-opacity=".045" stroke="#FFFFFF" stroke-opacity=".1" stroke-width="1.5"/>
+<rect x="118.0" y="782" width="52" height="52" rx="16" fill="#A5B4FC" fill-opacity=".16"/>
+<rect x="118.0" y="782" width="52" height="52" rx="16" fill="none" stroke="#A5B4FC" stroke-opacity=".35"/>
+<use href="#i-user" x="129.44" y="793.44" width="29.12" height="29.12" stroke="#A5B4FC" stroke-width="2"/>
+<text x="234" y="786" font-size="12" fill="#7C8BA1" font-weight="700" text-anchor="end" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, monospace">01</text>
+<text x="144.0" y="866" font-size="17" fill="#F1F5F9" font-weight="800" text-anchor="middle">Alice&#x27;s wallet</text>
+<text x="144.0" y="892" font-size="14" fill="#A5B4FC" font-weight="500" text-anchor="middle">spends two notes,</text>
+<text x="144.0" y="914" font-size="14" fill="#A5B4FC" font-weight="500" text-anchor="middle">makes two: bob&#x27;s, change</text>
+<rect x="268" y="760" width="208" height="176" rx="18" fill="#FFFFFF" fill-opacity=".045" stroke="#FFFFFF" stroke-opacity=".1" stroke-width="1.5"/>
+<rect x="346.0" y="782" width="52" height="52" rx="16" fill="#C4B5FD" fill-opacity=".16"/>
+<rect x="346.0" y="782" width="52" height="52" rx="16" fill="none" stroke="#C4B5FD" stroke-opacity=".35"/>
+<use href="#i-proof" x="357.44" y="793.44" width="29.12" height="29.12" stroke="#C4B5FD" stroke-width="2"/>
+<text x="462" y="786" font-size="12" fill="#7C8BA1" font-weight="700" text-anchor="end" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, monospace">02</text>
+<text x="372.0" y="866" font-size="17" fill="#F1F5F9" font-weight="800" text-anchor="middle">The proof</text>
+<text x="372.0" y="892" font-size="14" fill="#C4B5FD" font-weight="500" text-anchor="middle">Groth16, 1.5 s: notes exist,</text>
+<text x="372.0" y="914" font-size="14" fill="#C4B5FD" font-weight="500" text-anchor="middle">unspent, amounts balance</text>
+<line x1="250" y1="808" x2="265" y2="808" stroke="#64748B" stroke-width="2.5" marker-end="url(#arr)"/>
+<rect x="496" y="760" width="208" height="176" rx="18" fill="#FFFFFF" fill-opacity=".045" stroke="#FFFFFF" stroke-opacity=".1" stroke-width="1.5"/>
+<rect x="574.0" y="782" width="52" height="52" rx="16" fill="#FCD34D" fill-opacity=".16"/>
+<rect x="574.0" y="782" width="52" height="52" rx="16" fill="none" stroke="#FCD34D" stroke-opacity=".35"/>
+<use href="#i-envelope" x="585.44" y="793.44" width="29.12" height="29.12" stroke="#FCD34D" stroke-width="2"/>
+<text x="690" y="786" font-size="12" fill="#7C8BA1" font-weight="700" text-anchor="end" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, monospace">03</text>
+<text x="600.0" y="866" font-size="17" fill="#F1F5F9" font-weight="800" text-anchor="middle">The envelope</text>
+<text x="600.0" y="892" font-size="14" fill="#FCD34D" font-weight="500" text-anchor="middle">700 bytes in one OP_RETURN</text>
+<text x="600.0" y="914" font-size="14" fill="#FCD34D" font-weight="500" text-anchor="middle">of a ~830 vB transaction</text>
+<line x1="478" y1="808" x2="493" y2="808" stroke="#64748B" stroke-width="2.5" marker-end="url(#arr)"/>
+<rect x="724" y="760" width="208" height="176" rx="18" fill="#FFFFFF" fill-opacity=".045" stroke="#FFFFFF" stroke-opacity=".1" stroke-width="1.5"/>
+<rect x="802.0" y="782" width="52" height="52" rx="16" fill="#FCD34D" fill-opacity=".16"/>
+<rect x="802.0" y="782" width="52" height="52" rx="16" fill="none" stroke="#FCD34D" stroke-opacity=".35"/>
+<use href="#i-blocks" x="813.44" y="793.44" width="29.12" height="29.12" stroke="#FCD34D" stroke-width="2"/>
+<text x="918" y="786" font-size="12" fill="#7C8BA1" font-weight="700" text-anchor="end" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, monospace">04</text>
+<text x="828.0" y="866" font-size="17" fill="#F1F5F9" font-weight="800" text-anchor="middle">Bitcoin</text>
+<text x="828.0" y="892" font-size="14" fill="#FCD34D" font-weight="500" text-anchor="middle">mines it like any</text>
+<text x="828.0" y="914" font-size="14" fill="#FCD34D" font-weight="500" text-anchor="middle">other transaction</text>
+<line x1="706" y1="808" x2="721" y2="808" stroke="#64748B" stroke-width="2.5" marker-end="url(#arr)"/>
+<rect x="952" y="760" width="208" height="176" rx="18" fill="#FFFFFF" fill-opacity=".045" stroke="#FFFFFF" stroke-opacity=".1" stroke-width="1.5"/>
+<rect x="1030.0" y="782" width="52" height="52" rx="16" fill="#6EE7B7" fill-opacity=".16"/>
+<rect x="1030.0" y="782" width="52" height="52" rx="16" fill="none" stroke="#6EE7B7" stroke-opacity=".35"/>
+<use href="#i-db" x="1041.44" y="793.44" width="29.12" height="29.12" stroke="#6EE7B7" stroke-width="2"/>
+<text x="1146" y="786" font-size="12" fill="#7C8BA1" font-weight="700" text-anchor="end" font-family="'JetBrains Mono', 'SFMono-Regular', Menlo, monospace">05</text>
+<text x="1056.0" y="866" font-size="17" fill="#F1F5F9" font-weight="800" text-anchor="middle">Every indexer</text>
+<text x="1056.0" y="892" font-size="14" fill="#6EE7B7" font-weight="500" text-anchor="middle">replays in block order:</text>
+<text x="1056.0" y="914" font-size="14" fill="#6EE7B7" font-weight="500" text-anchor="middle">note tree, nullifier set</text>
+<line x1="934" y1="808" x2="949" y2="808" stroke="#64748B" stroke-width="2.5" marker-end="url(#arr)"/>
+<rect x="40" y="952" width="1120" height="66" rx="16" fill="#FFFFFF" fill-opacity=".045" stroke="#FFFFFF" stroke-opacity=".1" stroke-width="1.5"/>
+<rect x="56" y="965" width="36" height="36" rx="11" fill="#6EE7B7" fill-opacity=".16"/>
+<rect x="56" y="965" width="36" height="36" rx="11" fill="none" stroke="#6EE7B7" stroke-opacity=".35"/>
+<use href="#i-search" x="63.92" y="972.92" width="20.16" height="20.16" stroke="#6EE7B7" stroke-width="2"/>
+<text x="108" y="979" font-size="16" fill="#F1F5F9" font-weight="700">Bob&#x27;s wallet scans the accepted envelopes, finds his note and decrypts it.</text>
+<text x="108" y="1003" font-size="13.5" fill="#7C8BA1">No one else can tell which note was his, which notes alice spent, or the amount.</text>
+<rect x="40" y="1046" width="640" height="220" rx="20" fill="#FFFFFF" fill-opacity=".045" stroke="#FFFFFF" stroke-opacity=".1" stroke-width="1.5"/>
+<rect x="68" y="1046" width="48" height="3" rx="1.5" fill="#FCD34D"/>
+<rect x="70" y="1070" width="223" height="26" rx="13" fill="#FCD34D" fill-opacity=".09"/>
+<text x="83" y="1088" font-size="13" fill="#FCD34D" font-weight="800" letter-spacing="1.5">THE BOUNDARY, FOR NOW</text>
+<text x="70" y="1130" font-size="21" fill="#F1F5F9" font-weight="800" letter-spacing="-0.3">In and out through a development vault</text>
+<rect x="70" y="1152" width="84" height="36" rx="18" fill="#FCD34D" fill-opacity=".09" stroke="#FCD34D" stroke-opacity=".3"/>
+<text x="86" y="1175.0" font-size="14.5" fill="#F1F5F9" font-weight="600">bitcoin</text>
+<line x1="157" y1="1170" x2="173" y2="1170" stroke="#64748B" stroke-width="2.5" marker-end="url(#arr)"/>
+<rect x="178" y="1152" width="68" height="36" rx="18" fill="#A5B4FC" fill-opacity=".09" stroke="#A5B4FC" stroke-opacity=".3"/>
+<text x="194" y="1175.0" font-size="14.5" fill="#F1F5F9" font-weight="600">mint</text>
+<line x1="249" y1="1170" x2="265" y2="1170" stroke="#64748B" stroke-width="2.5" marker-end="url(#arr)"/>
+<rect x="270" y="1152" width="138" height="36" rx="18" fill="#6EE7B7" fill-opacity=".09" stroke="#6EE7B7" stroke-opacity=".3"/>
+<text x="286" y="1175.0" font-size="14.5" fill="#F1F5F9" font-weight="600">shielded notes</text>
+<line x1="411" y1="1170" x2="427" y2="1170" stroke="#64748B" stroke-width="2.5" marker-end="url(#arr)"/>
+<rect x="432" y="1152" width="118" height="36" rx="18" fill="#A5B4FC" fill-opacity=".09" stroke="#A5B4FC" stroke-opacity=".3"/>
+<text x="448" y="1175.0" font-size="14.5" fill="#F1F5F9" font-weight="600">proven burn</text>
+<line x1="553" y1="1170" x2="569" y2="1170" stroke="#64748B" stroke-width="2.5" marker-end="url(#arr)"/>
+<rect x="574" y="1152" width="80" height="36" rx="18" fill="#FCD34D" fill-opacity=".09" stroke="#FCD34D" stroke-opacity=".3"/>
+<text x="590" y="1175.0" font-size="14.5" fill="#F1F5F9" font-weight="600">payout</text>
+<text x="70" y="1222" font-size="15" fill="#CBD5E1">Custodial: the vault&#x27;s operator holds the bitcoin, and replay refuses</text>
+<text x="70" y="1244" font-size="15" fill="#CBD5E1">a mint or a payout the vault does not cover. Not a trustless peg.</text>
+<rect x="700" y="1046" width="460" height="220" rx="20" fill="#FFFFFF" fill-opacity=".045" stroke="#FFFFFF" stroke-opacity=".1" stroke-width="1.5"/>
+<rect x="728" y="1046" width="48" height="3" rx="1.5" fill="#A5B4FC"/>
+<rect x="730" y="1070" width="138" height="26" rx="13" fill="#A5B4FC" fill-opacity=".09"/>
+<text x="743" y="1088" font-size="13" fill="#A5B4FC" font-weight="800" letter-spacing="1.5">TWO FAMILIES</text>
+<text x="730" y="1126" font-size="17" fill="#F1F5F9" font-weight="800">The paper</text>
+<text x="730" y="1148" font-size="14.5" fill="#CBD5E1">Groth16 over BLS12-381, 192-byte proof;</text>
+<text x="730" y="1168" font-size="14.5" fill="#FDA4AF" font-weight="600">trusted setup (here: a published seed)</text>
+<text x="730" y="1198" font-size="17" fill="#F1F5F9" font-weight="800">Variant A</text>
+<text x="730" y="1220" font-size="14.5" fill="#CBD5E1">Halo 2 over Pasta, 4 416-byte proof;</text>
+<text x="730" y="1240" font-size="14.5" fill="#C4B5FD" font-weight="600">no trusted setup at all</text>
+<text x="40" y="1306" font-size="13" fill="#7C8BA1">Pre-alpha, signet only, no external audit. Numbers measured on a laptop, release build.</text>
+<text x="1160" y="1306" font-size="13" fill="#94A3B8" font-weight="600" text-anchor="end">github.com/77ph/shielded-bitcoin</text>
+</svg>

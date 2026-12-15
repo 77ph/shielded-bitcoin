@@ -16,6 +16,48 @@ and rehearsed as scripted drills, not performed. Everything else, from
 the transfer relation to the deployment layer the paper leaves open, is
 built, tested, and run on signet.
 
+## Prior art
+
+As of 28 October 2026 there is no official or production implementation.
+Two proof-of-concepts exist and were studied before starting this project:
+
+* [bitsagarob/shielded-btc-probe](https://github.com/bitsagarob/shielded-btc-probe) —
+  Rust + arkworks, 2-in/2-out Groth16, Electrum indexer, ran on mainnet and
+  signet. "Insecure by design, not usable today." Its `PROFILE.md` audit of
+  the paper was a useful cross-check.
+* [harshjv/shielded-bitcoin-poc](https://github.com/harshjv/shielded-bitcoin-poc) —
+  TypeScript + circom browser demo, dev-only setup.
+
+This project is written from scratch with its own profile, a workspace meant
+to grow into a real indexer and wallet, and test-vector-first interoperability.
+
+## What works, by layer
+
+The state of each layer and the document that specifies it; the tables below record when each
+direction was done.
+
+| Layer | State |
+|---|---|
+| Profile (`PROFILE.md`) | every open parameter of the paper fixed; departures listed in its §12 |
+| Primitives | Poseidon (native + R1CS, pinned constants), Jubjub encodings, DiversifyHash |
+| Core | key hierarchy, bech32m addresses, note encryption, leaves, nullifiers, 700-byte canonical envelope, note tree with historical paths |
+| Circuit | 2-in/2-out transfer relation, 84 427 constraints, Groth16/BLS12-381; prove ≈ 1.5 s, verify ≈ 4 ms (16 threads) |
+| Ceremony | `sb ceremony`: BGM17 multi-party setup (powers of tau, key derivation checked against arkworks, delta contributions, beacon), verifiable from files, for the base or the swap circuit; `profile-new --ceremony-vk` (`CEREMONY.md`) |
+| Swaps | the paper's §22.5 extension: a note locked through `h_aux` to a SHA-256 hash-lock, claimable with the preimage or refundable after a height, atomic with a P2WSH HTLC on Bitcoin; `sb swap …` / `sb htlc …`, extension circuit 174 803 constraints, kind `0x03` envelopes (`SWAP.md`) |
+| Witness carrier | the paper's §22.1 alternative: envelopes in a tapscript revealed by a script-path spend, commit-and-reveal pairs of 324–447 vB against 825–892 vB for OP_RETURN, standard under default node policy; `profile-new --carrier witness`, a separate non-interoperable deployment (`WITNESS-CARRIER.md`) |
+| Publication privacy, wallet policy | the paper's §22.3 surfaces: one SOCKS5 proxy for every outbound connection (`--proxy`, Tor or `ssh -D`), a separate publication route (`--publish-via`), delayed broadcast within the anchor window (`--delay`), a shared anchor depth per deployment, random change placement, and what stays visible (`PUBLICATION.md`) |
+| Replay proofs | the paper's §22.2 succinct replay proof, as far as it goes on this stack: a batch circuit proving the state transition over an indexed nullifier tree and a root tree, batched verification of the transfer proofs, `sb prove-batches` on the indexer and a `--chain proof:<url>` light client that keeps no nullifier set (`REPLAY-PROOF.md`); the completeness of the carrier list stays trusted, and succinctness is per batch (the recursion frontier is measured) |
+| Variant A (no trusted setup) | the paper's transfer protocol over the Pasta curves with Halo 2: a 4 416-byte proof, no ceremony, `k = 14`; a separate family of deployments (`profile-new --family a-halo2`), transfers, the development mint, withdraw and payouts, the outbox with third-party `publish`, a sponsored relayer (`relay-serve`, `--relay`), the indexer API and verified sync from it (`serve`, `--chain light:`), end to end on the fake node, the transfers run on public signet on the witness carrier (1 509 vB per transfer with a single-input commit, `RUNS.md`), test vectors locked (`TEST_VECTORS-A.md`); the accumulated replay proof of `REPLAY-PROOF-A.md`: a transfer proof verified entirely inside circuits over the Pasta cycle, every block a step under one key set (`sba-replay`, `replay-prove` / `replay-decide`), the client of constant size (one step of 70 KB, decided from the genesis in about two seconds for a history of any length), run over ten blocks on the private signet and following public signet live since 11 November, since 3 December as the third deployment `signet-a-3`, begun from its own genesis when the transfer statement gained the burn (`RUNS.md`); swap and fee vault not yet (`VARIANT-A.md`, `PROFILE-A.md`) |
+| What remains of §22 | the three items that could not be implemented, closed with numbers: smaller proof systems, certified-recipient lineage, the PIPE-based boundary; every §22 item mapped to where it ends; two 2-chains and the MNT cycle measured (`REMAINING.md`) |
+| Fee vault | the paper's §20.5 fee-unlock vault as a development scaffold: credit deposited as a shielded note whose `rseed` commits to a BIP 340 key, signed draws publish carriers from the vault's pool, a deterministic release rule and ledger (no over-release, backing, reclaim), the operator's code where a PIPE covenant would be; `sb fee-vault`, `--fee-vault` on `send`/`withdraw`/`publish` (`FEE-VAULT.md`) |
+| Indexer | Bitcoin Core RPC / Esplora / Electrum / mock sources, carrier rule, normative acceptance order, per-block checkpoints with reorg rollback, JSON or PostgreSQL state |
+| Wallet | scanning and sender recovery, note selection, anchor policy, change, input locks, reorg-safe rescan |
+| Boundary | development **mint** into a custodial vault and **redeem** by a proven burn (kind `0x04`: the value and the destination script under the proof), the operator paying accepted burns from the vault; replay keeps the vault's ledger and refuses a mint or a payout the vault does not cover (`sb status` shows minted, burned, in the pool, and the vault against it) (`BOUNDARY.md`) |
+| CLI | `sb`: profile, wallets, sync, scan, mint, send, withdraw, payouts; carriers self-funded (fresh addresses), externally funded (`--no-broadcast` + `publish`) or relayed (`relay-serve`, `--relay`); indexer API (`serve`) and verified sync from it (`--chain light:`) |
+
+Measured on this machine (release build): setup 1.5 s, prove 1.5 s,
+verify 4 ms, envelope 700 bytes, carrier ≈ 830 vB.
+
 ## Done
 
 | Area | Paper | State |
