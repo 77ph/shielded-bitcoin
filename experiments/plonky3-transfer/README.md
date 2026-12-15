@@ -1,0 +1,37 @@
+# The transfer relation in Plonky3's recursion library
+
+Backs `docs/POST-QUANTUM.md` §4.0h. An experiment: nothing here is
+product code, and the library it runs on says of itself that it is
+under active development and has not been audited.
+
+Two files, both examples for `Plonky3/Plonky3-recursion` at `3a69ba6`:
+
+* `sb_transfer.rs` goes to `circuit-prover/examples/` (add an
+  `[[example]]` entry named `sb_transfer` to `circuit-prover/Cargo.toml`).
+  The hash-only 2-in-2-out relation of `experiments/plonky2-zk-shrink`,
+  proved once with the library's default configuration.
+  `sb_transfer tamper` gives a witness whose outputs exceed its inputs
+  by one; `sb_transfer damage <n>` feeds the verifier `n` damaged
+  copies of the proof and counts what happens.
+* `sb_transfer_rec.rs` goes to `recursion/examples/` (examples there
+  are found without an entry). It is the library's own
+  `recursive_fibonacci.rs` (MIT or Apache-2.0, as the library) with
+  the base circuit replaced by the same relation, one field kept
+  (KoalaBear, Poseidon2, degree-4 challenge field) and the base proof
+  given the tables of a recursive layer. Its options are the
+  original's: `--num-recursive-layers`, `--zk`, `--log-blowup`,
+  `--security-level`.
+
+The relation text differs between the two files in one call: the
+recursive example packs the tag and the value through the recompose
+table "with coefficient lookups", the form the recursive layers use.
+
+```
+cargo build --profile optimized -p p3-circuit-prover --example sb_transfer
+cargo build --profile optimized -p p3-recursion --example sb_transfer_rec
+target/optimized/examples/sb_transfer damage 4000
+target/optimized/examples/sb_transfer_rec --num-recursive-layers 2 --zk --log-blowup 6
+```
+
+The larger blow-ups need memory: at `--log-blowup 8` the run was
+killed at 20 GB.

@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.15)
+# The post-quantum thread: a study before any code (draft v2.16)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -1254,9 +1254,74 @@ Against §4.0a's last proofs on Plonky2, at the same blow-up of 256:
   124 bits wide, so a target of 240 for the queries does not make
   the whole proof a 240-bit one; the library also offers a quintic
   extension, not run here.
-* *Not done:* the transfer relation and the step in this library's
-  builder; its zero-knowledge mode around the transfer; the proof's
-  parser against malformed input.
+* *Not done here:* the transfer relation in this library's builder,
+  its zero-knowledge mode around the transfer and the proof's parser
+  against malformed input, for which see §4.0h; the step.
+
+### 4.0h The transfer relation in that library, proved, hidden and verified in a layer (v2.16) [measured]
+
+§4.0g ended on three things not done. This section does them for
+the transfer; the step of the chain is still Plonky2's.
+
+**The relation.** The same 2-in-2-out relation as §4.0a (owner's key
+a hash preimage, note commitment, nullifier, a path of depth 32,
+balance with a fee), written in the library's circuit builder over
+KoalaBear with Poseidon2 of width 16 (`experiments/plonky3-transfer`).
+What the move changed:
+
+* A circuit value is an element of the degree-4 extension and a
+  digest is two of them, 8 KoalaBear elements (248 bits). One
+  permutation absorbs 248 bits where Plonky2's absorbs 512, and the
+  relation still needs only 92 permutations, because the tag and the
+  value share one element.
+* The field has 31 bits, so a value is two limbs of 28 bits (56 bits,
+  against 62 before) and the balance is checked limb by limb with a
+  carry.
+* A private input that only feeds a hash must first enter an
+  arithmetic row, or the builder refuses the circuit; naming it twice
+  in one row unbalances the lookup argument and the proof then fails
+  to verify. Both were met and are noted in the code.
+
+**One transfer, in zero knowledge, and a layer that verifies it**
+(two threads, target 124 "conjectured" as in §4.0g):
+
+| Blow-up | Transfer proof | Proved in | Layer over it | Proved in |
+|---|---|---|---|---|
+| 4 (default) | 233.6 KB | 0.8 s | 335.8 KB | 36–40 s |
+| 16 | 146.2 KB | 12 s | 194.6 KB | 91 s |
+| 64 | 128.1 KB | 61–167 s | 149.5 KB | 143–283 s |
+| 256 | killed at 20 GB | | | |
+
+Without zero knowledge at the default: 147.9 KB in 0.4 s, and a
+layer of 244.8 KB in 12 s. A second layer over the first is 341.1 KB
+at a blow-up of 4 and 149.9 KB at 64: the layers settle at one size.
+§4.0a's transfer proof on Plonky2 is 133 KB in 6–7 s.
+
+**Damaged proofs.** 4 000 copies of a serialised proof, each with a
+flipped bit, a random byte, a truncation or a run of `0xff`: 2 155
+did not parse, 1 840 were refused by the verifier, none was accepted
+and **none panicked**. Plonky2 1.1.0 panics on a damaged compressed
+proof (§4.0d), and the follower there has to catch it.
+
+**Reading.**
+
+* *The relation ports, and the library's layer accepts it as it
+  accepts its own layers.* The base proof has to carry the tables of
+  a layer (the shared Poseidon2 table and the recompose table), or
+  the layer rejects its shape.
+* *The client gains nothing in bytes and little in time.* At a size
+  near Plonky2's (146 KB against 133) the proof takes 12 s against
+  6–7; the 0.8 s proof is 234 KB. The client's proof never reaches
+  the chain in the batch design, so its size matters only for the
+  path to the aggregator; its time does matter.
+* *The parser is the clear gain*: an error where Plonky2 panics.
+* *Times at the larger blow-ups are rough.* Two runs of the same
+  setting differ by almost three times (the server was shared), and
+  the jump from 0.8 s to 12 s between blow-ups of 4 and 16, for a
+  table of a few hundred rows, is not explained here.
+* *Not done:* the chain's step and N-to-1 aggregation of transfers
+  in this library; its quintic extension; a blow-up of 256 within
+  the memory at hand; any review of the relation.
 
 ### 4.1 What C adds, as analysis
 
@@ -2449,7 +2514,7 @@ version of the study that moves a row says so in the changelog.
 | 13 | Who aggregates, how it is paid, and what a batch's anchor is | **a first answer runs**: the fees as one note to a key the batch's proof binds; ordering between aggregators and the note's spending not shown | §4.0e |
 | 14 | Is "zero knowledge only in the inner proof" sound as a composition? | written out: a post-processing argument that holds in an oracle model where proofs can speak about the oracle, and by the usual instantiation heuristic outside it; the transfer proof's own zero knowledge is the library's claim | §4.0f |
 | 15 | The hash-only transfer relation: review, note encryption, addresses | an experiment's relation, unreviewed | §4.0a |
-| 16 | The same batch in a maintained system (Plonky3 recursion) and at a stated full soundness | first measurement: Plonky3's recursion library builds and aggregates; its last proof is 1.3 × Plonky2's in bytes and far heavier to make; the pool is not ported | §4.0g |
+| 16 | The same batch in a maintained system (Plonky3 recursion) and at a stated full soundness | first measurement: Plonky3's recursion library builds and aggregates; its last proof is 1.3 × Plonky2's in bytes and far heavier to make; **the transfer relation is ported**, hidden and verified in a layer, and damaged proofs are refused without a panic; the step and the aggregation of transfers are not ported | §4.0g, §4.0h |
 | 12 | A test network of Bitcoin's own with the output type | no public one; a regtest of a Core branch is run here | §5.1f |
 
 ## 7. Sources
@@ -2540,6 +2605,12 @@ Machine's copy, arXiv directly):
   SHRINCS keys from a BIP39 seed phrase"), read 12 December 2026.
 
 ## 8. Changelog
+
+* **v2.16** (15 December 2026) — §4.0h: the transfer relation in
+  Plonky3's recursion library: proved in zero knowledge (234 KB in
+  0.8 s at the default, 128–146 KB at larger blow-ups in 12 s and
+  more), verified by a recursive layer (150–336 KB), and 4 000
+  damaged proofs refused with no panic.
 
 * **v2.15** (15 December 2026) — §5.1f: the Hashcover branch relays
   SHRINCS spends by its own rule since 13 December (`a24c780`); a
