@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.29)
+# The post-quantum thread: a study before any code (draft v2.30)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -1966,11 +1966,38 @@ the hash of the key; the same refusals, the same forgery and the
 same outcome of it. The times were taken with the server's load
 average near 15 on eight cores, the run held to two.
 
+**The proof a client holds: the last node's proof wrapped (v2.30).**
+One more layer over the last proof, at a configuration of its own:
+it verifies the node's proof under the node's key, a constant in
+this circuit, holds the statement's kd to that key's hash, and
+exports one hash of [state before, state after, steps] — eight
+elements in place of 87, a statement's width being paid at every
+query (§4.0j). The check of kd against the key is then inside the
+proof: the client verifies under the wrap's key and nothing else.
+Two transfers a batch, the wrap folded by 8, the settings of
+§4.0j's root:
+
+| The wrap's blow-up, queries | Proof | Prepared + proved | Verified in |
+|---|---|---|---|
+| 64, 18 | **125.9 KB** (7 steps), 122.1 KB (6 steps) | 19 s + 165 s | 12 ms |
+| 256, 14 | **111.8 KB** (7 steps), 110.6 KB (6 steps) | 312 s + 599 s | 31 ms |
+
+Both chain lengths are wrapped under one key. The wrapped proof of
+7 steps against the hash for 6 is refused; the forged proof above
+(kd the hash of the base's key), which verifies under the node's
+key, is not wrapped: no proof comes out. §4.0e's proof in Plonky2
+was 125 KB: the size is met at a blow-up of 64 and passed at 256,
+at the price of the wrap's time, paid once by whoever hands the
+proof to a client, not at every step. The second row was timed
+with the server busier than the first (the same nodes took three
+times as long in that run).
+
 * *What is gained over §4.0l.* One key however long the chain, and
   one proof a step in place of a step and a merge: about 90 s a step
   at these parameters (the server shared), 232 KB for the client's
-  proof at a blow-up of 16. §4.0e's cyclic step in Plonky2 was
-  9–26 s and 125 KB; the gap in time remains.
+  proof at a blow-up of 16, 112–126 KB once wrapped (above).
+  §4.0e's cyclic step in Plonky2 was 9–26 s and 125 KB; the gap in
+  time remains.
 * *What the argument rests on.* That the commitment, with the shape
   the library compares, fixes the circuit a proof is of: the tables'
   constraints are the same for every circuit of a shape and a
@@ -1983,8 +2010,7 @@ average near 15 on eight cores, the run held to two.
   batch size, and the number of mints a step. A chain with batches
   of several sizes needs a node that takes one of several constant
   keys on the right in the same way; not built.
-* *Not done:* a last proof at a
-  higher blow-up; the same with the
+* *Not done:* the same with the
   right child's key chosen from a set; a review of the patch, which
   is the part that matters.
 
@@ -3283,6 +3309,11 @@ Machine's copy, arXiv directly):
 
 ## 8. Changelog
 
+* **v2.30** (16 December 2026) — §4.0m: the last proof of the
+  cycle wrapped at its own configuration, kd held to the node's key
+  inside it, the statement one hash: 125.9 KB at a blow-up of 64,
+  111.8 KB at 256, one key for both chain lengths tried; the forged
+  proof is not wrapped.
 * **v2.29** (16 December 2026) — §4.0m: the cycle run at eight
   transfers a batch: the fixed point at the same node, 232 KB and
   94–102 s a step, the same refusals.

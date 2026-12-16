@@ -25,7 +25,7 @@
 //! the next node is built over its proof. The node that takes its own proof is used
 //! twice more.
 //!
-//!   sb_cycle <transfers per batch> <log_blowup> <queries> <query_pow_bits>
+//!   sb_cycle <transfers per batch> <log_blowup> <queries> <query_pow_bits> [wrap_log_blowup wrap_queries wrap_pow_bits [wrap_log_arity wrap_log_final_poly wrap_cap_height]]
 use std::collections::HashMap;
 use std::error::Error;
 use std::time::Instant;
@@ -77,6 +77,7 @@ const NODE_TAG: u64 = 9;
 const FEE_TAG: u64 = 6;
 const LOG_TAG: u64 = 7;
 const BURN_TAG: u64 = 8;
+const WRAP_TAG: u64 = 10;
 const MASK: u64 = (1 << LIMB_BITS) - 1;
 
 fn e(x: u64) -> E {
@@ -1120,6 +1121,36 @@ fn cycle_relation(
     b.decompose_to_bits::<Base>(count, 24)?;
     Ok(cyc_exports(&sa, &sc, count, kd))
 }
+/// The last proof: the node's proof verified under its key, a constant here, and its kd
+/// held to that key's hash. The statement is one hash of [state before, state after,
+/// steps]: a statement's width is paid at every query (§4.0j).
+fn wrap_relation(b: &mut CircuitBuilder<E>, child: &[ExprId], key: Digest) -> R<Vec<StatementExport>> {
+    let one = b.alloc_const(E::ONE, "1");
+    let sa = state_of(b, &child[..W])?;
+    let sz = state_of(b, &child[W..2 * W])?;
+    let at = 2 * W + 1;
+    for i in 0..2 {
+        let kd = b.recompose_base_coeffs_to_ext_with_coeff_lookups::<Base>(&child[at + 4 * i..at + 4 * i + 4])?;
+        let want = b.alloc_const(key[i], "the node's key");
+        same(b, kd, want);
+    }
+    let count = b.mul(child[2 * W], one);
+    let mut v: Vec<ExprId> = Vec::new();
+    for st in [&sa, &sz] {
+        v.extend(st.0.iter().flatten());
+        v.extend(st.1.iter());
+    }
+    v.push(count);
+    let d = hash_c(b, WRAP_TAG, &[&v])?;
+    Ok(d.map(StatementExport::Extension).to_vec())
+}
+/// The wrap's statement outside the circuit.
+fn wrapped(perm: &Perm, a: &Pool, z: &Pool, count: u64) -> Vec<Base> {
+    let mut v = a.limbs().to_vec();
+    v.extend(z.limbs());
+    v.push(e(count));
+    flat(&h(perm, &tagged(WRAP_TAG, &[&v])))
+}
 /// The hash of a verifier's preprocessing commitment, as the node computes it.
 fn key_digest(perm: &Perm, v: &CircuitVerifier<Config>) -> Digest {
     let cap = &v.common_data().preprocessed.as_ref().expect("a preprocessing commitment").commitment;
@@ -1430,6 +1461,65 @@ fn main() -> Result<(), Box<dyn Error>> {
             Err(err) => println!("a chain that names the base's key as its own: no proof ({err:?})"),
         }
         println!("one key from round {round} on");
+        // The proof a client holds: the last node's proof wrapped at another configuration.
+        if let (Some(&wb), Some(&wq), Some(&wp)) = (a.get(4), a.get(5), a.get(6)) {
+            let dw = FriConfigV1::new(
+                SuiteIdV1::KoalaBearD4Poseidon2BinaryFri,
+                wb,
+                a.get(8).copied().unwrap_or(0),
+                a.get(7).copied().unwrap_or(2),
+                wq,
+                0,
+                wp,
+                a.get(9).copied().unwrap_or(0),
+                a.get(9).copied().unwrap_or(0),
+                0,
+                0,
+            );
+            let t = Instant::now();
+            let hook = move |b: &mut CircuitBuilder<E>, child: &[ExprId]| wrap_relation(b, child, kn);
+            let wrap = TrustedPreparedLayer::<Config, Config, BatchOnly, _, 4>::new_with_relation(
+                src!(nv, &r, &str_),
+                koala_bear_d4_poseidon2_binary(&dw, &limits.verifier)?,
+                backend(),
+                ProveNextLayerParams::default(),
+                &hook,
+            )
+            .map_err(|e| format!("prepare the wrap: {e:?}"))?;
+            let wv = wrap.verifier();
+            let prepared_in = t.elapsed().as_secs_f64();
+            let t = Instant::now();
+            let out = wrap.prove_with_extra(input!(&r, &str_), &[]).map_err(|e| format!("prove the wrap: {e:?}"))?.0;
+            let took = t.elapsed().as_secs_f64();
+            let stw = wrapped(&perm, &pools[0], &pools[steps], steps as u64);
+            let t = Instant::now();
+            wv.verify(&out, &stw)?;
+            let ms = t.elapsed().as_secs_f64() * 1e3;
+            let t = Instant::now();
+            let again = wrap.prove_with_extra(input!(&q, &stq), &[]).map_err(|e| format!("prove the wrap of the proof before: {e:?}"))?.0;
+            let took2 = t.elapsed().as_secs_f64();
+            let stp = wrapped(&perm, &pools[0], &pools[steps - 1], steps as u64 - 1);
+            wv.verify(&again, &stp)?;
+            println!(
+                "the wrap at {:?}: {} bytes, prepared in {prepared_in:.1} s, proved in {took:.1} s, verified against H(empty, state {steps}, {steps}) ({} elements) in {ms:.1} ms; tables of log heights {:?}; the proof of {} steps wrapped under the same key: {} bytes in {took2:.1} s; against {} steps: {}",
+                &a[4..],
+                size(&out),
+                stw.len(),
+                out.proof.degree_bits,
+                steps - 1,
+                size(&again),
+                steps - 1,
+                if wv.verify(&out, &stp).is_err() { "refused" } else { "ACCEPTED" },
+            );
+            // A proof that verifies under the node's key but carries another kd is not wrapped.
+            if let Ok(o) = node_.prove_cyclic(None, input!(bp, bst), input!(&proofs[first], &statements[first]), &with(&head(&kb, true), &extras[first])) {
+                let stf = cyc(&pools[0], &pools[first + 2], first as u64 + 2, &kb);
+                println!(
+                    "the wrap of the proof that names the base's key as its own: {}",
+                    refused(|| wrap.prove_with_extra(input!(&o.0, &stf), &[])),
+                );
+            }
+        }
         return Ok(());
     }
     println!("no node took its own proof in four rounds");
