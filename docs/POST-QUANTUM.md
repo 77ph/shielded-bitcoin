@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.26)
+# The post-quantum thread: a study before any code (draft v2.27)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -1762,11 +1762,103 @@ nullifier already in the set.
   state 0 to state 2 in two steps, with nothing about which steps.
   A client still needs the tree's shapes fixed and a way to join
   trees of different heights (the analysis above); not built.
-* *Not done:* mints, burns, the log, a step without a batch; a
-  starting state reached by steps; more than two steps; the
+* *Done in §4.0l:* mints, burns, the log, a step without a batch,
+  a starting state reached by steps, three steps. *Not done:* the
   nullifier set as a sorted list in a tree of depth 32 in place of
   124 levels (it would take most of the 3 968 permutations; not
   tried, and the relation is not what the time goes to).
+
+### 4.0l A chain from an empty state: mints, burns, the log (v2.27) [measured]
+
+`experiments/plonky3-transfer/sb_chain.rs`, the same library, patch
+and parameters as §4.0k (a blow-up of 16, 27 queries, 16 bits, two
+threads). It takes up four of §4.0k's "not done" items. The relation
+is this experiment's and nobody has reviewed it.
+
+**The state** gains the running hash of the log and the sums minted
+and burned (two 28-bit limbs each): four digests and seven integers,
+39 field elements; the statement [state before, state after, count]
+is 79.
+
+**What a step adds** to §4.0k's, for m mints and a batch of n
+transfers:
+
+* every mint (a value, a key, a `rho`) is appended to the note tree
+  as a note and its value added to the sum minted;
+* every transfer comes with a burn (a value and a destination)
+  whose hash is the `body` the transfer's proof carries; the burn is
+  not above the transfer's fee (a subtraction with a borrow bit,
+  both limbs of the difference range-checked) and is added to the
+  sum burned;
+* the aggregator's note holds the fees less the burns;
+* the log becomes H(log, the mints, the batch root, the burns, the
+  height).
+
+Whether a mint has a deposit behind it is not the step's to prove:
+the log binds the mints for whoever checks the vault, as in §4.0b.
+
+**A step without a batch** is the same relation with n = 0 in a
+circuit of its own, with no proof under it. The library's
+composition takes it as a child beside a step that has one: the two
+children of a state-transition node need not be the same circuit.
+
+**The run.** An empty state; a step of 2n mints; step 1, one mint
+and a batch of n transfers spending the minted notes, anchored at
+the note root that the first step put into the history, the first
+transfer burning 7 000 of its fee of 8 000; step 2, one mint and a
+batch spending step 1's outputs. Then (mints, step 1) merged, and
+that proof merged with step 2: a tree that leans left, its children
+of different heights.
+
+| | 2 transfers a batch | 8 transfers a batch |
+|---|---|---|
+| the relation alone, one mint and the batch (`sb_chain relation 1 n`) | 1.9 s | not run |
+| the step of 2n mints, no proof under it | 188.3 KB, 1.5 s | 201.8 KB, 3.3 s |
+| its private inputs | 364 | 1 216 |
+| a step with a batch | 224.7 and 222.6 KB, 25 s each | 235.7 and 235.9 KB, 28 s each |
+| its private inputs | 1 699 | 6 145 |
+| (mints, step 1): [empty, state 2, 2] | 226.1 KB, 13 s to prepare, 48 s | 225.0 KB, 10 s to prepare, 40 s |
+| ((mints, step 1), step 2): [empty, state 3, 3] | 223.0 KB, 12 s to prepare, 50 s | 224.1 KB, 10 s to prepare, 42 s |
+| verification of a step, of the last proof | 16–18 ms, 10 ms | 11–16 ms, 11 ms |
+
+The final state of the run with eight: 52 notes, 16 000 000 131
+minted, 7 000 burned, three steps; the verifier takes these numbers
+from the statement.
+
+Refused in both runs. By the verifier: the step of mints against a
+larger sum minted; a step against an unchanged state; the last proof
+against [empty, state 2, 3], against [empty, state 3, 2] and against
+a larger sum burned. By the prover, no proof coming out: a height
+not above the last; a burn the transfer did not sign (6 999 for
+7 000); step 1's batch on the state it made; step 2's batch with
+step 1's inputs; step 2 merged before the first two. With the
+relation alone (n = 2): a burn of 8 001 against a fee of 8 000 is
+refused when the transfer signed it, and a burn equal to the fee is
+accepted.
+
+* *The starting state is no longer made up.* Every anchor in the
+  run is a note root that an earlier step of the same chain put into
+  the history, and every note spent was minted or made by a
+  transfer under a proof in it.
+* *Mints, burns and the log cost little.* A step with a batch grew
+  from 214–215 KB to 236 KB for eight transfers, the statement being
+  24 elements wider; the relation's time is unchanged at two
+  transfers.
+* *Times against §4.0k are not a comparison.* A step with a batch
+  took 28 s here and 57–93 s there for the same batch size; the
+  circuit grew, so the difference is the server's other load on the
+  two days.
+* *A left-leaning merge works and stays flat*: 223–226 KB at every
+  merge, 40–50 s each. A follower that extends the chain by one step
+  pays one step and one merge, about 70 s at these parameters for a
+  batch of eight, beside the batch itself. This is a chain by
+  repeated merging, not §4.0e's cycle: each merge here was prepared
+  as a circuit of its own. Whether, once the left child is itself a
+  merge, the library yields one verifier key for every length was
+  not checked; a client needs that or a fixed set of keys.
+* *Not done:* that check; the last proof at a higher blow-up;
+  a mint's `rho` and key taken from a deposit; the nullifier set as
+  a sorted list; a review of the relation.
 
 ### 4.1 What C adds, as analysis
 
@@ -2971,7 +3063,7 @@ version of the study that moves a row says so in the changelog.
 | 13 | Who aggregates, how it is paid, and what a batch's anchor is | **a first answer runs**: the fees as one note to a key the batch's proof binds; ordering between aggregators and the note's spending not shown | §4.0e |
 | 14 | Is "zero knowledge only in the inner proof" sound as a composition? | written out: a post-processing argument that holds in an oracle model where proofs can speak about the oracle, and by the usual instantiation heuristic outside it; the transfer proof's own zero knowledge is the library's claim | §4.0f |
 | 15 | The hash-only transfer relation: review, note encryption, addresses | an experiment's relation, unreviewed | §4.0a |
-| 16 | The same batch in a maintained system (Plonky3 recursion) and at a stated full soundness | first measurement: Plonky3's recursion library builds and aggregates; its last proof is 1.3 × Plonky2's in bytes and far heavier to make; **the transfer relation is ported**, hidden and verified in a layer, and damaged proofs are refused without a panic; **a batch of eight with its statements bound is 222 KB in 286 s** (Plonky2: 130 KB, about 105 s); **the root alone at a blow-up of 64–256 is 170–153 KB** for a last level of 4–14 minutes, so the blow-up does not close the gap; **folded by 8 the root is 164–145.5 KB**, about 29 KB of it the statement's width, which a hash of the statements at every node removes: **119.1 KB in about 290 s, 106.7 KB in about 590 s, under Plonky2's 130 KB in bytes and 2.8–5.6 × over it in time**, by a local patch to the library that nobody has reviewed; **with the aggregator's key bound, 121–125 KB for 8 to 32 transfers: the same object as Plonky2's 130 KB envelope**; **the step is built as a leaf of the library's state-transition tree** (no cyclic recursion there): 214 KB and about a minute for a batch of eight at a blow-up of 16, two steps merged into one proof; mints, burns and the log are not in it, and a client's proof over trees of different heights is not built | §4.0g–§4.0k |
+| 16 | The same batch in a maintained system (Plonky3 recursion) and at a stated full soundness | first measurement: Plonky3's recursion library builds and aggregates; its last proof is 1.3 × Plonky2's in bytes and far heavier to make; **the transfer relation is ported**, hidden and verified in a layer, and damaged proofs are refused without a panic; **a batch of eight with its statements bound is 222 KB in 286 s** (Plonky2: 130 KB, about 105 s); **the root alone at a blow-up of 64–256 is 170–153 KB** for a last level of 4–14 minutes, so the blow-up does not close the gap; **folded by 8 the root is 164–145.5 KB**, about 29 KB of it the statement's width, which a hash of the statements at every node removes: **119.1 KB in about 290 s, 106.7 KB in about 590 s, under Plonky2's 130 KB in bytes and 2.8–5.6 × over it in time**, by a local patch to the library that nobody has reviewed; **with the aggregator's key bound, 121–125 KB for 8 to 32 transfers: the same object as Plonky2's 130 KB envelope**; **the step is built as a leaf of the library's state-transition tree** (no cyclic recursion there): 214 KB and about a minute for a batch of eight at a blow-up of 16, two steps merged into one proof; **with mints, burns, the log and its sums, a chain of three steps from an empty state merges left to right into one proof of 224 KB** (28 s a step, 42 s a merge for a batch of eight); whether one verifier key serves every length is not checked | §4.0g–§4.0l |
 | 12 | A test network of Bitcoin's own with the output type | no public one; a regtest of a Core branch is run here | §5.1f |
 
 ## 7. Sources
@@ -3062,6 +3154,16 @@ Machine's copy, arXiv directly):
   SHRINCS keys from a BIP39 seed phrase"), read 12 December 2026.
 
 ## 8. Changelog
+
+* **v2.27** (16 December 2026) — §4.0l: a chain of steps in Plonky3
+  from an empty state. The step gains mints, burns bound to each
+  transfer's `body` and capped by its fee, the log and the sums
+  minted and burned; a step without a batch is a circuit of its own
+  and merges with the others; the second batch spends the first's
+  outputs. Three steps merged left to right into
+  [empty state, state 3, 3]: 224 KB, 42 s a merge, 28 s a step for a
+  batch of eight; unsigned and oversized burns, wrong sums, states,
+  counts, orders and replays refused.
 
 * **v2.26** (16 December 2026) — §4.0k: the step built as a leaf
   of the library's state-transition composition: it verifies a

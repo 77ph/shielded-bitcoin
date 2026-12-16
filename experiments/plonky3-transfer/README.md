@@ -65,6 +65,16 @@ Two files, both examples for `Plonky3/Plonky3-recursion` at `3a69ba6`:
   step's relation alone, without a batch proof under it and with the
   prover's lookup debugger on.
 
+* `sb_chain.rs`, also for `recursion/examples/` with that patch. A
+  chain of steps from an empty state (§4.0l): the step of `sb_step.rs`
+  with mints, burns, the log and the sums minted and burned; a step
+  without a batch; two batches, the second spending the first's
+  outputs; the three steps merged into [empty state, state 3, 3].
+  `sb_chain <transfers per batch> <log_blowup> <queries> <query_pow_bits>`,
+  for example `sb_chain 8 4 27 16`; `sb_chain relation <mints> <transfers>`
+  proves the relation alone with the lookup debugger on and tries a
+  burn the transfer did not sign and a burn above the fee.
+
 The relation text differs between the standalone file and the other two in one call: the
 recursive example packs the tag and the value through the recompose
 table "with coefficient lookups", the form the recursive layers use.
