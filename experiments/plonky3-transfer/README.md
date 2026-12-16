@@ -75,6 +75,20 @@ Two files, both examples for `Plonky3/Plonky3-recursion` at `3a69ba6`:
   proves the relation alone with the lookup debugger on and tries a
   burn the transfer did not sign and a burn above the fee.
 
+* `sb_cycle.rs`, also for `recursion/examples/` with that patch. One
+  verifier key for a chain of any length (§4.0m): a node verifies a
+  left proof whose key is on wires and a batch root, proves the step
+  inside itself, and takes as its left child the base or itself; the
+  statement carries a hash of the key, which the last verifier checks.
+  The run iterates until a node takes its own proof, then uses it
+  twice more. `sb_cycle <transfers per batch> <log_blowup> <queries> <query_pow_bits>`,
+  for example `sb_cycle 2 4 27 16`. It needs the patch's `new_cyclic`
+  and `prove_cyclic` (since v2.28 the patch touches four files): a
+  two-child node whose statement a caller's relation defines, with the
+  left child's preprocessing commitment left unconstrained for that
+  relation to constrain. That removes a pin the library relies on; a
+  relation that does not constrain the key proves nothing.
+
 The relation text differs between the standalone file and the other two in one call: the
 recursive example packs the tag and the value through the recompose
 table "with coefficient lookups", the form the recursive layers use.

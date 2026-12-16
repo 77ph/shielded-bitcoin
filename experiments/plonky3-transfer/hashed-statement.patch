@@ -1,6 +1,6 @@
 --- a/circuit/src/builder/circuit_builder.rs
 +++ b/circuit/src/builder/circuit_builder.rs
-@@ -102,6 +102,32 @@
+@@ -102,6 +102,64 @@
          )
      }
  
@@ -30,10 +30,42 @@
 +        builder.set_statement_exports::<BF>(&exports)
 +    }
 +
++    /// Consume two capabilities and let `relation` define the statement over the two verified
++    /// statements and `key`, further wires the caller names (the left child's preprocessing
++    /// commitment). (Local addition for the Shielded Bitcoin study; not part of the library.)
++    pub fn install_relation2<BF>(
++        left: Self,
++        right: Self,
++        builder: &mut CircuitBuilder<F>,
++        key: &[ExprId],
++        relation: &dyn Fn(
++            &mut CircuitBuilder<F>,
++            &[ExprId],
++            &[ExprId],
++            &[ExprId],
++        ) -> Result<Vec<StatementExport>, CircuitBuilderError>,
++    ) -> Result<StatementSchema, CircuitBuilderError>
++    where
++        BF: PrimeField64,
++        F: ExtensionField<BF> + PrimeCharacteristicRing + Eq + Hash,
++    {
++        if !Arc::ptr_eq(
++            &left.builder_capability,
++            &builder.statement_target_capability,
++        ) || !Arc::ptr_eq(
++            &right.builder_capability,
++            &builder.statement_target_capability,
++        ) {
++            return Err(CircuitBuilderError::StatementTargetCapabilityMismatch);
++        }
++        let exports = relation(builder, &left.base_targets, &right.base_targets, key)?;
++        builder.set_statement_exports::<BF>(&exports)
++    }
++
      /// Consume two capabilities to install one ordered left-then-right aggregation statement.
      pub fn install_ordered_aggregation<BF>(
          left: Self,
-@@ -136,6 +162,56 @@
+@@ -136,6 +194,56 @@
          builder.set_aggregation_statement_layout(left_schema, right_schema)
      }
  
@@ -90,6 +122,58 @@
      /// Consume two verified capabilities and install a compact state-transition statement.
      /// Equality and three integer range checks are compiled into the parent relation.
      #[allow(
+--- a/recursion/src/prepared/mod.rs
++++ b/recursion/src/prepared/mod.rs
+@@ -342,6 +342,17 @@
+         result: &Self::VerifierResult,
+         expected: Option<&NativeCommitment<SC>>,
+     ) -> Result<(), VerificationError>;
++
++    /// The wires of the preprocessing commitment allocated by `result`, every limb in order.
++    /// (Local addition for the Shielded Bitcoin study; not part of the library.)
++    fn trusted_preprocessing_targets(
++        &self,
++        _result: &Self::VerifierResult,
++    ) -> Result<Vec<p3_circuit::ExprId>, VerificationError> {
++        Err(VerificationError::InvalidProofShape(
++            "this backend does not expose the preprocessing commitment's wires".into(),
++        ))
++    }
+ }
+ 
+ #[cfg(test)]
+--- a/recursion/src/backend/fri.rs
++++ b/recursion/src/backend/fri.rs
+@@ -2538,6 +2538,29 @@
+                     )),
+                 }
+             }
++
++            fn trusted_preprocessing_targets(
++                &self,
++                result: &Self::VerifierResult,
++            ) -> Result<alloc::vec::Vec<p3_circuit::ExprId>, VerificationError> {
++                let target = match &result.inner {
++                    FriVerifierResult::UniStark(builder, ..) => {
++                        builder.preprocessed_commit.as_ref()
++                    }
++                    FriVerifierResult::BatchStark(builder, ..) => builder
++                        .common_data
++                        .preprocessed
++                        .as_ref()
++                        .map(|group| &group.commitment),
++                };
++                target
++                    .map(crate::verifier::ObservableCommitment::to_observation_targets)
++                    .ok_or_else(|| {
++                        VerificationError::InvalidProofShape(
++                            "the child has no preprocessing commitment".into(),
++                        )
++                    })
++            }
+         }
+     };
+ }
 --- a/recursion/src/prepared/trusted.rs
 +++ b/recursion/src/prepared/trusted.rs
 @@ -287,6 +287,39 @@
@@ -187,12 +271,12 @@
          let mut runner = self.circuit.runner();
          runner
              .set_public_inputs(&public)
-@@ -513,7 +568,30 @@
+@@ -513,7 +568,64 @@
          backend: B,
          params: ProveNextLayerParams,
      ) -> Result<Self, VerificationError> {
 -        Self::new_with_composition(left, right, output_config, backend, params, None)
-+        Self::new_with_composition(left, right, output_config, backend, params, None, None)
++        Self::new_with_composition(left, right, output_config, backend, params, None, None, None)
 +    }
 +
 +    /// Prepare a merger whose statement is one hash of its two children's statements.
@@ -215,28 +299,114 @@
 +            params,
 +            None,
 +            Some((poseidon2_config, tag, extra)),
++            None,
++        )
++    }
++
++    /// As `new`, with the statement defined by `relation` over the two verified statements
++    /// and the wires of the left child's preprocessing commitment. With `pin_left` off that
++    /// commitment is NOT constrained to the left source's: the relation has to say which
++    /// keys it accepts (a hash of the wires against a constant, or against a value the
++    /// statement carries up). The right child's stays a constant.
++    /// (Local addition for the Shielded Bitcoin study; not part of the library.)
++    #[allow(clippy::needless_pass_by_value, clippy::too_many_arguments)]
++    pub fn new_cyclic(
++        left: TrustedPreparedSource<'left_air, '_, InSC, A1>,
++        right: TrustedPreparedSource<'right_air, '_, InSC, A2>,
++        output_config: OutSC,
++        backend: B,
++        params: ProveNextLayerParams,
++        pin_left: bool,
++        relation: &dyn Fn(
++            &mut CircuitBuilder<InSC::Challenge>,
++            &[p3_circuit::ExprId],
++            &[p3_circuit::ExprId],
++            &[p3_circuit::ExprId],
++        ) -> Result<alloc::vec::Vec<p3_circuit::StatementExport>, p3_circuit::CircuitBuilderError>,
++    ) -> Result<Self, VerificationError> {
++        Self::new_with_composition(
++            left,
++            right,
++            output_config,
++            backend,
++            params,
++            None,
++            None,
++            Some((pin_left, relation)),
 +        )
      }
  
      /// Prepare a reusable trusted merger for `[initial state, final state, count]` statements.
-@@ -527,7 +605,7 @@
+@@ -527,7 +639,7 @@
          params: ProveNextLayerParams,
          layout: StateTransitionLayout,
      ) -> Result<Self, VerificationError> {
 -        Self::new_with_composition(left, right, output_config, backend, params, Some(layout))
-+        Self::new_with_composition(left, right, output_config, backend, params, Some(layout), None)
++        Self::new_with_composition(left, right, output_config, backend, params, Some(layout), None, None)
      }
  
      #[allow(
-@@ -541,6 +619,7 @@
+@@ -541,6 +653,16 @@
          backend: B,
          params: ProveNextLayerParams,
          state_transition_layout: Option<StateTransitionLayout>,
 +        hashed: Option<(p3_circuit::ops::Poseidon2Config, InSC::Challenge, usize)>,
++        cyclic: Option<(
++            bool,
++            &dyn Fn(
++            &mut CircuitBuilder<InSC::Challenge>,
++            &[p3_circuit::ExprId],
++            &[p3_circuit::ExprId],
++            &[p3_circuit::ExprId],
++        ) -> Result<alloc::vec::Vec<p3_circuit::StatementExport>, p3_circuit::CircuitBuilderError>,
++        )>,
      ) -> Result<Self, VerificationError> {
          preflight_trusted_source::<InSC, A1, B, D>(&backend, &left)?;
          preflight_trusted_source::<InSC, A2, B, D>(&backend, &right)?;
-@@ -638,6 +717,15 @@
+@@ -604,12 +726,14 @@
+             &right_prev,
+             &mut builder,
+         )?;
+-        <B as TrustedPcsRecursionBackend<InSC, A1, D>>::constrain_trusted_preprocessing(
+-            &backend,
+-            &mut builder,
+-            &left_result,
+-            left.authority.expected_preprocessed(),
+-        )?;
++        if cyclic.as_ref().is_none_or(|(pin_left, _)| *pin_left) {
++            <B as TrustedPcsRecursionBackend<InSC, A1, D>>::constrain_trusted_preprocessing(
++                &backend,
++                &mut builder,
++                &left_result,
++                left.authority.expected_preprocessed(),
++            )?;
++        }
+         <B as TrustedPcsRecursionBackend<InSC, A2, D>>::constrain_trusted_preprocessing(
+             &backend,
+             &mut builder,
+@@ -630,7 +754,20 @@
+                 &right_statement,
+                 &builder,
+             )?;
+-        let output_schema = if let Some(layout) = &state_transition_layout {
++        let output_schema = if let Some((_, relation)) = &cyclic {
++            let key = <B as TrustedPcsRecursionBackend<InSC, A1, D>>::trusted_preprocessing_targets(
++                &backend,
++                &left_result,
++            )?;
++            VerifiedStatementTargets::install_relation2::<Val<InSC>>(
++                left_targets,
++                right_targets,
++                &mut builder,
++                &key,
++                *relation,
++            )
++            .map_err(VerificationError::CircuitBuilder)?
++        } else if let Some(layout) = &state_transition_layout {
+             VerifiedStatementTargets::install_state_transition::<Val<InSC>>(
+                 left_targets,
+                 right_targets,
+@@ -638,6 +775,15 @@
                  layout,
              )?;
              layout.statement_schema().clone()
@@ -252,10 +422,12 @@
          } else {
              VerifiedStatementTargets::install_ordered_aggregation::<Val<InSC>>(
                  left_targets,
-@@ -706,6 +794,20 @@
+@@ -706,13 +852,65 @@
      where
          p3_batch_stark::BatchProof<OutSC>: ProvingMaybeSend,
      {
+-        self.check_inputs(&left, &right)?;
+-        let left_prev = self.left.recursion_input(&left)?;
 +        self.prove_with_extra(left, right, &[])
 +    }
 +
@@ -270,10 +442,47 @@
 +    where
 +        p3_batch_stark::BatchProof<OutSC>: ProvingMaybeSend,
 +    {
-         self.check_inputs(&left, &right)?;
-         let left_prev = self.left.recursion_input(&left)?;
++        self.prove_cyclic(None, left, right, extra)
++    }
++
++    /// As `prove_with_extra`, with the left proof read under `left_verifier` in place of the
++    /// left source's verifier: for a node built by `new_cyclic` with `pin_left` off, whose
++    /// left child may be a proof of another circuit of the same shape (its own).
++    /// (Local addition for the Shielded Bitcoin study; not part of the library.)
++    pub fn prove_cyclic(
++        &self,
++        left_verifier: Option<&CircuitVerifier<InSC>>,
++        left: TrustedPreparedInput<'_, InSC>,
++        right: TrustedPreparedInput<'_, InSC>,
++        extra: &[InSC::Challenge],
++    ) -> Result<RecursionOutput<OutSC>, VerificationError>
++    where
++        p3_batch_stark::BatchProof<OutSC>: ProvingMaybeSend,
++        CircuitVerifier<InSC>: Clone,
++    {
++        let over: Option<TrustedChildAuthority<'left_air, InSC, A1>> =
++            left_verifier.map(|v| TrustedChildAuthority::Batch { verifier: v.clone() });
++        let left_authority = over.as_ref().unwrap_or(&self.left);
++        preflight_trusted_input::<InSC, A1, B, D>(&self.backend, left_authority, &left)?;
++        preflight_trusted_input::<InSC, A2, B, D>(&self.backend, &self.right, &right)?;
++        validate_trusted_input_contract::<InSC, A1, B, D>(
++            &self.backend,
++            left_authority,
++            &self.left_contract,
++            &left,
++        )?;
++        validate_trusted_input_contract::<InSC, A2, B, D>(
++            &self.backend,
++            &self.right,
++            &self.right_contract,
++            &right,
++        )?;
++        if let Some(layout) = &self.state_transition_layout {
++            layout.compose_statement(left.statement_values(), right.statement_values())?;
++        }
++        let left_prev = left_authority.recursion_input(&left)?;
          let right_prev = self.right.recursion_input(&right)?;
-@@ -713,6 +815,7 @@
+         let mut public = self.left_result.pack_public_inputs(&left_prev)?;
          public.extend(self.right_result.pack_public_inputs(&right_prev)?);
          let mut private = self.left_result.pack_private_inputs(&left_prev)?;
          private.extend(self.right_result.pack_private_inputs(&right_prev)?);
@@ -281,3 +490,12 @@
          let mut runner = self.circuit.runner();
          runner
              .set_public_inputs(&public)
+@@ -722,7 +920,7 @@
+             .map_err(VerificationError::Circuit)?;
+         set_trusted_child_private::<InSC, A1, B, D>(
+             &self.backend,
+-            &self.left,
++            left_authority,
+             &left,
+             &left_prev,
+             &self.left_result,

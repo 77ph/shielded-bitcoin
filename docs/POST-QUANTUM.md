@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.27)
+# The post-quantum thread: a study before any code (draft v2.28)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -1721,7 +1721,8 @@ are notes of no earlier step.
 child's statement. The patch now adds a variant whose statement a
 caller's function defines over the verified child's statement
 targets, and a `prove_with_extra` for the private inputs that
-function allocates (the patch is 186 added lines in two files).
+function allocates (the patch was then 186 added lines in two
+files; 345 in four since §4.0m).
 Two things the builder wanted, both found with the prover's lookup
 debugger (`sb_step relation <n>` proves the relation alone with it
 on): two outputs of the permutation table may not be joined by
@@ -1859,10 +1860,114 @@ accepted.
   analysis in §4.0k), so the key should change with every length;
   beyond two against three that is read from the library, not run.
   A client cannot hold a key per length: it needs the fixed tree
-  shapes of §4.0k's analysis, or a cycle the library does not have.
-* *Not done:* those fixed shapes; the last proof at a higher blow-up;
+  shapes of §4.0k's analysis, or a cycle, which §4.0m builds.
+* *Not done:* the last proof at a higher blow-up;
   a mint's `rho` and key taken from a deposit; the nullifier set as
   a sorted list; a review of the relation.
+
+### 4.0m A cycle: one verifier key for a chain of any length (v2.28) [measured]
+
+`experiments/plonky3-transfer/sb_cycle.rs`, the same library and
+parameters (a blow-up of 16, 27 queries, 16 bits, two threads). It
+answers the question §4.0j's analysis left open and §4.0l ran into:
+this library pins a child's key as constants, so a chain by merging
+has a key for every length. The construction below is this
+experiment's, rests on a local change to the library that removes
+one of its pins, and nobody has reviewed either.
+
+**The change to the library.** A trusted layer allocates the child's
+preprocessing commitment as wires and then constrains them to the
+child's commitment as constants. The patch adds a two-child node
+(`new_cyclic`) that can leave the left child's wires free and hands
+them, with the two verified statements, to a caller's relation; and
+a way to prove with the left proof read under another verifier of
+the same shape (`prove_cyclic`). The right child's commitment stays
+a constant. The patch is now 345 added lines in four files.
+
+**The node.** Its statement is
+[state before, state after, steps, kd], 87 field elements. It
+verifies a left proof under a commitment C on wires and a batch root
+under a constant key, and proves §4.0l's step from the left proof's
+"state after": the step is inside the node, so there is no separate
+step proof and no merge. With one private bit it takes one of two
+left children:
+
+* *the base*: H(C) and the left statement's kd both equal a
+  constant, the hash of the base circuit's commitment;
+* *itself*: H(C) and the left statement's kd both equal this node's
+  kd.
+
+kd is a free input, carried up unchanged. **Whoever checks the last
+proof checks one more thing: that kd is the hash of the commitment
+of the key it verified under.** Then the left child of the last
+proof was a proof of the base or of this same circuit carrying the
+same kd, and so on down. The steps are counted and the count is
+range-checked.
+
+**The shape has to be a fixed point, and it is reached by
+iteration.** A node is built over a sample left proof, and the
+library takes a later proof in that place only if its shape equals
+the sample's, the exact row count of every table included. That is
+the library's own check and it is left as it is. A node's proofs
+have other row counts than a base's, so the first node does not
+take its own proof. The run therefore iterates: a node that does
+not take its own proof becomes the next base (its key a constant
+in the next node), and the next node is built over its proof.
+
+| Two transfers a batch | Proof | Made in | Tables (log heights) |
+|---|---|---|---|
+| base 1: the step of mints (a circuit of its own) and batch 1, both keys constants | 240.0 KB | 19 s + 82 s | 9, 9, 15, 15, 14 |
+| base 2: base 1's proof and batch 2 | 232.1 KB | 11 s + 53 s | 9, 9, 15, 15, 15 |
+| node 1 over base 2's proof | 233.7 KB | 13 s + 84 s | the same |
+| node 1 over its own proof | not taken: row counts differ | | |
+| node 2 over node 1's proof | 230.3 KB | 22 s + 87 s | the same |
+| **node 2 over its own proof** | **232.5 KB** | 86 s | the same |
+| **node 2 over that proof** | **231.7 KB** | 93 s | the same |
+
+From node 2 on the chain has one key: the proofs of 6 and of 7
+steps verify under the same verifier (26 ms), against
+[empty state, state 7, 7, kd] with kd equal to the hash of that
+verifier's commitment. The first run, with one base only, stopped
+earlier: base 1's proof has one table half as tall as a node's, so
+a node built over it cannot take a node's proof at all; base 2 is
+there to give the node's heights.
+
+Refused, by the verifier: the last proof against the state before
+it, against one step fewer, against another kd, and under the
+base's key. By the prover, no proof coming out: the node's own
+proof named as the base; the base's proof named as the node's own
+with kd the node's key.
+
+**The forgery the last check is for.** The base's proof named as
+"the node's own" with kd set to the hash of the *base's* key
+satisfies the node's relation: a proof comes out and verifies under
+the node's key. Its kd is not the hash of the node's key, so the
+check of kd against the key refuses it; and offered as the left
+child of a further step with the right kd, the prover fails. Without
+that last check the construction proves nothing about what is
+below the last step.
+
+* *What is gained over §4.0l.* One key however long the chain, and
+  one proof a step in place of a step and a merge: about 90 s a step
+  at these parameters (the server shared), 232 KB for the client's
+  proof at a blow-up of 16. §4.0e's cyclic step in Plonky2 was
+  9–26 s and 125 KB; the gap in time remains.
+* *What the argument rests on.* That the commitment, with the shape
+  the library compares, fixes the circuit a proof is of: the tables'
+  constraints are the same for every circuit of a shape and a
+  circuit lives in its preprocessed columns. That is how the
+  library's own trusted layers treat it (they pin the commitment and
+  nothing else of the child), but it is read from the code, not
+  proved here. And on the hash of a commitment of eight field
+  elements into two limbs being collision-resistant.
+* *What is fixed in a node's key:* the batch root's key, so the
+  batch size, and the number of mints a step. A chain with batches
+  of several sizes needs a node that takes one of several constant
+  keys on the right in the same way; not built.
+* *Not done:* the run at eight transfers a batch; a last proof at a
+  higher blow-up; the same with the
+  right child's key chosen from a set; a review of the patch, which
+  is the part that matters.
 
 ### 4.1 What C adds, as analysis
 
@@ -3067,7 +3172,7 @@ version of the study that moves a row says so in the changelog.
 | 13 | Who aggregates, how it is paid, and what a batch's anchor is | **a first answer runs**: the fees as one note to a key the batch's proof binds; ordering between aggregators and the note's spending not shown | §4.0e |
 | 14 | Is "zero knowledge only in the inner proof" sound as a composition? | written out: a post-processing argument that holds in an oracle model where proofs can speak about the oracle, and by the usual instantiation heuristic outside it; the transfer proof's own zero knowledge is the library's claim | §4.0f |
 | 15 | The hash-only transfer relation: review, note encryption, addresses | an experiment's relation, unreviewed | §4.0a |
-| 16 | The same batch in a maintained system (Plonky3 recursion) and at a stated full soundness | first measurement: Plonky3's recursion library builds and aggregates; its last proof is 1.3 × Plonky2's in bytes and far heavier to make; **the transfer relation is ported**, hidden and verified in a layer, and damaged proofs are refused without a panic; **a batch of eight with its statements bound is 222 KB in 286 s** (Plonky2: 130 KB, about 105 s); **the root alone at a blow-up of 64–256 is 170–153 KB** for a last level of 4–14 minutes, so the blow-up does not close the gap; **folded by 8 the root is 164–145.5 KB**, about 29 KB of it the statement's width, which a hash of the statements at every node removes: **119.1 KB in about 290 s, 106.7 KB in about 590 s, under Plonky2's 130 KB in bytes and 2.8–5.6 × over it in time**, by a local patch to the library that nobody has reviewed; **with the aggregator's key bound, 121–125 KB for 8 to 32 transfers: the same object as Plonky2's 130 KB envelope**; **the step is built as a leaf of the library's state-transition tree** (no cyclic recursion there): 214 KB and about a minute for a batch of eight at a blow-up of 16, two steps merged into one proof; **with mints, burns, the log and its sums, a chain of three steps from an empty state merges left to right into one proof of 224 KB** (28 s a step, 42 s a merge for a batch of eight); whether one verifier key serves every length is not checked | §4.0g–§4.0l |
+| 16 | The same batch in a maintained system (Plonky3 recursion) and at a stated full soundness | first measurement: Plonky3's recursion library builds and aggregates; its last proof is 1.3 × Plonky2's in bytes and far heavier to make; **the transfer relation is ported**, hidden and verified in a layer, and damaged proofs are refused without a panic; **a batch of eight with its statements bound is 222 KB in 286 s** (Plonky2: 130 KB, about 105 s); **the root alone at a blow-up of 64–256 is 170–153 KB** for a last level of 4–14 minutes, so the blow-up does not close the gap; **folded by 8 the root is 164–145.5 KB**, about 29 KB of it the statement's width, which a hash of the statements at every node removes: **119.1 KB in about 290 s, 106.7 KB in about 590 s, under Plonky2's 130 KB in bytes and 2.8–5.6 × over it in time**, by a local patch to the library that nobody has reviewed; **with the aggregator's key bound, 121–125 KB for 8 to 32 transfers: the same object as Plonky2's 130 KB envelope**; **the step is built as a leaf of the library's state-transition tree** (no cyclic recursion there): 214 KB and about a minute for a batch of eight at a blow-up of 16, two steps merged into one proof; **with mints, burns, the log and its sums, a chain of three steps from an empty state merges left to right into one proof of 224 KB** (28 s a step, 42 s a merge for a batch of eight); **a cycle built by leaving the left child's key on wires (a local patch): one verifier key for any length from the second node on, 232 KB and about 90 s a step**; the patch and the argument are unreviewed | §4.0g–§4.0m |
 | 12 | A test network of Bitcoin's own with the output type | no public one; a regtest of a Core branch is run here | §5.1f |
 
 ## 7. Sources
@@ -3158,6 +3263,16 @@ Machine's copy, arXiv directly):
   SHRINCS keys from a BIP39 seed phrase"), read 12 December 2026.
 
 ## 8. Changelog
+
+* **v2.28** (16 December 2026) — §4.0m: a cycle in a library that
+  has none. The left child's preprocessing commitment is left on
+  wires (a local patch) and the node's relation takes the base's key
+  or its own, its own named by a hash the statement carries and the
+  last verifier checks against the key. The shape is brought to a
+  fixed point by iteration (the second node takes its own proofs):
+  one verifier key from then on, about 232 KB and 90 s a step, the
+  step inside the node. A chain that names another key as its own
+  yields a proof and is refused by that last check.
 
 * **v2.27** (16 December 2026) — §4.0l: a chain of steps in Plonky3
   from an empty state. The step gains mints, burns bound to each
