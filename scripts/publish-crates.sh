@@ -22,6 +22,7 @@
 # - sba-indexer: no `testing` feature, the test world of other crates' tests;
 # - one version for all, the release's; path dependencies carry it; each manifest records the commit;
 # - the command line's README: its install lines name the version being published.
+# - every other crate's README: packaging/crates/library-README.md, with its description and library name.
 set -euo pipefail
 
 # folder in the tree, then the name on crates.io ("-": halo2_gadgets, taken from crates.io)
@@ -204,6 +205,22 @@ append("shbtc-vesta-ecc/Cargo.toml", '\n[lib]\nname = "vesta_ecc"\n' + source)
 # the forks' own lock files: the workspace's lock is the one
 for d in ("shbtc-halo2-proofs", "shbtc-vesta-ecc"):
     os.remove(f"{ws}/{d}/Cargo.lock")
+
+# every other crate: the page of packaging/crates/library-README.md, with the crate's description and
+# its library's name
+page = open(f"{work}/packaging/crates/library-README.md").read()
+for _, new in pairs:
+    if os.path.exists(f"{ws}/{new}/README.md"):
+        continue
+    toml = open(f"{ws}/{new}/Cargo.toml").read()
+    desc = re.search(r'^description = "(.*)"$', toml, flags=re.M).group(1)
+    lib = re.search(r'^\[lib\]\nname = "([^"]+)"$', toml, flags=re.M).group(1)
+    desc = desc.replace("Shielded Bitcoin variant A: ", "for variant A, ").replace("Shielded Bitcoin: ", "")
+    open(f"{ws}/{new}/README.md", "w").write(
+        page.format(name=new, lib=lib, description=desc, version=version))
+missing = [n for n in names if not os.path.exists(f"{ws}/{n}/README.md")]
+if missing:
+    sys.exit(f"no README for: {', '.join(missing)}")
 
 # the command line's page names the version being published in its install lines: a reader who
 # copied a line naming another would install that one
