@@ -114,7 +114,7 @@ block's state transition, and still trusts that the carrier list is complete and
 ## Quick start
 
 ```sh
-cargo install shbtc --version 0.1.0-pre.1 --locked     # installs `sb`; Rust 1.88+
+cargo install shbtc --version 0.1.0-pre.2 --locked     # installs `sb`; Rust 1.88+
 curl -LO https://raw.githubusercontent.com/77ph/shielded-bitcoin/main/deployments/signet-dev-3.json
 alias sb='sb --profile signet-dev-3.json --data-dir sb-data'
 
@@ -167,8 +167,8 @@ The two are separate deployments and do not interoperate; `sb` takes the family 
 > proofs), variant A has no setup but is development-grade code, and the only peg is a custodial
 > development vault. Do not hold value with it.
 
-**The latest release** is `v0.1.0-pre.1` (2026-12-13): the command line `sb` and the 17 crates it is
-built from, on crates.io. Its notes: [`docs/releases/v0.1.0-pre.1.md`](docs/releases/v0.1.0-pre.1.md).
+**The latest release** is `v0.1.0-pre.2` (2026-12-16): the command line `sb` and the 17 crates it is
+built from, on crates.io. Its notes: [`docs/releases/v0.1.0-pre.2.md`](docs/releases/v0.1.0-pre.2.md).
 
 What is done and what comes next, item by item of the paper's §22: [`docs/ROADMAP.md`](docs/ROADMAP.md).
 Every run, with its transactions: [`docs/RUNS.md`](docs/RUNS.md).
