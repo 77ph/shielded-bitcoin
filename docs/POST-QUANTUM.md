@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.28)
+# The post-quantum thread: a study before any code (draft v2.29)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -1947,6 +1947,25 @@ child of a further step with the right kd, the prover fails. Without
 that last check the construction proves nothing about what is
 below the last step.
 
+**The same at eight transfers a batch (v2.29).** The fixed point
+is reached at the same place, node 2, and the figures hardly move:
+the batch root is one proof whatever the batch holds.
+
+| Eight transfers a batch | Proof | Made in |
+|---|---|---|
+| base 1 | 239.2 KB | 10 s + 42 s |
+| base 2 | 229.0 KB | 18 s + 77 s |
+| node 1 over base 2's proof | 229.9 KB | 20 s + 78 s |
+| node 1 over its own proof | not taken: row counts differ | |
+| node 2 over node 1's proof | 229.1 KB | 23 s + 106 s |
+| **node 2 over its own proof** | **232.1 KB** | 102 s |
+| **node 2 over that proof** | **232.3 KB** | 94 s |
+
+Table heights as at two transfers; verification 20 ms; kd equal to
+the hash of the key; the same refusals, the same forgery and the
+same outcome of it. The times were taken with the server's load
+average near 15 on eight cores, the run held to two.
+
 * *What is gained over §4.0l.* One key however long the chain, and
   one proof a step in place of a step and a merge: about 90 s a step
   at these parameters (the server shared), 232 KB for the client's
@@ -1964,7 +1983,7 @@ below the last step.
   batch size, and the number of mints a step. A chain with batches
   of several sizes needs a node that takes one of several constant
   keys on the right in the same way; not built.
-* *Not done:* the run at eight transfers a batch; a last proof at a
+* *Not done:* a last proof at a
   higher blow-up; the same with the
   right child's key chosen from a set; a review of the patch, which
   is the part that matters.
@@ -3264,6 +3283,9 @@ Machine's copy, arXiv directly):
 
 ## 8. Changelog
 
+* **v2.29** (16 December 2026) — §4.0m: the cycle run at eight
+  transfers a batch: the fixed point at the same node, 232 KB and
+  94–102 s a step, the same refusals.
 * **v2.28** (16 December 2026) — §4.0m: a cycle in a library that
   has none. The left child's preprocessing commitment is left on
   wires (a local patch) and the node's relation takes the base's key
