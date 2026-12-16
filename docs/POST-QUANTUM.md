@@ -1852,11 +1852,15 @@ accepted.
   merge, 40–50 s each. A follower that extends the chain by one step
   pays one step and one merge, about 70 s at these parameters for a
   batch of eight, beside the batch itself. This is a chain by
-  repeated merging, not §4.0e's cycle: each merge here was prepared
-  as a circuit of its own. Whether, once the left child is itself a
-  merge, the library yields one verifier key for every length was
-  not checked; a client needs that or a fixed set of keys.
-* *Not done:* that check; the last proof at a higher blow-up;
+  repeated merging, not §4.0e's cycle: each merge is prepared as a
+  circuit of its own, and the proof of three steps is refused under
+  the key of the proof of two (run at two transfers a batch). A
+  trusted layer holds its child's key as part of the circuit (the
+  analysis in §4.0k), so the key should change with every length;
+  beyond two against three that is read from the library, not run.
+  A client cannot hold a key per length: it needs the fixed tree
+  shapes of §4.0k's analysis, or a cycle the library does not have.
+* *Not done:* those fixed shapes; the last proof at a higher blow-up;
   a mint's `rho` and key taken from a deposit; the nullifier set as
   a sorted list; a review of the relation.
 

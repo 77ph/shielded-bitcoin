@@ -1348,5 +1348,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         if merged.verify(&three, &burned).is_err() { "refused" } else { "ACCEPTED" },
         refused(|| second.prove(input!(&step_proofs[1], &step_statements[1]), input!(&two, &st_two))),
     );
+    // One key for every length? The proof of three steps under the verifier of two.
+    println!(
+        "the proof of three steps under the key of the proof of two, against [empty state, state 3, 3]: {}",
+        if first_verifier.verify(&three, &transition(&pools[0], &pools[3], 3)).is_err() { "refused" } else { "ACCEPTED" },
+    );
     Ok(())
 }
