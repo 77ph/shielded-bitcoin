@@ -92,8 +92,9 @@ alone, it is the check (it packages and builds every crate and uploads nothing).
      until the entries are changed to match.
    - Published as `0.1.0-pre.1` on 2026-12-13 (UTC), by hand from its tag
      ([docs/releases/v0.1.0-pre.1.md](releases/v0.1.0-pre.1.md)). The environment `crates-io` exists since
-     2026-12-12, and every crate's entry on crates.io since 2026-12-16. `0.1.0-pre.2` is the workflow's
-     first run ([docs/releases/v0.1.0-pre.2.md](releases/v0.1.0-pre.2.md)).
+     2026-12-12, and every crate's entry on crates.io since 2026-12-16.
+   - Published as `0.1.0-pre.2` on 2026-12-16 (UTC), by the workflow from its tag, its first run
+     ([docs/releases/v0.1.0-pre.2.md](releases/v0.1.0-pre.2.md)).
 2. **npm.** Create the organisation `shbtc` on npmjs.com (free for public packages). Then, logged in with
    two-factor authentication, in each folder under `packaging/npm/`: `npm publish --access public`. Done for `shbtc`, `shbtc-cli` and `shbtc-core` on
    2026-12-12 (UTC).

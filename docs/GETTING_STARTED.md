@@ -7,7 +7,7 @@ where the state is kept. The README's [Quick start](../README.md#quick-start) is
 ## Install
 
 ```sh
-cargo install shbtc --version 0.1.0-pre.1 --locked    # installs `sb`
+cargo install shbtc --version 0.1.0-pre.2 --locked    # installs `sb`
 ```
 
 Rust 1.88 or later (edition 2024). The version is named because it is a pre-release; every published
@@ -22,8 +22,9 @@ it:
 curl -LO https://raw.githubusercontent.com/77ph/shielded-bitcoin/main/deployments/signet-dev-3.json
 ```
 
-`sb` on `main` uses `deployments/signet-dev-3.json` when no `--profile` is given; the published
-`0.1.0-pre.1` names a file that does not exist, so with it pass `--profile` every time, as below.
+With no `--profile`, `sb` reads `deployments/signet-dev-3.json`, a path from where it is run: that is
+the file in a clone's top folder. The download above lands in the current folder, so pass `--profile`
+with it, as below. (`0.1.0-pre.1` named a file that does not exist.)
 
 ## A first transfer on signet
 
