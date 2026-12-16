@@ -61,6 +61,9 @@ alone, it is the check (it packages and builds every crate and uploads nothing).
   being published in its install lines, whatever number the tree's copy carries; the script refuses a
   copy that names another. Its check runs under `0.0.0-check`, a number no page carries, unless `VERSION`
   is given.
+- Every other crate's page is `packaging/crates/library-README.md`, filled in with the crate's description
+  and its library's name; the script refuses a copy where a crate has no README. `0.1.0-pre.1` was
+  published before this, so only `shbtc`, `shbtc-cli` and the two forks have a page there.
 
 ## Publishing (the owner's steps)
 
