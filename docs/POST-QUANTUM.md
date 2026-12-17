@@ -1875,8 +1875,8 @@ accepted.
   *The nullifier set as a sorted list* would not shorten a step
   here. The sparse tree costs 248 permutations a nullifier, 992 a
   step at two transfers and 3 968 at eight; §4.0m's node has the
-  same table heights at both (2^9, 2^9, 2^15, 2^15, 2^15) and the
-  same time. The step's time is the two verifications in it, not
+  same table heights at both (2^9, 2^9, 2^15, 2^15, 2^15) and
+  nearly the same time (86–93 s and 94–102 s). The step's time is the two verifications in it, not
   the hashing of the state.
 * *Not done:* a review of the relation. (The last proof at a higher
   blow-up is in §4.0m.)
