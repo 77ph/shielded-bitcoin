@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.30)
+# The post-quantum thread: a study before any code (draft v2.31)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -1992,6 +1992,42 @@ proof to a client, not at every step. The second row was timed
 with the server busier than the first (the same nodes took three
 times as long in that run).
 
+**Batches of any size under the one key (v2.31).** The node's key
+holds the batch's size: the step's circuit takes n transfers. A set
+of keys for the right child was the plan; the library's comparison
+of shapes (exact row counts) makes that a fixed point over several
+circuits at once. What was built is simpler: **a bit a slot.** A
+slot is active or a spare. A spare still holds a transfer under the
+batch's proof — one of two notes of a tree that is not the pool's,
+which any aggregator can make — and the step leaves the state as it
+was for it: its anchor is not looked up, the empty leaf is written
+over the empty leaf and the count stays, its nullifiers are shown
+absent and stay absent, its fee counts as zero (so it burns
+nothing). The bits enter the log's hash after the batch root, so a
+follower knows which transfers took effect. The transfer's circuit
+and the batch tree are not touched; the step's circuit is the same
+for every pattern, so its rows and its key are.
+
+Run at two slots a batch, the batches 11, 10, 11, 00, 01, 11, 11
+(1 = active): the fixed point is at node 2 as before, and node 2's
+one key verifies the steps with batch 00 (over its base), 01 (over
+its own proof) and 11 (over that), 230.8–231.4 KB, heights as above.
+The relation alone, on batch 10: as applied, satisfied; the spare
+named active, refused (its anchor is no past note root); the active
+transfer named a spare, refused (the paths are of a tree that took
+its outputs). The refusals and the forgery above come out the same.
+The times of that run (320–385 s a step) are the server's, which
+was at a load of 25 on eight cores, not the circuit's: the step has
+n more bits and 4n + 2n multiplications.
+
+* *What a spare costs.* A full step whatever the batch holds, and
+  n transfer proofs under it, spares included. A chain of mostly
+  empty batches wants a smaller n and more steps, not a larger n.
+* *What it does not hide.* The bits are in the log: how many
+  transfers a step applied is public, as the count already made it.
+* *An aggregator can name a real transfer a spare.* That is leaving
+  it out: nothing of it takes effect, its notes stay spendable.
+
 * *What is gained over §4.0l.* One key however long the chain, and
   one proof a step in place of a step and a merge: about 90 s a step
   at these parameters (the server shared), 232 KB for the client's
@@ -2010,9 +2046,8 @@ times as long in that run).
   batch size, and the number of mints a step. A chain with batches
   of several sizes needs a node that takes one of several constant
   keys on the right in the same way; not built.
-* *Not done:* the same with the
-  right child's key chosen from a set; a review of the patch, which
-  is the part that matters.
+* *Not done:* the wrap at eight transfers a batch; a review of the
+  patch, which is the part that matters.
 
 ### 4.1 What C adds, as analysis
 
@@ -2907,6 +2942,14 @@ leaves the list below. A reveal of 31 130 vB is relayed by default
 policy here because it is one transaction under 100 000 vB whose
 only large items sit in a leaf with the opcode.
 
+*Re-run on 17 December (v2.31):* the same binaries (the branch had
+not moved from `4c336d6`), the first four rows and the two with
+6 000-byte pushes: the same sizes to the byte, each accepted,
+passed to the second node, mined and read back; 24 tampered spends
+refused. BIP 363's text was by then at `0e04c85` with the largest
+stateful signature at 4 615 bytes (a four-byte leaf index); the
+branch still writes eight.
+
 **A boundary the drafts' vectors do not reach (v2.9)** [cited]. A
 pull request to the BIP repository of 12 December (`bitcoin/bips`
 #2415) observes that BIP 360's construction vectors hold scripts of
@@ -3309,6 +3352,14 @@ Machine's copy, arXiv directly):
 
 ## 8. Changelog
 
+* **v2.31** (17 December 2026) — §4.0m: batches of any size under
+  the cycle's one key, by a bit a slot: a spare slot holds a transfer
+  of a tree that is not the pool's and leaves the state as it was;
+  the bits are in the log. Batches of two, one and no transfers
+  verified under the same key; a spare named active and an active
+  transfer named a spare are refused. §5.1f: the node test re-run on
+  17 December on the unchanged build of 13 December, the same
+  figures.
 * **v2.30** (16 December 2026) — §4.0m: the last proof of the
   cycle wrapped at its own configuration, kd held to the node's key
   inside it, the statement one hash: 125.9 KB at a blow-up of 64,

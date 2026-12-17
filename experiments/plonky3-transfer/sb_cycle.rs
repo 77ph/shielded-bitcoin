@@ -555,6 +555,9 @@ struct Batch<'a> {
     publics: &'a [Vec<E>],
     burns: &'a [Burn],
     key: &'a Digest,
+    /// A slot that is not active is a spare: its transfer is under the batch's proof and
+    /// leaves the state as it was.
+    active: &'a [bool],
 }
 fn batch_root(perm: &Perm, publics: &[Vec<E>], key: &Digest) -> Vec<Base> {
     let mut level: Vec<Vec<Base>> = publics.iter().map(|p| flat(&h(perm, p))).collect();
@@ -596,11 +599,17 @@ fn apply(
         for p in bt.publics {
             x.extend(p);
         }
+        x.extend(bt.active.iter().map(|&a| e(a as u64)));
     }
     x.extend(pool.limbs());
     let mut root = vec![E::ZERO; 2];
     if let Some(bt) = &batch {
-        for p in bt.publics {
+        for (p, &a) in bt.publics.iter().zip(bt.active) {
+            if !a {
+                // A spare's anchor is not looked up: any path will do.
+                x.extend(vec![E::ZERO; DEPTH + 2 * DEPTH]);
+                continue;
+            }
             let i = *pool.at.get(&digest_key(&[p[0], p[1]])).ok_or("an anchor that is not a past note root")?;
             x.extend((0..DEPTH).map(|l| e((i >> l) & 1)));
             ext(&mut x, &pool.hist.path(i as u128));
@@ -629,8 +638,13 @@ fn apply(
     log.extend(&root);
 
     if let Some(bt) = &batch {
-        for p in bt.publics {
+        log.extend(bt.active.iter().map(|&a| e(a as u64)));
+        for (p, &a) in bt.publics.iter().zip(bt.active) {
             for j in 0..2 {
+                if !a {
+                    ext(&mut x, &pool.notes.path(pool.count as u128));
+                    continue;
+                }
                 let path = pool.notes.set(perm, pool.count as u128, [p[6 + 2 * j], p[7 + 2 * j]]);
                 ext(&mut x, &path);
                 pool.count += 1;
@@ -639,8 +653,9 @@ fn apply(
         // The burns; the fees less the burns as one note to the aggregator's key.
         let (mut flo, mut fhi) = (0, 0);
         let (mut blo, mut bhi) = (pool.burned & MASK, pool.burned >> LIMB_BITS);
-        for (p, burn) in bt.publics.iter().zip(bt.burns) {
-            let fee = int(&p[11]) << LIMB_BITS | int(&p[10]);
+        for ((p, burn), &a) in bt.publics.iter().zip(bt.burns).zip(bt.active) {
+            // A spare pays no fee, so it burns nothing.
+            let fee = if a { int(&p[11]) << LIMB_BITS | int(&p[10]) } else { 0 };
             if strict && body_of(perm, burn) != [p[12], p[13]] {
                 return Err("a burn that its transfer did not sign".into());
             }
@@ -660,11 +675,15 @@ fn apply(
             pool.notes.set(perm, pool.count as u128, cm_of(perm, (fhi << LIMB_BITS | flo) & wide, bt.key, &rho));
         ext(&mut x, &path);
         pool.count += 1;
-        for p in bt.publics {
+        for (p, &a) in bt.publics.iter().zip(bt.active) {
             for j in 0..2 {
                 let index = nf_index(&[p[2 + 2 * j], p[3 + 2 * j]]);
                 if strict && pool.nfs.nodes.contains_key(&(0, index)) {
                     return Err("a nullifier already in the set".into());
+                }
+                if !a {
+                    ext(&mut x, &pool.nfs.path(index));
+                    continue;
                 }
                 let path = pool.nfs.set(perm, index, present());
                 ext(&mut x, &path);
@@ -805,6 +824,14 @@ fn step_core(b: &mut CircuitBuilder<E>, child: Option<&[ExprId]>, given: Option<
     let shift = b.alloc_const(e(1 << LIMB_BITS), "2^28");
     let key = if n > 0 { pin2(b, one) } else { [zero, zero] };
     let publics: Vec<Vec<ExprId>> = (0..n).map(|_| (0..14).map(|_| pin(b, one)).collect()).collect();
+    // One bit a slot: an active transfer, or a spare that leaves the state as it was.
+    let acts: Vec<ExprId> = (0..n)
+        .map(|_| {
+            let a = pin(b, one);
+            b.assert_bool(a);
+            a
+        })
+        .collect();
     let st0: St = match given {
         Some(s) => s,
         None => (
@@ -815,8 +842,8 @@ fn step_core(b: &mut CircuitBuilder<E>, child: Option<&[ExprId]>, given: Option<
     let ([notes0, nfs0, hist0, log0], [count0, steps0, height0, m0, m1, b0, b1]) = st0;
     let (minted0, burned0) = ([m0, m1], [b0, b1]);
 
-    // Every anchor is a leaf of the history of note roots.
-    for t in &publics {
+    // Every active transfer's anchor is a leaf of the history of note roots.
+    for (t, &a) in publics.iter().zip(&acts) {
         let bits: Vec<ExprId> = (0..DEPTH)
             .map(|_| {
                 let d = b.alloc_private_input("anchor index bit");
@@ -826,8 +853,10 @@ fn step_core(b: &mut CircuitBuilder<E>, child: Option<&[ExprId]>, given: Option<
             .collect();
         let sibs = siblings(b, one, DEPTH);
         let root = climb(b, [t[0], t[1]], &bits, &sibs)?;
-        same(b, root[0], hist0[0]);
-        same(b, root[1], hist0[1]);
+        for i in 0..2 {
+            let want = b.select(a, hist0[i], root[i]);
+            same(b, root[i], want);
+        }
     }
 
     // The transfers are the ones the batch's proof is about, under this aggregator's key.
@@ -870,19 +899,23 @@ fn step_core(b: &mut CircuitBuilder<E>, child: Option<&[ExprId]>, given: Option<
         log.extend([value[0], value[1], pk[0], pk[1], rho[0], rho[1]]);
     }
     log.extend(batch);
+    log.extend(&acts);
 
-    // The outputs are appended to the note tree.
-    for t in &publics {
+    // The outputs of the active transfers are appended to the note tree; a spare writes
+    // the empty leaf over the empty leaf and the count stays.
+    for (t, &a) in publics.iter().zip(&acts) {
         for j in 0..2 {
             let bits = index_bits(b, zero, count)?;
-            update(b, one, &mut notes, &bits, [zero, zero], [t[6 + 2 * j], t[7 + 2 * j]])?;
-            count = b.add(count, one);
+            let leaf = [b.mul(a, t[6 + 2 * j]), b.mul(a, t[7 + 2 * j])];
+            update(b, one, &mut notes, &bits, [zero, zero], leaf)?;
+            count = b.add(count, a);
         }
     }
     // Every burn opens its transfer's body and is not above its fee; the fees less the
     // burns are summed for the aggregator, the burns join the sum burned.
     let (mut fees, mut burned) = ([zero, zero], burned0);
-    for t in &publics {
+    for (t, &a) in publics.iter().zip(&acts) {
+        let fee = [b.mul(a, t[10]), b.mul(a, t[11])];
         let value = limbs2(b, one)?;
         let dest = pin2(b, one);
         let body = hash_c(b, BURN_TAG, &[&value, &dest])?;
@@ -891,10 +924,10 @@ fn step_core(b: &mut CircuitBuilder<E>, child: Option<&[ExprId]>, given: Option<
         let borrow = b.alloc_private_input("borrow");
         b.assert_bool(borrow);
         let bs = b.mul(borrow, shift);
-        let d = b.sub(t[10], value[0]);
+        let d = b.sub(fee[0], value[0]);
         let net_lo = b.add(d, bs);
         b.decompose_to_bits::<Base>(net_lo, LIMB_BITS)?;
-        let d = b.sub(t[11], value[1]);
+        let d = b.sub(fee[1], value[1]);
         let net_hi = b.sub(d, borrow);
         b.decompose_to_bits::<Base>(net_hi, LIMB_BITS)?;
         add_limbs(b, shift, &mut fees, [net_lo, net_hi])?;
@@ -909,11 +942,12 @@ fn step_core(b: &mut CircuitBuilder<E>, child: Option<&[ExprId]>, given: Option<
         update(b, one, &mut notes, &bits, [zero, zero], cm)?;
         count = b.add(count, one);
 
-        // Every nullifier goes from absent to present.
-        for t in &publics {
+        // Every active transfer's nullifier goes from absent to present; a spare's is
+        // absent and stays so.
+        for (t, &a) in publics.iter().zip(&acts) {
             for j in 0..2 {
                 let bits = b.decompose_to_bits::<Base>(t[2 + 2 * j], NF_DEPTH)?;
-                update(b, one, &mut nfs, &bits, [zero, zero], [one, zero])?;
+                update(b, one, &mut nfs, &bits, [zero, zero], [a, zero])?;
             }
         }
     }
@@ -1028,9 +1062,36 @@ fn transfers(
     signed: u64,
     fee: u64,
     mints_before: u64,
+    active: &[bool],
 ) -> (Vec<Witness>, Vec<Burn>, Vec<Note>) {
     let (mut ws, mut burns, mut next) = (Vec::new(), Vec::new(), Vec::new());
+    let mut placed = 0;
     for i in 0..owned.len() / 2 {
+        if !active[i] {
+            // A spare: a transfer of two notes of a tree that is not the pool's. The
+            // slot's own notes stay unspent for the next step.
+            let mut tree = Tree::new(perm, DEPTH);
+            let fake: Vec<Note> = (0..2)
+                .map(|j| Note { sk: rnd(perm, 50 + s, i as u64, j), value: 10_000, rho: rnd(perm, 60 + s, i as u64, j), index: j })
+                .collect();
+            for f in &fake {
+                tree.set(perm, f.index as u128, cm_of(perm, f.value, &pk_of(perm, &f.sk), &f.rho));
+            }
+            let b = Burn { value: 0, dest: rnd(perm, 3, s, i as u64) };
+            let (w, _) = witness(
+                perm,
+                &tree,
+                &fake,
+                &[rnd(perm, 70 + s, i as u64, 0), rnd(perm, 70 + s, i as u64, 1)],
+                [14_000, 5_000],
+                1_000,
+                body_of(perm, &b),
+            );
+            next.extend(owned[2 * i..2 * i + 2].iter().cloned());
+            ws.push(w);
+            burns.push(b);
+            continue;
+        }
         let first = i == 0;
         let b = Burn { value: if first { burn } else { 0 }, dest: rnd(perm, 3, s, i as u64) };
         let f = if first { fee } else { 1_000 };
@@ -1047,8 +1108,9 @@ fn transfers(
             body,
         );
         for (j, o) in outs.iter_mut().enumerate() {
-            o.index = pool.count + mints_before + (2 * i + j) as u64;
+            o.index = pool.count + mints_before + (2 * placed + j) as u64;
         }
+        placed += 1;
         next.extend(outs);
         ws.push(w);
         burns.push(b);
@@ -1194,24 +1256,60 @@ fn main() -> Result<(), Box<dyn Error>> {
     let extra0 = apply(&perm, &mut pool, &first, None, 101, true)?;
     pools.push(pool.clone());
     let (mut ws, mut extras) = (Vec::new(), Vec::new());
+    let (mut masks, mut probe): (Vec<String>, Vec<E>) = (Vec::new(), Vec::new());
     for s in 0..BATCHES as u64 {
         let burn = if s == 0 { 7_000 } else { 0 };
-        let (w, burns, next) = transfers(&perm, &pool, &owned, s, burn, burn, 1_000 + burn, 1);
+        // Which slots hold a transfer: batch 2 has a spare in its last slot, batch 4 is
+        // all spares, batch 5 has a spare in its first slot.
+        let active: Vec<bool> = (0..n).map(|i| !(s == 1 && i == n - 1 || s == 3 || s == 4 && i == 0)).collect();
+        masks.push(active.iter().map(|&a| if a { '1' } else { '0' }).collect::<String>());
+        let (w, burns, next) = transfers(&perm, &pool, &owned, s, burn, burn, 1_000 + burn, 1, &active);
         let publics: Vec<Vec<E>> = w.iter().map(|w| w.public.clone()).collect();
         let mint = vec![Mint { value: 5 + s, pk: rnd(&perm, 4, s, 0), rho: rnd(&perm, 4, s, 1) }];
-        let batch = Batch { publics: &publics, burns: &burns, key: &keys[s as usize] };
+        let batch = Batch { publics: &publics, burns: &burns, key: &keys[s as usize], active: &active };
         let mut x = apply(&perm, &mut pool, &mint, Some(batch), 102 + s, true)?;
+        if s == 1 {
+            // Kept whole for the check of the relation alone, below.
+            probe = batch_root(&perm, &publics, &keys[1]).into_iter().map(E::from_prime_subfield).chain(x.iter().copied()).collect();
+        }
         // The state is on the wires of the left child's statement, not a private input.
-        x.drain(2 + 14 * n..2 + 14 * n + 15);
+        x.drain(2 + 15 * n..2 + 15 * n + 15);
         extras.push(x);
         pools.push(pool.clone());
         owned = next;
         ws.extend(w);
     }
     println!(
-        "outside the circuits: {} notes, minted {}, burned {}, {} steps",
-        pool.count, pool.minted, pool.burned, pool.steps
+        "outside the circuits: {} notes, minted {}, burned {}, {} steps; active slots by batch: {}",
+        pool.count,
+        pool.minted,
+        pool.burned,
+        pool.steps,
+        masks.join(" ")
     );
+    // The relation of a step alone, on batch 2 (a spare in its last slot): as applied; with
+    // the spare named active; with the active first slot named a spare.
+    {
+        let (c, _) = plain(config()?, 1, n, true, false)?;
+        let run = |x: &[E]| {
+            refused(|| -> Result<(), Box<dyn Error>> {
+                let mut r = c.runner();
+                r.set_private_inputs(x)?;
+                r.run()?;
+                Ok(())
+            })
+        };
+        let at = 8 + 2 + 14 * n;
+        let (mut up, mut down) = (probe.clone(), probe.clone());
+        up[at + n - 1] = E::ONE;
+        down[at] = E::ZERO;
+        println!(
+            "the step's relation alone, batch 2: as applied: {}; its spare named active: {}; its first transfer named a spare: {}",
+            run(&probe),
+            run(&up),
+            run(&down)
+        );
+    }
 
     // The batches under proofs.
     let (circuit, rel, prepared) = leaf(config()?);

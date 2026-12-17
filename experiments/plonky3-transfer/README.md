@@ -85,7 +85,10 @@ Two files, both examples for `Plonky3/Plonky3-recursion` at `3a69ba6`:
   for example `sb_cycle 2 4 27 16`. Three to six more numbers add a
   last layer over the final proof at its own configuration (blow-up,
   queries, proof-of-work bits, then folding arity, final polynomial
-  and cap height, all logs): `sb_cycle 2 4 27 16 6 18 12 3`. It needs the patch's `new_cyclic`
+  and cap height, all logs): `sb_cycle 2 4 27 16 6 18 12 3`. Since
+  v2.31 every slot of a batch has a bit, active or spare, and the
+  chain it builds has batches with spares (the run of §4.0m v2.28–v2.30
+  is the file before that commit). It needs the patch's `new_cyclic`
   and `prove_cyclic` (since v2.28 the patch touches four files): a
   two-child node whose statement a caller's relation defines, with the
   left child's preprocessing commitment left unconstrained for that
