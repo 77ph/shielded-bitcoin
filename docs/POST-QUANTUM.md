@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.33)
+# The post-quantum thread: a study before any code (draft v2.34)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -3043,6 +3043,112 @@ such blocks and makes the steps is the next piece. Note encryption,
 the one part of the design still resting on a curve today (§4.1), is
 not in it. The security readings of §4.0a apply.
 
+### 5.1h The boundary's other keys: the vault, the swap's HTLC, the fee vault's authorisation (v2.34) [analysis]
+
+Rows 4 and 10 of §6.1. Nothing here is run; the sizes are §5.1d's
+and §5.1e's (a first stateful signature 548 bytes, 16 more per use,
+5 777 stateless; a payout of one input and two outputs 141 vB today,
+266 vB with a first stateful signature, 1 573 vB stateless), and the
+scheme is SHRINCS as BIP 363 has it on 17 December.
+
+**What decides each case** is the question §5.1e asked of the
+reveal: how many different messages can one key meet, and who can
+know the number.
+
+| Key | Messages it meets | State | Size that matters |
+|---|---|---|---|
+| reveal (§5.1e) | one, by derivation | none | on chain, 548 |
+| HTLC refund (the funder's) | one, by derivation | none | on chain, 548 |
+| HTLC claim (the counterparty's) | one a funding output, by a fixed spend | the swap's record, which the wallet keeps anyway | on chain, 548 |
+| vault payout | one an input, for the deployment's life | a counter, or the rotation below | on chain, 548 and growing |
+| fee vault's authorisation | one a draw, many a deposit | none if stateless | off chain: none |
+
+**The swap's HTLC** (`SWAP.md` §9: P2WSH, a hash-lock with the
+claimer's key, a time-lock with the funder's). Under the drafts it
+is a P2MR output of two leaves, each ending in OP_CHECKSHRINCS. The
+hash-lock is SHA-256 and stays.
+
+* *The refund key is the reveal's case.* The funder builds the
+  funding transaction, so the rule of §5.1e applies as written: the
+  key's seed from the wallet's secret and everything that fixes the
+  refund's message but the key. One key, one message, no state.
+* *The claim key is not.* The counterparty funds, so the claimer
+  cannot derive its key from a transaction it has not seen. What it
+  can do is fix the spend: one input, one output to an address
+  derived from the swap's identifier, the fee and lock time agreed
+  with the swap's terms. The message is then a function of the
+  swap's record and the funding outpoint; a restored wallet that
+  has the record (it needs it for the secret) signs the same bytes.
+  A fee is raised by a child, as for the reveal.
+* *The case that breaks "one message":* a second output paid to the
+  same HTLC script. It is a second outpoint and a second message.
+  The claimer takes the first by the fixed spend and any other
+  through the key's stateless half, at 5 777 bytes; it never takes
+  a second stateful leaf on the word of its own files.
+* *Price* **[computed from §5.1d's per-input figure]**: about 125 vB
+  more for a claim or a refund than today, about 1 430 vB more
+  through the stateless half.
+* *The shielded leg* holds the same hash and a refund key on
+  Jubjub; that key is row 9's question, not this one's, and §1.2
+  already excepts the swap's locked notes from a later claim.
+
+**The fee vault's authorisation key** (`FEE-VAULT.md` §2–§3: a
+BIP 340 key `P` a deposit, committed in the note's `rseed`, signing
+every draw). The signature travels in an HTTP request and is never
+on chain, so its size costs nothing that is metered: the stateless
+scheme is the right one, one key a deposit signing any number of
+draws, no counter anywhere. Three things change in the profile and
+none in the flow: `C(P)` commits to a hash of the public key in two
+128-bit limbs (collision resistance in place of injectivity); the
+draw's `sig` is that scheme's; the request's size cap admits it.
+A stateless signature takes the reference 19–21 s on one core
+(§5.1e), which a draw would feel and an optimised signer would not.
+If a PIPE verifier later checks the authorisation on chain, the
+signature becomes witness bytes and this answer has to be made
+again.
+
+**The vault's key** (`BOUNDARY.md`: one script for the deployment's
+life, one signature an input of every payout). §5.1d gave the
+prices of keeping one key: an unbalanced key is spent after 256
+signatures with its last ones over 4 KB; a balanced tree of 2²⁰
+costs about 320 bytes more a signature and a counter that must
+never go back; stateless is 1 573 vB a payout. A fourth way keeps
+the signatures small and makes the counter's loss survivable:
+
+* *Rotate through the change.* A vault key signs a small number of
+  inputs, say 16, so its signatures stay between 548 and 788 bytes
+  (266–326 vB a payout of one input). Every payout already returns
+  change to the vault; the last payout of a key pays its change to
+  the next key's script. The ledger's rule (`BOUNDARY.md`, the vault
+  ledger) changes from "outputs on the vault script" to "outputs on
+  a script of the vault's chain": the profile names the first
+  script, and a spend of vault coins that pays change to a new
+  script, in an output the rule marks, adds it. The succession is
+  signed by the key it replaces, on chain.
+* *A deposit to a retired script still counts.* Its script is in the
+  chain, so the backing rule sees it; its key has no leaves left, so
+  it is spent through that key's stateless half. Depositors are
+  told the current script by the replayer's state; one who uses an
+  old one costs the operator a large input, not the pool its
+  backing.
+* *The counter's loss.* A stateful signature's size tells its leaf,
+  so the chain holds a lower bound of every key's counter: the
+  number of confirmed spends under it. What the chain cannot hold
+  is a signature made and not confirmed. A signer restored from a
+  copy therefore does one thing before anything else: it moves the
+  current key's coins to a fresh key through the stateless half,
+  once, and goes on from there. The stateless half is the recovery
+  tool, used once a restore, not the running cost.
+* *What it does not fix.* The vault is one key held by the operator
+  either way (`BOUNDARY.md`, "never hold real value"); this is the
+  scaffold's key under another scheme, not the boundary the paper
+  intends. A payout that spends k vault coins signs k times, so
+  the vault consolidates as it pays.
+
+*Not done:* any of it in code; the P2MR HTLC on the regtest node of
+§5.1f, which is the next thing to run here; the ledger's rule with a
+chain of scripts in `sb`.
+
 ### 5.2 What "a post-quantum Bitcoin with Zcash's properties" means here
 
 Nothing in (i)–(iii) has a shielded layer; the Zcash-like properties
@@ -3277,13 +3383,13 @@ version of the study that moves a row says so in the changelog.
 | 1 | Does the witness carrier fit Bitcoin's next output type? | yes for both families, on the drafts; **a node built from one draft mined the reveal** (regtest), and since 13 December the draft's own relay rule passes it between nodes | §5.1d, §5.1f |
 | 2 | What does a signature cost the carrier and the boundary? | computed; the reveal's SHRINCS rows measured against the reference; the P-521 and hybrid rows wait for an encoding | §5.1d, §5.1e |
 | 3 | How does a reveal key keep its state? | it keeps none: one key, one message, by derivation; run in the experiment, not in the wallet | §5.1e |
-| 4 | How does the vault's key keep its state, one key signing every payout? | open | §5.1d |
+| 4 | How does the vault's key keep its state, one key signing every payout? | analysed: a key signs a few inputs and hands the vault on through the change; the stateless half moves the coins once after a restore; not built | §5.1d, §5.1h |
 | 5 | Does variant B have a carrier? | **yes under P2MR with OP_CHECKSHRINCS**: a 123.5 KB batch envelope relayed and mined on regtest; no under a script limit of 10 000 bytes, where a reveal over several inputs is not designed | §5.1g, §5.1d |
 | 6 | Is there a hash-based zero-knowledge proof within the footprint gate? | not one per transfer (69 KB at best); **yes for a batch of two or more under one recursive proof**, 2.4–15 KB per transfer measured | §4.0, §4.0a |
 | 7 | What does one replay step cost in a hash-based system? | **a pool runs end to end, through blocks**: a maker writes envelopes, a node carries them under P2MR and SHRINCS, a follower with no secret builds the steps from what the blocks give back and ends in the maker's state; 4–10 s a step, a 125 KB client proof; with burns, the sums minted and burned, heights and the aggregator's fee note inside the step; the vault's rule over the log is not run | §4.0b–§4.0e |
 | 8 | Can today's notes be claimed after a change of proof system? | analysed: yes in both families, the swap's locked notes excepted | §1.2 |
 | 9 | What replaces note encryption and addresses on 255-bit curves? | analysed as sizes, and priced in the batch: 1 643 vB a transfer at 32 with ML-KEM-768, a floor of 705; not designed | §4.1, §4.1a |
-| 10 | The swap's hash-locked legs and the fee vault's authorisation keys under another signature scheme | not analysed | — |
+| 10 | The swap's hash-locked legs and the fee vault's authorisation keys under another signature scheme | analysed: the HTLC's refund key is the reveal's case, its claim key signs one fixed spend; the authorisation is off chain and takes the stateless scheme; the HTLC not yet run on the regtest node | §5.1h |
 | 11 | The commit's key path rests on secp256k1 | noted; an output type without a key path removes it | §5.1d |
 | 13 | Who aggregates, how it is paid, and what a batch's anchor is | **a first answer runs**: the fees as one note to a key the batch's proof binds; ordering between aggregators and the note's spending not shown | §4.0e |
 | 14 | Is "zero knowledge only in the inner proof" sound as a composition? | written out: a post-processing argument that holds in an oracle model where proofs can speak about the oracle, and by the usual instantiation heuristic outside it; the transfer proof's own zero knowledge is the library's claim | §4.0f |
@@ -3380,6 +3486,12 @@ Machine's copy, arXiv directly):
 
 ## 8. Changelog
 
+* **v2.34** (18 December 2026) — §5.1h, rows 4 and 10 of §6.1: the
+  vault's key, the swap's HTLC and the fee vault's authorisation
+  under SHRINCS, as analysis: which keys can be bound to one
+  message, a vault that rotates through its change with the
+  stateless half as the tool of a restore, an authorisation that is
+  off chain and needs no state.
 * **v2.33** (18 December 2026) — §4.0m: the cycle with spare slots
   and the wrap at eight slots a batch: one key over batches of 8, 7
   and 0 transfers, the wrapped proof 122.4 KB at a blow-up of 64.
