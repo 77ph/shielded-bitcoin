@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.32)
+# The post-quantum thread: a study before any code (draft v2.33)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -2036,6 +2036,16 @@ The times of that run (320–385 s a step) are the server's, which
 was at a load of 25 on eight cores, not the circuit's: the step has
 n more bits and 4n + 2n multiplications.
 
+The same at eight slots a batch with the wrap (v2.33), the
+batches 8, 7, 8, 0, 7, 8 and 8 transfers: one key from node 2 on
+(227.4–229.2 KB a step, the heights as above), and the wrap at a
+blow-up of 64 gives **122.4 KB** for 7 steps and 125.9 KB for 6
+under one key, verified in 23 ms; the wrong step count and the
+forged proof are refused as at two. The relation alone on the batch
+of seven: satisfied as applied, refused with the spare named active
+and with the first transfer named a spare. Times again the loaded
+server's.
+
 * *What a spare costs.* A full step whatever the batch holds, and
   n transfer proofs under it, spares included. A chain of mostly
   empty batches wants a smaller n and more steps, not a larger n.
@@ -2062,8 +2072,10 @@ n more bits and 4n + 2n multiplications.
   batch size, and the number of mints a step. A chain with batches
   of several sizes needs a node that takes one of several constant
   keys on the right in the same way; not built.
-* *Not done:* the wrap at eight transfers a batch; a review of the
-  patch, which is the part that matters.
+* *Not done:* a review of the patch, which is the part that
+  matters; the step's time against the children's configuration
+  (waiting for a quiet server: a time taken at a load of 25 says
+  nothing).
 
 ### 4.1 What C adds, as analysis
 
@@ -3368,6 +3380,9 @@ Machine's copy, arXiv directly):
 
 ## 8. Changelog
 
+* **v2.33** (18 December 2026) — §4.0m: the cycle with spare slots
+  and the wrap at eight slots a batch: one key over batches of 8, 7
+  and 0 transfers, the wrapped proof 122.4 KB at a blow-up of 64.
 * **v2.32** (17 December 2026) — §4.0l: two "not done" items
   closed as analysis: a mint's `rho` and key from its deposit is a
   rule of whoever checks the vault, over the log the step already
