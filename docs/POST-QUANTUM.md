@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.34)
+# The post-quantum thread: a study before any code (draft v2.35)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -3043,9 +3043,10 @@ such blocks and makes the steps is the next piece. Note encryption,
 the one part of the design still resting on a curve today (§4.1), is
 not in it. The security readings of §4.0a apply.
 
-### 5.1h The boundary's other keys: the vault, the swap's HTLC, the fee vault's authorisation (v2.34) [analysis]
+### 5.1h The boundary's other keys: the vault, the swap's HTLC, the fee vault's authorisation (v2.34) [analysis; the HTLC measured]
 
-Rows 4 and 10 of §6.1. Nothing here is run; the sizes are §5.1d's
+Rows 4 and 10 of §6.1. The HTLC is run on a node (below); the rest
+is analysis. The sizes are §5.1d's
 and §5.1e's (a first stateful signature 548 bytes, 16 more per use,
 5 777 stateless; a payout of one input and two outputs 141 vB today,
 266 vB with a first stateful signature, 1 573 vB stateless), and the
@@ -3085,9 +3086,30 @@ hash-lock is SHA-256 and stays.
   The claimer takes the first by the fixed spend and any other
   through the key's stateless half, at 5 777 bytes; it never takes
   a second stateful leaf on the word of its own files.
-* *Price* **[computed from §5.1d's per-input figure]**: about 125 vB
-  more for a claim or a refund than today, about 1 430 vB more
-  through the stateless half.
+* *Run on the node of §5.1f* (v2.35) **[measured]**:
+  `experiments/shrincs-reveal/regtest_htlc.py`, the unchanged build
+  of 13 December (`4c336d6`), regtest, one miner. The output is a
+  P2MR of two leaves, `OP_SHA256 <H> OP_EQUALVERIFY <key>
+  OP_CHECKSHRINCS` (85 bytes) and `<T> OP_CHECKLOCKTIMEVERIFY
+  OP_DROP <key> OP_CHECKSHRINCS` (55 bytes).
+
+  | Spend | Today, P2WSH (`RUNS.md`) | P2MR, SHRINCS |
+  |---|---|---|
+  | funding | 153 vB | 165 vB |
+  | claim with the preimage | 139 vB | **259 vB** (signature 548) |
+  | refund after `T` | 130 vB | **243 vB** (signature 548) |
+  | claim of a second output, stateless half | | 1 566 vB (signature 5 777) |
+
+  Each spend was accepted by the mempool and mined; the preimage
+  was read back out of the block, which is what the counterparty
+  does. Signing the fixed claim and the derived refund a second time
+  gave the same bytes. Refused by block validation: a claim with
+  another preimage, a claim signed with the refund key, a claim
+  with one bit of the signature flipped, a refund before its height
+  (non-final), the same with lock time 0 (the script's lock time
+  check), a refund signed with the claim key.
+* *Price:* 120 vB more for a claim and 113 for a refund than today;
+  about 1 430 more through the stateless half.
 * *The shielded leg* holds the same hash and a refund key on
   Jubjub; that key is row 9's question, not this one's, and §1.2
   already excepts the swap's locked notes from a later claim.
@@ -3145,9 +3167,9 @@ the signatures small and makes the counter's loss survivable:
   intends. A payout that spends k vault coins signs k times, so
   the vault consolidates as it pays.
 
-*Not done:* any of it in code; the P2MR HTLC on the regtest node of
-§5.1f, which is the next thing to run here; the ledger's rule with a
-chain of scripts in `sb`.
+*Not done:* the vault's rotation and the authorisation in code; the
+ledger's rule with a chain of scripts in `sb`; the HTLC's keys in
+the wallet (the run derives them in the script).
 
 ### 5.2 What "a post-quantum Bitcoin with Zcash's properties" means here
 
@@ -3389,7 +3411,7 @@ version of the study that moves a row says so in the changelog.
 | 7 | What does one replay step cost in a hash-based system? | **a pool runs end to end, through blocks**: a maker writes envelopes, a node carries them under P2MR and SHRINCS, a follower with no secret builds the steps from what the blocks give back and ends in the maker's state; 4–10 s a step, a 125 KB client proof; with burns, the sums minted and burned, heights and the aggregator's fee note inside the step; the vault's rule over the log is not run | §4.0b–§4.0e |
 | 8 | Can today's notes be claimed after a change of proof system? | analysed: yes in both families, the swap's locked notes excepted | §1.2 |
 | 9 | What replaces note encryption and addresses on 255-bit curves? | analysed as sizes, and priced in the batch: 1 643 vB a transfer at 32 with ML-KEM-768, a floor of 705; not designed | §4.1, §4.1a |
-| 10 | The swap's hash-locked legs and the fee vault's authorisation keys under another signature scheme | analysed: the HTLC's refund key is the reveal's case, its claim key signs one fixed spend; the authorisation is off chain and takes the stateless scheme; the HTLC not yet run on the regtest node | §5.1h |
+| 10 | The swap's hash-locked legs and the fee vault's authorisation keys under another signature scheme | analysed: the HTLC's refund key is the reveal's case, its claim key signs one fixed spend; the authorisation is off chain and takes the stateless scheme; **the HTLC run on the regtest node**: claim 259 vB, refund 243 vB | §5.1h |
 | 11 | The commit's key path rests on secp256k1 | noted; an output type without a key path removes it | §5.1d |
 | 13 | Who aggregates, how it is paid, and what a batch's anchor is | **a first answer runs**: the fees as one note to a key the batch's proof binds; ordering between aggregators and the note's spending not shown | §4.0e |
 | 14 | Is "zero knowledge only in the inner proof" sound as a composition? | written out: a post-processing argument that holds in an oracle model where proofs can speak about the oracle, and by the usual instantiation heuristic outside it; the transfer proof's own zero knowledge is the library's claim | §4.0f |
@@ -3486,6 +3508,11 @@ Machine's copy, arXiv directly):
 
 ## 8. Changelog
 
+* **v2.35** (18 December 2026) — §5.1h: the swap's HTLC as a
+  two-leaf P2MR output with OP_CHECKSHRINCS run on the regtest node:
+  claim 259 vB and refund 243 vB against 139 and 130 today, a second
+  output claimed through the stateless half at 1 566 vB, six
+  wrong spends refused by block validation.
 * **v2.34** (18 December 2026) — §5.1h, rows 4 and 10 of §6.1: the
   vault's key, the swap's HTLC and the fee vault's authorisation
   under SHRINCS, as analysis: which keys can be bound to one

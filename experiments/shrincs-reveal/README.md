@@ -79,3 +79,23 @@ file, in that order, in one chain of blocks.
 From the branch's head `4c336d6` (13 December) on, the node relays
 these spends by its own rule and `hashcover-relay.patch` is not
 needed; it is kept for the earlier heads.
+
+## The swap's HTLC on a node
+
+`regtest_htlc.py` backs `docs/POST-QUANTUM.md` §5.1h. On a regtest
+node of the same branch it builds the Bitcoin HTLC of `docs/SWAP.md`
+§9 as a P2MR output of two leaves (hash-lock with the claimer's
+SHRINCS key, time-lock with the funder's), claims one with the
+preimage, refunds another after its height, claims a second output on
+the same script through the key's stateless half, and asks the node
+to validate blocks with six spends that must fail.
+
+```sh
+python3 -I regtest_htlc.py /path/to/shrincs-bip /path/to/build/bin /empty/datadir   # a few minutes
+```
+
+The refund key is derived as the reveal's (from everything that fixes
+its message but the key); the claim key from the swap's identifier,
+and it signs one fixed spend. Both are derived in the script, not in
+a wallet. Run on 18 December 2026 on the branch at `4c336d6` with no
+local change.
