@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.31)
+# The post-quantum thread: a study before any code (draft v2.32)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -1861,9 +1861,25 @@ accepted.
   beyond two against three that is read from the library, not run.
   A client cannot hold a key per length: it needs the fixed tree
   shapes of §4.0k's analysis, or a cycle, which §4.0m builds.
-* *Not done:* the last proof at a higher blow-up;
-  a mint's `rho` and key taken from a deposit; the nullifier set as
-  a sorted list; a review of the relation.
+* *Two items taken off this list without code (v2.32).*
+  *A mint's `rho` and key from a deposit* is not the circuit's work.
+  The step already puts every mint's (value, key, `rho`) into the
+  log's hash, so whoever checks the vault holds them in the clear:
+  the rule "this mint's value is the deposit's, its key is the one
+  the deposit names, its `rho` is the hash of the deposit's
+  outpoint" is checked there, beside "a deposit is behind it", and
+  a step whose log fails it is refused as a step with no deposit
+  is. A `rho` fixed by the outpoint makes two notes of one
+  commitment impossible, which a depositor could otherwise make
+  only at their own loss.
+  *The nullifier set as a sorted list* would not shorten a step
+  here. The sparse tree costs 248 permutations a nullifier, 992 a
+  step at two transfers and 3 968 at eight; §4.0m's node has the
+  same table heights at both (2^9, 2^9, 2^15, 2^15, 2^15) and the
+  same time. The step's time is the two verifications in it, not
+  the hashing of the state.
+* *Not done:* a review of the relation. (The last proof at a higher
+  blow-up is in §4.0m.)
 
 ### 4.0m A cycle: one verifier key for a chain of any length (v2.28) [measured]
 
@@ -3352,6 +3368,11 @@ Machine's copy, arXiv directly):
 
 ## 8. Changelog
 
+* **v2.32** (17 December 2026) — §4.0l: two "not done" items
+  closed as analysis: a mint's `rho` and key from its deposit is a
+  rule of whoever checks the vault, over the log the step already
+  binds; a sorted nullifier list would not shorten the step, whose
+  tables do not grow between two and eight transfers.
 * **v2.31** (17 December 2026) — §4.0m: batches of any size under
   the cycle's one key, by a bit a slot: a spare slot holds a transfer
   of a tree that is not the pool's and leaves the state as it was;
