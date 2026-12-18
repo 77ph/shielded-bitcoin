@@ -10,6 +10,7 @@ publish = false
 plonky2 = "=1.1.0"
 anyhow = "1"
 hashbrown = "0.14"
+ml-kem = { version = "=0.3.8", features = ["hazmat"] }
 
 [profile.release]
 opt-level = 3

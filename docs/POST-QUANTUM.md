@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.38)
+# The post-quantum thread: a study before any code (draft v2.39)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -2275,6 +2275,31 @@ times are indications).
   wrapped. Times on a loaded server, not compared.
 * §4.1a's price stands: the ciphertext is the cost, and this design
   adds 16 bytes an output to it. Its table is not recomputed here.
+* **Through blocks, with a wallet reading them (v2.39).**
+  `experiments/plonky2-zk-shrink`, `kpool.rs` and `note.rs`: §4.0e's
+  pool with this relation in Plonky2 and the ciphertexts in the
+  envelope. A transfer's statement is 27 field elements for 25 (the
+  two `cv`); its body hash opens to the burn and to a digest of its
+  two ciphertexts, which the follower recomputes from the envelope's
+  bytes. Eight transfers a step, three envelopes, the regtest node
+  of §5.1f (the draft code at `4c336d6`), P2MR and SHRINCS:
+
+  | | |
+  |---|---|
+  | envelopes | 1 159 bytes (16 mints), 146 011 and 148 891 bytes (16 mints, 8 transfers, 17 408 bytes of ciphertexts) |
+  | reveals | 36 757 and 37 477 vB, each relayed, mined and read back |
+  | a transfer | 4 615–4 705 vB, commit and reveal; 4 059–4 129 without the ciphertexts (§4.0e): 556–576 more, as §4.1a computed (528, before the masked values and the digest) |
+  | step circuit | 24 251 gates (24 235 before); steps proved in 76, 36 and 33 s on the loaded server |
+  | follower, no secret | its state equals the maker's: 82 notes, minted 800 000, burned 7 000 |
+  | client's proof | 124 986 bytes, 12 ms: unchanged |
+  | a wallet with its viewing key only | each of two finds 24 notes, 16 of them spent since, and a balance of 388 500: the maker's count; 49–66 microseconds an output tried |
+
+  The two balances, the 7 000 burned and the 16 000 of fees are the
+  800 000 minted. Skipped by the follower, beside §4.0e's seven
+  variants: one bit of a note's ciphertext changed; one bit of a
+  masked value changed. A step forced on the replay has no proof.
+  The wallet reads the envelopes and no proof: that an envelope was
+  applied is the follower's word or the client's proof.
 * *Addresses do not diversify.* Two addresses that must not be
   linked need two KEM keys, and a wallet then scans with each: the
   cost is the number of keys times the number of outputs. The Zcash
@@ -2290,8 +2315,8 @@ times are indications).
 
 Not done: a review; a memo; a hybrid with the curve; an output to
 oneself without an encapsulation (§4.1a's third column), which needs
-a uniform shape; the KEM in the maker and the follower of the
-chain (§4.0e), where ciphertexts would travel in the envelope.
+a uniform shape; a payer's disclosure checked against a block; a
+wallet that also checks the client's proof.
 
 ## 5. Question 3: aiming at a post-quantum Bitcoin
 
@@ -3556,7 +3581,7 @@ version of the study that moves a row says so in the changelog.
 | 6 | Is there a hash-based zero-knowledge proof within the footprint gate? | not one per transfer (69 KB at best); **yes for a batch of two or more under one recursive proof**, 2.4–15 KB per transfer measured | §4.0, §4.0a |
 | 7 | What does one replay step cost in a hash-based system? | **a pool runs end to end, through blocks**: a maker writes envelopes, a node carries them under P2MR and SHRINCS, a follower with no secret builds the steps from what the blocks give back and ends in the maker's state; 4–10 s a step, a 125 KB client proof; with burns, the sums minted and burned, heights and the aggregator's fee note inside the step; the vault's rule over the log is not run | §4.0b–§4.0e |
 | 8 | Can today's notes be claimed after a change of proof system? | analysed: yes in both families, the swap's locked notes excepted | §1.2 |
-| 9 | What replaces note encryption and addresses on 255-bit curves? | analysed as sizes, and priced in the batch: 1 643 vB a transfer at 32 with ML-KEM-768, a floor of 705; **designed and run for one transfer**: a viewing key, a hiding commitment, the note through ML-KEM-768 with the value's mask tied to the commitment in the relation, a payer's disclosure; the relation runs in the batch and the cycle with no growth of a table; addresses do not diversify | §4.1, §4.1a, §4.1b |
+| 9 | What replaces note encryption and addresses on 255-bit curves? | analysed as sizes, and priced in the batch: 1 643 vB a transfer at 32 with ML-KEM-768, a floor of 705; **designed and run for one transfer**: a viewing key, a hiding commitment, the note through ML-KEM-768 with the value's mask tied to the commitment in the relation, a payer's disclosure; the relation runs in the batch and the cycle with no growth of a table; **the ciphertexts through blocks, a wallet finding its notes with a viewing key**: 4 615–4 705 vB a transfer at 8; addresses do not diversify | §4.1, §4.1a, §4.1b |
 | 10 | The swap's hash-locked legs and the fee vault's authorisation keys under another signature scheme | analysed: the HTLC's refund key is the reveal's case, its claim key signs one fixed spend; the authorisation is off chain and takes the stateless scheme; **the HTLC run on the regtest node**: claim 259 vB, refund 243 vB | §5.1h |
 | 11 | The commit's key path rests on secp256k1 | noted; an output type without a key path removes it | §5.1d |
 | 13 | Who aggregates, how it is paid, and what a batch's anchor is | **a first answer runs**: the fees as one note to a key the batch's proof binds; ordering between aggregators and the note's spending not shown | §4.0e |
@@ -3657,6 +3682,11 @@ Machine's copy, arXiv directly):
 
 ## 8. Changelog
 
+* **v2.39** (18 December 2026) — §4.1b: the notes through blocks.
+  §4.0e's pool with the relation and two ML-KEM-768 ciphertexts a
+  transfer in the envelope, on the regtest node: 4 615–4 705 vB a
+  transfer at eight, the follower's state the maker's, and a wallet
+  holding only a viewing key finds its notes and its balance.
 * **v2.38** (18 December 2026) — §4.1b: its relation carried into
   the batch and the cycle: a statement of 18 limbs a transfer, one
   key from node 2 on, no table higher, the wrap 124.6 KB.

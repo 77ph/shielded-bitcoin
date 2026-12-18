@@ -56,3 +56,22 @@ the study's table, on two threads.
 `--bin compose` checks the facts §4.0f's composition argument uses:
 two proofs of one transfer differ, and so do two proofs above the same
 transfer proofs (the library randomises unused public-input wires).
+
+## Notes through ML-KEM (`kpool.rs`, `note.rs`)
+
+Backs `docs/POST-QUANTUM.md` §4.1b (v2.39). `note.rs` is
+`transfer.rs`'s relation with a key that sees without spending,
+randomness in the commitment and each output's value under a pad;
+`kpool.rs` is `pool.rs` over it, with two ML-KEM-768 ciphertexts a
+transfer in the envelope (`ml-kem` 0.3.8, feature `hazmat`) and a
+third command:
+
+    kpool make   <transfers per step> <steps> <rate_bits> <queries> <pow_bits> <dir>
+    kpool follow <transfers per step> <rate_bits> <queries> <pow_bits> <cycle_bits> <dir>
+    kpool scan   <transfers per step> <dir> <wallet 0|1>
+
+`scan` holds one wallet's viewing key and reads the envelope files.
+The other programs here keep the earlier relation. Plonky2 1.1.0
+needs a nightly compiler; on a stable one the run used
+`RUSTC_BOOTSTRAP=1`. Wallet keys and encapsulation bytes come from
+fixed seeds: this is not a wallet.
