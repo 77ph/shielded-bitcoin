@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.36)
+# The post-quantum thread: a study before any code (draft v2.37)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -2175,6 +2175,114 @@ note in the relation (§4.1's open point), and what a hybrid with the
 curve costs (one more 32-byte key per ciphertext: nothing at this
 scale).
 
+### 4.1b Notes and addresses designed and run (v2.37) [built]
+
+§4.1 and §4.1a priced note encryption; this section designs it for
+the hash-only relation and runs it. `experiments/plonky3-transfer/
+sb_note.rs` is §4.0h's transfer with three changes inside the
+relation and a wallet's side outside it. An experiment, unreviewed;
+its keys come from a toy generator.
+
+**What the relation lacked.** As it stood, `cm = H(value, pk, rho)`
+with `rho` computed from the transfer's public nullifiers: nothing
+in the commitment was unknown to someone who holds the address. Such
+a party could test a guessed value against every commitment on chain
+and find the payments to that address. And `nf = H(sk, rho)` made
+the key that sees a spend the key that spends.
+
+**The relation now.**
+
+    auth = H(5, s), nk = H(6, s)      s spends
+    pk   = H(1, auth, nk)             the address's hash half
+    rcm  = H(7, seed)                 randomness of the commitment
+    pad  = H(8, seed, rho)
+    cm   = H((2, v_lo, v_hi), pk, rho, rcm)
+    nf   = H(3, nk, rho)
+    cv   = (v_lo, v_hi, 0, 0) + pad[0]     public, one limb an output
+
+* *Keys.* `s` spends. `(auth, nk)` with the KEM's decapsulation key
+  sees incoming notes and names the nullifier of each when it is
+  spent; it cannot spend. The decapsulation key with `pk` sees
+  incoming notes only. A payer knows `pk` and `rho` of what it sent
+  and cannot compute the nullifier.
+* *Delivery.* An address is an ML-KEM-768 encapsulation key (FIPS
+  203, 1 184 bytes) and `pk` (8 field elements). The payer
+  encapsulates to the key; `seed` is a hash of the 32-byte shared
+  secret; an output carries the 1 088-byte ciphertext and `cv`. No
+  other symmetric ciphertext and no tag: `rho` is public, `rcm` and
+  the pad follow from `seed`, and the value is `cv` minus the pad.
+* *What the relation proves about delivery.* That `cm` is committed
+  with `rcm = H(7, seed)` and that `cv` hides the committed value
+  under `H(8, seed, rho)`: whoever learns `seed` learns the note.
+  The body hash, a public input, covers both ciphertexts and both
+  `cv`.
+* *What it does not prove:* that the ciphertext carries `seed` to
+  the recipient's key. An encapsulation inside a hash-based circuit
+  is not attempted. A payer can therefore commit a note its
+  recipient will not find; the value is then out of the payer's
+  hands and not in the recipient's.
+* *A payer's disclosure in its place.* ML-KEM's encapsulation is a
+  function of the key and 32 bytes. A payer who reveals those bytes,
+  the address and the value lets anyone repeat the encapsulation,
+  compare the ciphertext with the one on chain and open the
+  commitment. So "this output paid that address this value, and the
+  address could read it" is checkable by a third party, for one
+  output, at the price of that output's privacy. The swap, where a
+  payment may be disputed, is where this matters.
+* *Scanning.* One decapsulation and four hashes an output for each
+  KEM key held. ML-KEM answers a ciphertext not meant for the key
+  with a pseudorandom secret and no error, so the test is the
+  commitment.
+
+**Run** (Plonky3-recursion at `3a69ba6`, the library's default
+configuration, `ml-kem` 0.3.8; the server was under others' load, so
+times are indications).
+
+| | §4.0h's relation | with the changes |
+|---|---|---|
+| Poseidon2 permutation rows | 92 | 116 |
+| Tables' log heights | 5, 2, 8, 7, 2 | 6, 2, 8, 7, 3 |
+| Proof, default configuration | 266 310 B | 266 417 B |
+
+* B's key finds output 0 and its value, A's key the change; each
+  finds nothing in the other's output.
+* One bit of a ciphertext flipped: the recipient finds nothing, and
+  the body hash is no longer the proof's.
+* A's viewing key, without `s`, names both nullifiers the transfer
+  publishes.
+* The disclosure of output 0 is accepted; with other bytes, another
+  value or another address it is refused.
+* Outputs exceeding inputs by one: no witness. A `cv` that is not
+  the committed value under the pad: no witness.
+* 2 000 outputs of others scanned with one key: 64 and 257
+  microseconds an output in two runs, none taken for its own.
+
+**What follows.**
+
+* The largest table keeps its height, so the leaf's proof does not
+  grow; 24 more permutations a transfer is what the batch pays in
+  proving. The batch and the cycle (§4.0j–§4.0m) still run the
+  earlier relation: carrying this one into them is not done.
+* §4.1a's price stands: the ciphertext is the cost, and this design
+  adds 16 bytes an output to it. Its table is not recomputed here.
+* *Addresses do not diversify.* Two addresses that must not be
+  linked need two KEM keys, and a wallet then scans with each: the
+  cost is the number of keys times the number of outputs. The Zcash
+  draft "Xiphos" (pull request 1499 in `zcash/zips`, open, last
+  changed 13 December 2026) is a lattice KEM whose public key
+  diversifies under one secret, 992-byte keys and 1 088-byte
+  ciphertexts; it is a draft and not a standard, and is not used
+  here.
+* *Whether a ciphertext names its key.* Anonymity of Kyber and of
+  hybrid encryption from it is proved in the quantum random-oracle
+  model (ePrint 2022/1696) [cited]; this study has not checked the
+  result against ML-KEM as standardised.
+
+Not done: a review; a memo; a hybrid with the curve; an output to
+oneself without an encapsulation (§4.1a's third column), which needs
+a uniform shape; the relation in the batch; a mint's note, whose
+value is public.
+
 ## 5. Question 3: aiming at a post-quantum Bitcoin
 
 ### 5.1 The taxonomy, as of 30 October 2026 [cited]
@@ -3438,12 +3546,12 @@ version of the study that moves a row says so in the changelog.
 | 6 | Is there a hash-based zero-knowledge proof within the footprint gate? | not one per transfer (69 KB at best); **yes for a batch of two or more under one recursive proof**, 2.4–15 KB per transfer measured | §4.0, §4.0a |
 | 7 | What does one replay step cost in a hash-based system? | **a pool runs end to end, through blocks**: a maker writes envelopes, a node carries them under P2MR and SHRINCS, a follower with no secret builds the steps from what the blocks give back and ends in the maker's state; 4–10 s a step, a 125 KB client proof; with burns, the sums minted and burned, heights and the aggregator's fee note inside the step; the vault's rule over the log is not run | §4.0b–§4.0e |
 | 8 | Can today's notes be claimed after a change of proof system? | analysed: yes in both families, the swap's locked notes excepted | §1.2 |
-| 9 | What replaces note encryption and addresses on 255-bit curves? | analysed as sizes, and priced in the batch: 1 643 vB a transfer at 32 with ML-KEM-768, a floor of 705; not designed | §4.1, §4.1a |
+| 9 | What replaces note encryption and addresses on 255-bit curves? | analysed as sizes, and priced in the batch: 1 643 vB a transfer at 32 with ML-KEM-768, a floor of 705; **designed and run for one transfer**: a viewing key, a hiding commitment, the note through ML-KEM-768 with the value's mask tied to the commitment in the relation, a payer's disclosure; addresses do not diversify; not in the batch | §4.1, §4.1a, §4.1b |
 | 10 | The swap's hash-locked legs and the fee vault's authorisation keys under another signature scheme | analysed: the HTLC's refund key is the reveal's case, its claim key signs one fixed spend; the authorisation is off chain and takes the stateless scheme; **the HTLC run on the regtest node**: claim 259 vB, refund 243 vB | §5.1h |
 | 11 | The commit's key path rests on secp256k1 | noted; an output type without a key path removes it | §5.1d |
 | 13 | Who aggregates, how it is paid, and what a batch's anchor is | **a first answer runs**: the fees as one note to a key the batch's proof binds; ordering between aggregators and the note's spending not shown | §4.0e |
 | 14 | Is "zero knowledge only in the inner proof" sound as a composition? | written out: a post-processing argument that holds in an oracle model where proofs can speak about the oracle, and by the usual instantiation heuristic outside it; the transfer proof's own zero knowledge is the library's claim | §4.0f |
-| 15 | The hash-only transfer relation: review, note encryption, addresses | an experiment's relation, unreviewed | §4.0a |
+| 15 | The hash-only transfer relation: review, note encryption, addresses | an experiment's relation, unreviewed; note delivery and addresses added to it in §4.1b, also unreviewed | §4.0a, §4.1b |
 | 16 | The same batch in a maintained system (Plonky3 recursion) and at a stated full soundness | first measurement: Plonky3's recursion library builds and aggregates; its last proof is 1.3 × Plonky2's in bytes and far heavier to make; **the transfer relation is ported**, hidden and verified in a layer, and damaged proofs are refused without a panic; **a batch of eight with its statements bound is 222 KB in 286 s** (Plonky2: 130 KB, about 105 s); **the root alone at a blow-up of 64–256 is 170–153 KB** for a last level of 4–14 minutes, so the blow-up does not close the gap; **folded by 8 the root is 164–145.5 KB**, about 29 KB of it the statement's width, which a hash of the statements at every node removes: **119.1 KB in about 290 s, 106.7 KB in about 590 s, under Plonky2's 130 KB in bytes and 2.8–5.6 × over it in time**, by a local patch to the library that nobody has reviewed; **with the aggregator's key bound, 121–125 KB for 8 to 32 transfers: the same object as Plonky2's 130 KB envelope**; **the step is built as a leaf of the library's state-transition tree** (no cyclic recursion there): 214 KB and about a minute for a batch of eight at a blow-up of 16, two steps merged into one proof; **with mints, burns, the log and its sums, a chain of three steps from an empty state merges left to right into one proof of 224 KB** (28 s a step, 42 s a merge for a batch of eight); **a cycle built by leaving the left child's key on wires (a local patch): one verifier key for any length from the second node on, 232 KB and about 90 s a step**; the patch and the argument are unreviewed | §4.0g–§4.0m |
 | 12 | A test network of Bitcoin's own with the output type | no public one; a regtest of a Core branch is run here | §5.1f |
 
@@ -3463,6 +3571,9 @@ version of the study that moves a row says so in the changelog.
 * Polygon, *Introducing Plonky2* (proof size); RISC Zero developer
   docs, *Recursion* (succinct receipt ≈ 200 kB); Zcash community forum,
   *STARK verification as a Transparent Zcash Extension*.
+* ePrint 2022/1696, *Post-Quantum Anonymity of Kyber* (abstract
+  read through the web-archive mirror); the `ml-kem` crate 0.3.8
+  (RustCrypto) for FIPS 203.
 * ePrint 2024/390 (STIR), 2024/1586 (WHIR), 2022/1341 (LaBRADOR); read
   through the web-archive mirror of eprint.iacr.org.
 * arXiv 2512.10020, *A Comparative Analysis of zk-SNARKs and
@@ -3536,6 +3647,14 @@ Machine's copy, arXiv directly):
 
 ## 8. Changelog
 
+* **v2.37** (18 December 2026) — §4.1b, rows 9 and 15 of §6.1: note
+  delivery and addresses designed for the hash-only relation and
+  run for one transfer: a key that sees without spending, randomness
+  in the commitment (the earlier one let a holder of an address test
+  guessed values), the note through ML-KEM-768 with the value's mask
+  tied to the commitment inside the relation, a payer's disclosure
+  by repeating the encapsulation; 116 permutation rows against 92,
+  the proof's size unchanged.
 * **v2.36** (18 December 2026) — §4.0m: the audit session's read
   of the cycle's patch and relations, with the library at `3a69ba6`:
   no break found, the wires left free are the ones the library

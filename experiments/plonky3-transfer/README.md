@@ -108,3 +108,16 @@ target/optimized/examples/sb_transfer_rec --num-recursive-layers 2 --zk --log-bl
 
 The larger blow-ups need memory: at `--log-blowup 8` the run was
 killed at 20 GB.
+
+* `sb_note.rs` goes to `circuit-prover/examples/` beside
+  `sb_transfer.rs` (an `[[example]]` entry named `sb_note`, and
+  `ml-kem = { version = "=0.3.8", features = ["hazmat"] }` among that
+  crate's `[dev-dependencies]`; the feature exposes the deterministic
+  encapsulation a payer's disclosure repeats). The same relation with
+  a key that sees without spending, randomness in the commitment and
+  the output's value under a pad the relation ties to the commitment;
+  outside the circuit, addresses with an ML-KEM-768 key, a recipient's
+  scan, a payer's disclosure (§4.1b). `sb_note tamper` gives outputs
+  that exceed the inputs by one, `sb_note tamper-cv` a masked value
+  that is not the committed one. Its keys and encapsulation bytes come
+  from a toy generator: it is not a wallet.

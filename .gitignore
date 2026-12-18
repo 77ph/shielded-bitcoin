@@ -7,3 +7,4 @@
 /sb-data*
 target/
 target-dev/
+__pycache__/
