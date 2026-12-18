@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.39)
+# The post-quantum thread: a study before any code (draft v2.40)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -3342,6 +3342,15 @@ the signatures small and makes the counter's loss survivable:
 ledger's rule with a chain of scripts in `sb`; the HTLC's keys in
 the wallet (the run derives them in the script).
 
+*The BIP's text, 18 December 2026 (v2.40).* Pull request 2413 in
+`bitcoin/bips` was merged: BIP 360's pseudocode now sorts a
+branch's two children as BIP 341 does (read literally it gave
+another root for 9 of the 13 trees in the BIP's own vectors), and
+the validation rules are said to apply only to the 34-byte
+version 2 output. Nothing here changes: the HTLC's script sorts the
+two leaf hashes, the node accepted its root, the reveal has one
+leaf, and every output of these runs is the 34-byte one.
+
 ### 5.2 What "a post-quantum Bitcoin with Zcash's properties" means here
 
 Nothing in (i)–(iii) has a shielded layer; the Zcash-like properties
@@ -3682,6 +3691,9 @@ Machine's copy, arXiv directly):
 
 ## 8. Changelog
 
+* **v2.40** (18 December 2026) — §5.1h: BIP 360's text clarified
+  upstream (sorted branch children, the 34-byte output); the runs
+  here already follow it.
 * **v2.39** (18 December 2026) — §4.1b: the notes through blocks.
   §4.0e's pool with the relation and two ML-KEM-768 ciphertexts a
   transfer in the envelope, on the regtest node: 4 615–4 705 vB a
