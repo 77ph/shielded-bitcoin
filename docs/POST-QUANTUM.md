@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.37)
+# The post-quantum thread: a study before any code (draft v2.38)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -2261,8 +2261,18 @@ times are indications).
 
 * The largest table keeps its height, so the leaf's proof does not
   grow; 24 more permutations a transfer is what the batch pays in
-  proving. The batch and the cycle (§4.0j–§4.0m) still run the
-  earlier relation: carrying this one into them is not done.
+  proving.
+* **In the batch and the cycle (v2.38).** `sb_cycle.rs` now runs
+  this relation. A transfer's statement is 18 limbs for 14: the two
+  `cv` and a digest of its two ciphertexts, which the relation does
+  not open and the batch's root carries into the log. A mint's note
+  and the fee note are public and take zero for `rcm`. No KEM runs
+  there: the maker holds both sides and derives the seeds; delivery
+  is `sb_note.rs`'s. At two slots a batch, §4.0m's configuration,
+  with spares: one key from node 2 on (229.6, 231.4, 233.0 KB),
+  every table at the height it had, the wrap 124.6 KB at a blow-up
+  of 64 (123.6 before), the same refusals and the forged proof not
+  wrapped. Times on a loaded server, not compared.
 * §4.1a's price stands: the ciphertext is the cost, and this design
   adds 16 bytes an output to it. Its table is not recomputed here.
 * *Addresses do not diversify.* Two addresses that must not be
@@ -2280,8 +2290,8 @@ times are indications).
 
 Not done: a review; a memo; a hybrid with the curve; an output to
 oneself without an encapsulation (§4.1a's third column), which needs
-a uniform shape; the relation in the batch; a mint's note, whose
-value is public.
+a uniform shape; the KEM in the maker and the follower of the
+chain (§4.0e), where ciphertexts would travel in the envelope.
 
 ## 5. Question 3: aiming at a post-quantum Bitcoin
 
@@ -3546,7 +3556,7 @@ version of the study that moves a row says so in the changelog.
 | 6 | Is there a hash-based zero-knowledge proof within the footprint gate? | not one per transfer (69 KB at best); **yes for a batch of two or more under one recursive proof**, 2.4–15 KB per transfer measured | §4.0, §4.0a |
 | 7 | What does one replay step cost in a hash-based system? | **a pool runs end to end, through blocks**: a maker writes envelopes, a node carries them under P2MR and SHRINCS, a follower with no secret builds the steps from what the blocks give back and ends in the maker's state; 4–10 s a step, a 125 KB client proof; with burns, the sums minted and burned, heights and the aggregator's fee note inside the step; the vault's rule over the log is not run | §4.0b–§4.0e |
 | 8 | Can today's notes be claimed after a change of proof system? | analysed: yes in both families, the swap's locked notes excepted | §1.2 |
-| 9 | What replaces note encryption and addresses on 255-bit curves? | analysed as sizes, and priced in the batch: 1 643 vB a transfer at 32 with ML-KEM-768, a floor of 705; **designed and run for one transfer**: a viewing key, a hiding commitment, the note through ML-KEM-768 with the value's mask tied to the commitment in the relation, a payer's disclosure; addresses do not diversify; not in the batch | §4.1, §4.1a, §4.1b |
+| 9 | What replaces note encryption and addresses on 255-bit curves? | analysed as sizes, and priced in the batch: 1 643 vB a transfer at 32 with ML-KEM-768, a floor of 705; **designed and run for one transfer**: a viewing key, a hiding commitment, the note through ML-KEM-768 with the value's mask tied to the commitment in the relation, a payer's disclosure; the relation runs in the batch and the cycle with no growth of a table; addresses do not diversify | §4.1, §4.1a, §4.1b |
 | 10 | The swap's hash-locked legs and the fee vault's authorisation keys under another signature scheme | analysed: the HTLC's refund key is the reveal's case, its claim key signs one fixed spend; the authorisation is off chain and takes the stateless scheme; **the HTLC run on the regtest node**: claim 259 vB, refund 243 vB | §5.1h |
 | 11 | The commit's key path rests on secp256k1 | noted; an output type without a key path removes it | §5.1d |
 | 13 | Who aggregates, how it is paid, and what a batch's anchor is | **a first answer runs**: the fees as one note to a key the batch's proof binds; ordering between aggregators and the note's spending not shown | §4.0e |
@@ -3647,6 +3657,9 @@ Machine's copy, arXiv directly):
 
 ## 8. Changelog
 
+* **v2.38** (18 December 2026) — §4.1b: its relation carried into
+  the batch and the cycle: a statement of 18 limbs a transfer, one
+  key from node 2 on, no table higher, the wrap 124.6 KB.
 * **v2.37** (18 December 2026) — §4.1b, rows 9 and 15 of §6.1: note
   delivery and addresses designed for the hash-only relation and
   run for one transfer: a key that sees without spending, randomness

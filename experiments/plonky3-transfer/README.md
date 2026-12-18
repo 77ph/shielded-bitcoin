@@ -121,3 +121,6 @@ killed at 20 GB.
   that exceed the inputs by one, `sb_note tamper-cv` a masked value
   that is not the committed one. Its keys and encapsulation bytes come
   from a toy generator: it is not a wallet.
+  Since v2.38 `sb_cycle.rs` runs this relation (a transfer's
+  statement is 18 limbs); `sb_batch.rs`, `sb_step.rs` and
+  `sb_chain.rs` keep the earlier one, as measured in their sections.

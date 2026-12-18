@@ -25,6 +25,10 @@
 //! the next node is built over its proof. The node that takes its own proof is used
 //! twice more.
 //!
+//! Since v2.38 the transfer's relation is §4.1b's (sb_note.rs): a key that sees without
+//! spending, randomness in the commitment, each output's value under a pad as a public
+//! input. No KEM runs here: the maker holds both sides and derives the seeds.
+//!
 //!   sb_cycle <transfers per batch> <log_blowup> <queries> <query_pow_bits> [wrap_log_blowup wrap_queries wrap_pow_bits [wrap_log_arity wrap_log_final_poly wrap_cap_height]]
 use std::collections::HashMap;
 use std::error::Error;
@@ -66,6 +70,8 @@ type Perm = Poseidon2KoalaBear<16>;
 type Digest = [E; 2];
 const CFG: Poseidon2Config = Poseidon2Config::KOALA_BEAR_D4_W16;
 const DEPTH: usize = 32;
+/// A transfer's public inputs, in limbs.
+const TW: usize = 18;
 const LIMB_BITS: usize = 28;
 /// Bits of a note index, a step index and a height difference: integers stay below
 /// 2^30, inside one field element; the two top levels of a path take the zero branch.
@@ -171,14 +177,15 @@ fn commit(
     value: &[ExprId; 2],
     pk: &[ExprId; 2],
     rho: &[ExprId; 2],
+    rcm: &[ExprId; 2],
 ) -> Result<[ExprId; 2], Box<dyn Error>> {
     let tag = b.alloc_const(e(2), "tag");
     let zero = b.alloc_const(E::ZERO, "0");
     let head = b.recompose_base_coeffs_to_ext::<Base>(&[tag, value[0], value[1], zero])?;
-    let o = b.add_hash_slice(&CFG, &[head, pk[0], pk[1], rho[0], rho[1]], true)?;
+    let o = b.add_hash_slice(&CFG, &[head, pk[0], pk[1], rho[0], rho[1], rcm[0], rcm[1]], true)?;
     Ok([o[0], o[1]])
 }
-fn cm_of(perm: &Perm, value: u64, pk: &Digest, rho: &Digest) -> Digest {
+fn cm_of(perm: &Perm, value: u64, pk: &Digest, rho: &Digest, rcm: &Digest) -> Digest {
     let mask = (1u64 << LIMB_BITS) - 1;
     let head = E::from_basis_coefficients_slice(&[
         Base::from_u64(2),
@@ -187,7 +194,7 @@ fn cm_of(perm: &Perm, value: u64, pk: &Digest, rho: &Digest) -> Digest {
         Base::ZERO,
     ])
     .unwrap();
-    h(perm, &[head, pk[0], pk[1], rho[0], rho[1]])
+    h(perm, &[head, pk[0], pk[1], rho[0], rho[1], rcm[0], rcm[1]])
 }
 fn limb(b: &mut CircuitBuilder<E>) -> Result<ExprId, Box<dyn Error>> {
     let x = b.alloc_private_input("value limb");
@@ -206,6 +213,10 @@ fn relation(b: &mut CircuitBuilder<E>) -> Result<Relation, Box<dyn Error>> {
         b.decompose_to_bits::<Base>(f, LIMB_BITS)?;
     }
     let body = [b.public_input(), b.public_input()];
+    // §4.1b: an output's value under its pad, and a digest of the two KEM ciphertexts,
+    // which the relation does not open.
+    let cv_pub = [b.public_input(), b.public_input()];
+    let ctd = [b.public_input(), b.public_input()];
 
     let mut ins = Vec::new();
     let mut nfs = Vec::new();
@@ -213,9 +224,12 @@ fn relation(b: &mut CircuitBuilder<E>) -> Result<Relation, Box<dyn Error>> {
         let sk = secret(b, "sk");
         let value = [limb(b)?, limb(b)?];
         let rho = secret(b, "rho");
-        let pk = hash_t(b, 1, &[&sk])?;
-        let cm = commit(b, &value, &pk, &rho)?;
-        let nf = hash_t(b, 3, &[&sk, &rho])?;
+        let rcm = secret(b, "rcm");
+        let auth = hash_t(b, 5, &[&sk])?;
+        let nk = hash_t(b, 6, &[&sk])?;
+        let pk = hash_t(b, 1, &[&auth, &nk])?;
+        let cm = commit(b, &value, &pk, &rho, &rcm)?;
+        let nf = hash_t(b, 3, &[&nk, &rho])?;
         b.connect(nf[0], nf_pub[i][0]);
         b.connect(nf[1], nf_pub[i][1]);
         let dirs: Vec<ExprId> = (0..DEPTH)
@@ -237,9 +251,16 @@ fn relation(b: &mut CircuitBuilder<E>) -> Result<Relation, Box<dyn Error>> {
         let pk = secret(b, "pk");
         let jc = b.alloc_const(e(j as u64), "j");
         let rho = hash_t(b, 4, &[&nfs[0], &nfs[1], &[jc]])?;
-        let cm = commit(b, &value, &pk, &rho)?;
+        let seed = secret(b, "seed");
+        let rcm = hash_t(b, 7, &[&seed])?;
+        let pad = hash_t(b, 8, &[&seed, &rho])?;
+        let cm = commit(b, &value, &pk, &rho, &rcm)?;
         b.connect(cm[0], cm_pub[j][0]);
         b.connect(cm[1], cm_pub[j][1]);
+        let zero = b.alloc_const(E::ZERO, "0");
+        let v = b.recompose_base_coeffs_to_ext::<Base>(&[value[0], value[1], zero, zero])?;
+        let cv = b.add(v, pad[0]);
+        b.connect(cv, cv_pub[j]);
         outs.push(Out { value, pk });
     }
     // in_1 + in_2 = out_1 + out_2 + fee over the integers, limb by limb with one
@@ -272,6 +293,7 @@ fn relation(b: &mut CircuitBuilder<E>) -> Result<Relation, Box<dyn Error>> {
     public.extend(cm_pub.iter().flatten().map(|&x| (x, false)));
     public.extend(fee.iter().map(|&x| (x, true)));
     public.extend(body.iter().map(|&x| (x, false)));
+    public.extend(cv_pub.iter().chain(&ctd).map(|&x| (x, false)));
     Ok(Relation { ins, outs, carry: [c0, c1], public })
 }
 
@@ -283,6 +305,7 @@ struct Note {
     sk: Digest,
     value: u64,
     rho: Digest,
+    rcm: Digest,
     index: u64,
 }
 struct Witness {
@@ -294,7 +317,15 @@ fn rnd(perm: &Perm, a: u64, b: u64, c: u64) -> Digest {
     h(perm, &[e(a), e(b), e(c)])
 }
 fn pk_of(perm: &Perm, sk: &Digest) -> Digest {
-    h(perm, &tagged(1, &[sk]))
+    h(perm, &tagged(1, &[&h(perm, &tagged(5, &[sk])), &nk_of(perm, sk)]))
+}
+fn nk_of(perm: &Perm, sk: &Digest) -> Digest {
+    h(perm, &tagged(6, &[sk]))
+}
+/// The seed of an output. In a wallet it comes from the KEM's shared secret (sb_note.rs);
+/// here the maker holds both sides and derives it.
+fn seed_of(perm: &Perm, sk: &Digest, rho: &Digest) -> Digest {
+    h(perm, &tagged(13, &[sk, rho]))
 }
 
 /// A transfer of two notes that are leaves of `tree`, anchored at its root. Returns the
@@ -309,34 +340,52 @@ fn witness(
     body: Digest,
 ) -> (Witness, Vec<Note>) {
     assert_eq!(ins[0].value + ins[1].value, out_values[0] + out_values[1] + fee);
-    let nfs: Vec<Digest> = ins.iter().map(|n| h(perm, &tagged(3, &[&n.sk, &n.rho]))).collect();
+    let nfs: Vec<Digest> = ins.iter().map(|n| h(perm, &tagged(3, &[&nk_of(perm, &n.sk), &n.rho]))).collect();
     let mut public = tree.root().to_vec();
     public.extend(nfs.iter().flatten());
     let mut outs = Vec::new();
+    let (mut seeds, mut cvs) = (Vec::new(), Vec::new());
     for j in 0..2 {
         let rho = h(perm, &tagged(4, &[&nfs[0], &nfs[1], &[e(j as u64)]]));
-        public.extend(cm_of(perm, out_values[j], &pk_of(perm, &out_sks[j]), &rho));
-        outs.push(Note { sk: out_sks[j], value: out_values[j], rho, index: 0 });
+        let seed = seed_of(perm, &out_sks[j], &rho);
+        let rcm = h(perm, &tagged(7, &[&seed]));
+        let v = split(out_values[j]);
+        let limb = E::from_basis_coefficients_slice(&[
+            v[0].as_basis_coefficients_slice()[0],
+            v[1].as_basis_coefficients_slice()[0],
+            Base::ZERO,
+            Base::ZERO,
+        ])
+        .unwrap();
+        cvs.push(limb + h(perm, &tagged(8, &[&seed, &rho]))[0]);
+        public.extend(cm_of(perm, out_values[j], &pk_of(perm, &out_sks[j]), &rho, &rcm));
+        outs.push(Note { sk: out_sks[j], value: out_values[j], rho, rcm, index: 0 });
+        seeds.push(seed);
     }
     public.extend(split(fee));
     public.extend(body);
+    public.extend(&cvs);
+    // The digest of the two ciphertexts: no ciphertext is made in this file.
+    public.extend(h(perm, &tagged(14, &[&nfs[0]])));
 
     let mut private = Vec::new();
     let mut siblings = Vec::new();
     for n in ins {
         assert!(
-            tree.get(0, n.index as u128) == cm_of(perm, n.value, &pk_of(perm, &n.sk), &n.rho),
+            tree.get(0, n.index as u128) == cm_of(perm, n.value, &pk_of(perm, &n.sk), &n.rho, &n.rcm),
             "the note is not at its place"
         );
         private.extend(n.sk);
         private.extend(split(n.value));
         private.extend(n.rho);
+        private.extend(n.rcm);
         private.extend((0..DEPTH).map(|l| e((n.index >> l) & 1)));
         siblings.push(tree.path(n.index as u128));
     }
     for j in 0..2 {
         private.extend(split(out_values[j]));
         private.extend(pk_of(perm, &out_sks[j]));
+        private.extend(seeds[j]);
     }
     // The carry of the low limbs.
     let low = |v: u64| (v & MASK) as i64;
@@ -382,7 +431,7 @@ fn descriptor(log_blowup: u32, queries: u32, pow: u32) -> FriConfigV1 {
     FriConfigV1::new(SuiteIdV1::KoalaBearD4Poseidon2BinaryFri, log_blowup, 0, 2, queries, 0, pow, 0, 0, 0, 0)
 }
 
-/// A transfer's leaf, exporting one hash of its 14 public inputs.
+/// A transfer's leaf, exporting one hash of its 18 public inputs.
 fn leaf(config: Config) -> (Circuit<E>, Relation, PreparedCircuitProver<Config>) {
     let perm = default_koalabear_poseidon2_16();
     let mut builder = CircuitBuilder::<E>::new();
@@ -628,7 +677,7 @@ fn apply(
         }
         let row: Vec<E> = split(m.value).into_iter().chain(m.pk).chain(m.rho).collect();
         x.extend(&row);
-        let path = pool.notes.set(perm, pool.count as u128, cm_of(perm, m.value, &m.pk, &m.rho));
+        let path = pool.notes.set(perm, pool.count as u128, cm_of(perm, m.value, &m.pk, &m.rho, &[E::ZERO; 2]));
         ext(&mut x, &path);
         pool.count += 1;
         carry_add(&mut lo, &mut hi, m.value, &mut x);
@@ -672,7 +721,7 @@ fn apply(
         pool.burned = bhi << LIMB_BITS | blo;
         let rho = h(perm, &tagged(FEE_TAG, &[&root]));
         let path =
-            pool.notes.set(perm, pool.count as u128, cm_of(perm, (fhi << LIMB_BITS | flo) & wide, bt.key, &rho));
+            pool.notes.set(perm, pool.count as u128, cm_of(perm, (fhi << LIMB_BITS | flo) & wide, bt.key, &rho, &[E::ZERO; 2]));
         ext(&mut x, &path);
         pool.count += 1;
         for (p, &a) in bt.publics.iter().zip(bt.active) {
@@ -784,7 +833,8 @@ fn hash_c(b: &mut CircuitBuilder<E>, tag: u64, parts: &[&[ExprId]]) -> R<[ExprId
 fn note_cm(b: &mut CircuitBuilder<E>, zero: ExprId, value: [ExprId; 2], pk: [ExprId; 2], rho: [ExprId; 2]) -> R<[ExprId; 2]> {
     let tag = b.alloc_const(e(2), "tag");
     let head = b.recompose_base_coeffs_to_ext_with_coeff_lookups::<Base>(&[tag, value[0], value[1], zero])?;
-    let cm = b.add_hash_slice(&CFG, &[head, pk[0], pk[1], rho[0], rho[1]], true)?;
+    // A mint's note and the fee note are public: their commitment's randomness is zero.
+    let cm = b.add_hash_slice(&CFG, &[head, pk[0], pk[1], rho[0], rho[1], zero, zero], true)?;
     Ok([cm[0], cm[1]])
 }
 /// A private value of two 28-bit limbs.
@@ -823,7 +873,7 @@ fn step_core(b: &mut CircuitBuilder<E>, child: Option<&[ExprId]>, given: Option<
     let zero = b.alloc_const(E::ZERO, "0");
     let shift = b.alloc_const(e(1 << LIMB_BITS), "2^28");
     let key = if n > 0 { pin2(b, one) } else { [zero, zero] };
-    let publics: Vec<Vec<ExprId>> = (0..n).map(|_| (0..14).map(|_| pin(b, one)).collect()).collect();
+    let publics: Vec<Vec<ExprId>> = (0..n).map(|_| (0..TW).map(|_| pin(b, one)).collect()).collect();
     // One bit a slot: an active transfer, or a spare that leaves the state as it was.
     let acts: Vec<ExprId> = (0..n)
         .map(|_| {
@@ -1044,7 +1094,7 @@ fn first_mints(perm: &Perm, n: usize) -> (Vec<Mint>, Vec<Note>) {
     let mints = (0..2 * n as u64)
         .map(|k| {
             let (sk, rho, value) = (rnd(perm, 1, k, 0), rnd(perm, 1, k, 1), 1_000_000_000 + k);
-            owned.push(Note { sk, value, rho, index: k });
+            owned.push(Note { sk, value, rho, rcm: [E::ZERO; 2], index: k });
             Mint { value, pk: pk_of(perm, &sk), rho }
         })
         .collect();
@@ -1072,10 +1122,10 @@ fn transfers(
             // slot's own notes stay unspent for the next step.
             let mut tree = Tree::new(perm, DEPTH);
             let fake: Vec<Note> = (0..2)
-                .map(|j| Note { sk: rnd(perm, 50 + s, i as u64, j), value: 10_000, rho: rnd(perm, 60 + s, i as u64, j), index: j })
+                .map(|j| Note { sk: rnd(perm, 50 + s, i as u64, j), value: 10_000, rho: rnd(perm, 60 + s, i as u64, j), rcm: [E::ZERO; 2], index: j })
                 .collect();
             for f in &fake {
-                tree.set(perm, f.index as u128, cm_of(perm, f.value, &pk_of(perm, &f.sk), &f.rho));
+                tree.set(perm, f.index as u128, cm_of(perm, f.value, &pk_of(perm, &f.sk), &f.rho, &f.rcm));
             }
             let b = Burn { value: 0, dest: rnd(perm, 3, s, i as u64) };
             let (w, _) = witness(
@@ -1275,7 +1325,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             probe = batch_root(&perm, &publics, &keys[1]).into_iter().map(E::from_prime_subfield).chain(x.iter().copied()).collect();
         }
         // The state is on the wires of the left child's statement, not a private input.
-        x.drain(2 + 15 * n..2 + 15 * n + 15);
+        x.drain(2 + (TW + 1) * n..2 + (TW + 1) * n + 15);
         extras.push(x);
         pools.push(pool.clone());
         owned = next;
@@ -1301,7 +1351,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 Ok(())
             })
         };
-        let at = 8 + 2 + 14 * n;
+        let at = 8 + 2 + TW * n;
         let (mut up, mut down) = (probe.clone(), probe.clone());
         up[at + n - 1] = E::ONE;
         down[at] = E::ZERO;
