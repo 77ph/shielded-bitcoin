@@ -1147,6 +1147,7 @@ fn base_relation(b: &mut CircuitBuilder<E>, left: &[ExprId], right: &[ExprId], n
     let s1 = state_of(b, &left[W..2 * W])?;
     let (_, s2) = step_core(b, Some(right), Some(s1), 1, n)?;
     let count = b.add(left[2 * W], one);
+    b.decompose_to_bits::<Base>(count, 24)?;
     Ok(cyc_exports(&s0, &s2, count, kd))
 }
 /// The node: the left child is the base or this circuit; `key` is its commitment.
@@ -1197,6 +1198,7 @@ fn wrap_relation(b: &mut CircuitBuilder<E>, child: &[ExprId], key: Digest) -> R<
         same(b, kd, want);
     }
     let count = b.mul(child[2 * W], one);
+    b.decompose_to_bits::<Base>(count, 24)?;
     let mut v: Vec<ExprId> = Vec::new();
     for st in [&sa, &sz] {
         v.extend(st.0.iter().flatten());

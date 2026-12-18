@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.35)
+# The post-quantum thread: a study before any code (draft v2.36)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -1889,7 +1889,8 @@ answers the question §4.0j's analysis left open and §4.0l ran into:
 this library pins a child's key as constants, so a chain by merging
 has a key for every length. The construction below is this
 experiment's, rests on a local change to the library that removes
-one of its pins, and nobody has reviewed either.
+one of its pins, and no person has reviewed either (a read by this
+project's audit session is recorded at the end of the section).
 
 **The change to the library.** A trusted layer allocates the child's
 preprocessing commitment as wires and then constrains them to the
@@ -2069,13 +2070,40 @@ server's.
   proved here. And on the hash of a commitment of eight field
   elements into two limbs being collision-resistant.
 * *What is fixed in a node's key:* the batch root's key, so the
-  batch size, and the number of mints a step. A chain with batches
-  of several sizes needs a node that takes one of several constant
-  keys on the right in the same way; not built.
-* *Not done:* a review of the patch, which is the part that
-  matters; the step's time against the children's configuration
-  (waiting for a quiet server: a time taken at a load of 25 says
-  nothing).
+  number of slots a batch, and the number of mints a step. Batches
+  of fewer transfers go under the same key by spare slots (above).
+* *A read by the audit session (v2.36).* Another session of this
+  project, the one that audits it, read the patch, the relations in
+  `sb_cycle.rs` (the node, the base, the wrap, the bit a slot) at
+  `1a83bec` and the library at `3a69ba6`, and found no break. What
+  it checked in the library: the wires the patch hands to the
+  relation are the ones `constrain_constant` pinned — every limb of
+  every root of the Merkle cap, the same list
+  `to_observation_targets` gives the challenger — so leaving the
+  left pin off frees nothing the transcript did not already carry,
+  and the hash of them held to kd ties it again; the shape is still
+  compared against the sample at proving. It is a read by one
+  session, also a model, not a review by the library's authors or
+  by a person. What it leaves standing is what stood before: the
+  digest's collision resistance and the soundness of the library's
+  recursive verifier.
+* *From that read, three things made explicit.* The step count is
+  range-checked in the base and in the wrap as it was in the node. Re-run
+  with the checks in at two slots a batch: one key from node 2 on,
+  the wrap 123.6 KB at a blow-up of 64, every refusal as before
+  (times on a loaded server, not comparable).
+  **A client's obligation:** the wrap's statement is one hash of
+  [state before, state after, steps], and "from the empty state"
+  holds only if the client computes it with the empty state as the
+  state before; a proof verified against another first state says
+  nothing about the chain's start. And the hash of a key outside
+  the circuit (`key_digest`) must be the one the circuit computes
+  over the wires: the run prints that they agree and a wrap would
+  not prove if they did not, but a change of the hash's
+  configuration has to change both.
+* *Not done:* a review by the library's authors or by a person; the
+  step's time against the children's configuration (waiting for a
+  quiet server: a time taken at a load of 25 says nothing).
 
 ### 4.1 What C adds, as analysis
 
@@ -3508,6 +3536,12 @@ Machine's copy, arXiv directly):
 
 ## 8. Changelog
 
+* **v2.36** (18 December 2026) — §4.0m: the audit session's read
+  of the cycle's patch and relations, with the library at `3a69ba6`:
+  no break found, the wires left free are the ones the library
+  pinned and the challenger observes; the step count range-checked
+  in the base and the wrap; the client's obligation to verify
+  against the empty state as the state before, written out.
 * **v2.35** (18 December 2026) — §5.1h: the swap's HTLC as a
   two-leaf P2MR output with OP_CHECKSHRINCS run on the regtest node:
   claim 259 vB and refund 243 vB against 139 and 130 today, a second
