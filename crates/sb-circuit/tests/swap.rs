@@ -405,6 +405,46 @@ fn one_leaf_has_one_nullifier() {
     assert!(satisfied(&st, &w));
 }
 
+/// The other circuit: the owner takes the locked note to the base relation
+/// (kind `0x01`), whose leaf has slot 0 and whose nullifier is keyed.
+/// Accepted, it would be a second nullifier for the note, with the keyless
+/// one left for the refund party. The base circuit refuses it over the real
+/// tree and accepts the same statement and witness over a tree whose leaf
+/// has slot 0: the slot in the leaf is what keeps a locked note out of it.
+#[test]
+fn a_locked_note_has_no_spend_in_the_base_circuit() {
+    let base_satisfied = |st: &TransferStatement, w: &TransferWitness| {
+        let cs = ConstraintSystem::<Fr>::new_ref();
+        let circuit = TransferCircuit {
+            statement: Some(st.clone()),
+            witness: Some(w.clone()),
+            v_burn_raw: None,
+        };
+        match circuit.generate_constraints(cs.clone()) {
+            Ok(()) => cs.is_satisfied().unwrap(),
+            Err(_) => false,
+        }
+    };
+    let case = |f: &Fixture| {
+        let (st, w) = claim_case(f, 50);
+        let mut st = st.base;
+        st.nullifiers[0] = nullifier(&f.y.sk_nf, &f.locked.0.rho(), f.locked.3);
+        let w = TransferWitness {
+            sk_spend: f.y.sk_spend,
+            inputs: [base_input(f, &f.locked), base_input(f, &f.plain)],
+            outputs: w.outputs,
+        };
+        (st, w)
+    };
+    let (st, w) = case(&fixture());
+    assert!(
+        !base_satisfied(&st, &w),
+        "a locked leaf opened by the base circuit"
+    );
+    let (st, w) = case(&fixture_with_leaf(|l| l.slot = Fr::from(0u64)));
+    assert!(base_satisfied(&st, &w), "the same spend of a plain leaf");
+}
+
 #[test]
 fn every_block_rejects_its_violation() {
     let f = fixture();
