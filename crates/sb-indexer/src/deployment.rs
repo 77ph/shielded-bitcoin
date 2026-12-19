@@ -122,6 +122,8 @@ pub enum DeploymentError {
     KeyPath(String),
     #[error("profile: {0}")]
     Invalid(String),
+    #[error("this deployment file has the identifier {got}, not {expected}")]
+    IdMismatch { expected: String, got: String },
     #[error("const_salt {found} is not the salt of the name {name:?} ({expected})")]
     SaltMismatch {
         name: String,
@@ -160,6 +162,55 @@ impl Deployment {
         )
     }
 
+    /// The identifier of this deployment file: SHA-256 over every field,
+    /// as the file is written back. Two files that differ anywhere — the
+    /// vault script, where the keys come from, a path — have two
+    /// identifiers. It is what a user compares with the identifier the
+    /// deployment's publisher gives ([`Self::expect_id`]); a replayed state
+    /// is bound by [`Self::state_id`], which covers the rules of replay
+    /// alone and does not move with this.
+    pub fn id(&self) -> String {
+        let mut h = Sha256::new();
+        h.update(b"sb/v1/deployment/");
+        h.update(
+            serde_json::to_string(self)
+                .expect("serializable")
+                .as_bytes(),
+        );
+        hex::encode(h.finalize())
+    }
+
+    /// Refuse a file whose identifier is not the one named.
+    pub fn expect_id(&self, want: &str) -> Result<(), DeploymentError> {
+        let got = self.id();
+        if got != want.trim().to_ascii_lowercase() {
+            return Err(DeploymentError::IdMismatch {
+                expected: want.trim().to_string(),
+                got,
+            });
+        }
+        Ok(())
+    }
+
+    /// One line for a person: which file a command follows, who can prove
+    /// under it, and where a mint's bitcoin goes.
+    pub fn describe(&self) -> String {
+        let setup = match &self.setup {
+            Setup::InsecureSeed { .. } => {
+                "INSECURE setup from a public seed (anyone can forge a proof)"
+            }
+            Setup::Ceremony { .. } => "ceremony keys",
+        };
+        let vault = match &self.boundary {
+            Some(b) => format!("vault script {}", b.vault_script_hex),
+            None => "no boundary (mints refused)".into(),
+        };
+        format!(
+            "deployment {}, id {}: {setup}; {vault}",
+            self.name,
+            self.id()
+        )
+    }
     /// SHA-256 over the rule parameters, one per line.
     fn rules_digest(&self) -> [u8; 32] {
         let json = |v: &dyn erased::Serialize| v.to_json();
@@ -429,6 +480,38 @@ mod tests {
         let json = d.to_json();
         assert!(json.contains("\"insecure-seed\""));
         assert_eq!(Deployment::from_json(&json).unwrap(), d);
+        // the file's identifier: the same after a round trip, another when
+        // anything in the file changes — also what the state id leaves out
+        let id = d.id();
+        assert_eq!(Deployment::from_json(&json).unwrap().id(), id);
+        assert!(d.expect_id(&id).is_ok() && d.expect_id(&id.to_uppercase()).is_ok());
+        assert!(matches!(
+            d.expect_id(&"0".repeat(64)),
+            Err(DeploymentError::IdMismatch { .. })
+        ));
+        let mut ceremony = d.clone();
+        ceremony.setup = Setup::Ceremony {
+            vk_path: "transfer.vk".into(),
+            pk_path: None,
+        };
+        assert_eq!(
+            ceremony.state_id(),
+            d.state_id(),
+            "one key, one rule of replay"
+        );
+        assert_ne!(ceremony.id(), id, "but another file: who can prove differs");
+        assert!(d.describe().contains("INSECURE") && !ceremony.describe().contains("INSECURE"));
+        let mut depth = d.clone();
+        depth.anchor_depth += 1;
+        assert_eq!(depth.state_id(), d.state_id());
+        assert_ne!(depth.id(), id);
+        let mut vault = d.clone();
+        vault.boundary = Some(DevBoundary {
+            vault_script_hex: "51".into(),
+            operator_address: None,
+        });
+        assert_ne!(vault.id(), id);
+        assert!(vault.describe().contains("vault script 51") && d.describe().contains(&id));
         // another deployment's salt under this name, and this salt under another name
         let mut stolen = d.clone();
         stolen.const_salt = Deployment::derive_const_salt("signet-dev-3");
