@@ -99,3 +99,14 @@ its message but the key); the claim key from the swap's identifier,
 and it signs one fixed spend. Both are derived in the script, not in
 a wallet. Run on 18 December 2026 on the branch at `4c336d6` with no
 local change.
+
+## Two versions of the reference (`xref.py`)
+
+    python3 -I xref.py <old checkout> <new checkout> [--stateless]
+
+Loads `impl/shrincs.py` from both, derives keys from one seed under
+three tree structures, signs at several counters and prints whether
+the keys and the signature bytes are the same and whether each
+version verifies the other's signatures. Run on 19 December 2026 for
+`shrincs-bip` at `9a04e76` against BIP 363's pull request at
+`19e3902`: all the same (`docs/POST-QUANTUM.md` §5.1h, v2.41).

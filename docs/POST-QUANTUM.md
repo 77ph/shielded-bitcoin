@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.40)
+# The post-quantum thread: a study before any code (draft v2.41)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -3351,6 +3351,26 @@ version 2 output. Nothing here changes: the HTLC's script sorts the
 two leaf hashes, the node accepted its root, the reveal has one
 leaf, and every output of these runs is the 34-byte one.
 
+*The scheme's text, 19 December 2026 (v2.41).* The specification's
+pull request (2407, BIP 363, still version 0.2.0) moved by ten
+commits to `19e3902`. Sizes are as they were: 548 to 4 615 bytes
+with state, 5 777 without. A node's index in the stateful tree is
+now written as a 32-bit value zero-padded into its 8-byte field, so
+the bytes hashed do not change. Checked and not assumed
+(`experiments/shrincs-reveal/xref.py`): under the reference this
+study has used (`shrincs-bip` at `9a04e76`) and under the pull
+request's `shrincs.py` at `19e3902`, the same seed gives the same
+keys and the same signature bytes for three tree structures at
+seven counters and for the stateless path, and each verifies the
+other's. The node of §5.1f, built on 13 December, therefore still
+speaks the scheme as written; the draft code and the Script draft
+did not move. New in the text: a key-generation variant may
+disable either half of the scheme by replacing its root with a
+public constant. For a key that signs one message (§5.1e) that
+would be the stateless half, a statement that the key cannot be
+asked for a second signature that way; the size of the key and of
+the signature would not change. Not taken up here.
+
 ### 5.2 What "a post-quantum Bitcoin with Zcash's properties" means here
 
 Nothing in (i)–(iii) has a shielded layer; the Zcash-like properties
@@ -3691,6 +3711,10 @@ Machine's copy, arXiv directly):
 
 ## 8. Changelog
 
+* **v2.41** (19 December 2026) — §5.1h: BIP 363's text moved to
+  `19e3902`; sizes unchanged, the 32-bit index padded to eight
+  bytes; the old and the new reference give the same keys and
+  signature bytes and verify each other's (`xref.py`).
 * **v2.40** (18 December 2026) — §5.1h: BIP 360's text clarified
   upstream (sorted branch children, the 34-byte output); the runs
   here already follow it.
