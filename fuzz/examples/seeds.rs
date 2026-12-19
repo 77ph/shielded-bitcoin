@@ -332,7 +332,7 @@ fn main() {
     );
     for (name, sel) in [
         ("signet-dev-2", 2u8),
-        ("signet-a-2", 3u8),
+        ("signet-a-3", 3u8),
         ("localsignet-dev", 2u8),
     ] {
         let json = fs::read(Path::new("../deployments").join(format!("{name}.json"))).unwrap();
