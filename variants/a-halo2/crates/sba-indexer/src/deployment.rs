@@ -255,7 +255,10 @@ mod tests {
         };
         let id = d.state_id();
         assert!(id.starts_with("regtest-a@100/") && id.contains('#'));
-        assert_eq!(Deployment::from_json(&serde_json::to_string(&d).unwrap()).unwrap(), d);
+        assert_eq!(
+            Deployment::from_json(&serde_json::to_string(&d).unwrap()).unwrap(),
+            d
+        );
         let mut stolen = d.clone();
         stolen.const_salt = Deployment::derive_const_salt("signet-a-3");
         assert!(matches!(

@@ -135,7 +135,10 @@ fn witness_and_op_return_deployments_see_only_their_own_carriers() {
         "the OP_RETURN mint, not the reveal"
     );
     assert_eq!(opr.state.events[1].tx_index, 1, "the OP_RETURN transfer");
-    // the profile round-trips its carrier and defaults to OP_RETURN
+    // the profile round-trips its carrier and defaults to OP_RETURN; as a
+    // file it must carry its own name's salt (the replay above shared the
+    // other deployment's on purpose, which a loaded file may not)
+    deployment.const_salt = Deployment::derive_const_salt(&deployment.name);
     let json = deployment.to_json();
     assert!(json.contains("\"carrier\": \"op-return\""));
     let mut d2 = Deployment::from_json(&json).unwrap();
