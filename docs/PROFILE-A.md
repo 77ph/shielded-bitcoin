@@ -299,12 +299,22 @@ and must not share a deployment. The identifier for `k = 14` is pinned in
   "k_min": 1,
   "anchor_depth": 3,
   "carrier": "witness",
-  "boundary": { "vault_script_hex": "…", "operator_address": "tsba1…" }
+  "boundary": { "vault_script_hex": "…", "operator_address": "tsba1…" },
+  "replay_pin": "…32 bytes, optional…"
 }
 ```
 
 No `setup` and no `vk_sha256` fields exist in this family.
-`const_salt = SHA-256("sb-a/v1/const_salt/" ‖ name)` by convention. Anchor
+`const_salt = SHA-256("sb-a/v1/const_salt/" ‖ name)`, and a file whose
+salt is not the salt of its name is refused (since 19 December 2026).
+`replay_pin` pins the key set of the accumulated replay proof
+(`REPLAY-PROOF-A.md`): a hash over the key set's identifier and both
+sets of commitment parameters. A client that decides steps reads its
+verifying keys and parameters from files; with the pin it refuses files
+that are not the deployment's, and without one it refuses to decide
+unless told to take the files on their word (`--unpinned-keys`). The
+pin is a client's check, not a rule of replay: it is not part of a
+replayed state's identifier. Anchor
 window, `K_min`, `anchor_depth`, boundary and extension fields as in the
 paper profile and its later documents.
 

@@ -62,6 +62,7 @@ fn mint_pay_change_persist_reorg() {
             operator_address: None,
         }),
         carrier: CarrierMode::OpReturn,
+        replay_pin: None,
     };
     let salt_fp = deployment.const_salt_fp();
     let mut idx = Indexer::new(

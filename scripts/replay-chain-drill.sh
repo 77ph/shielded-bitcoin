@@ -78,7 +78,8 @@ case "$PHASE" in
   decide)
     log "# Replay-chain drill, $(date -u +%Y-%m-%dT%H:%MZ): decide (${sizes[*]})"
     t0=$(date +%s)
-    b replay-decide "${sizes[@]}"
+    # the drill makes its keys in this directory: nothing to pin them against
+    b replay-decide --unpinned-keys "${sizes[@]}"
     log "decide phase: $(( $(date +%s) - t0 )) s wall"
     ;;
   *) echo "phase: events|prove|decide" >&2; exit 2 ;;

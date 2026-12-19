@@ -98,6 +98,24 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
 
 /// The key set of these sizes: read from `dir/keys` when it is there,
 /// otherwise generated (minutes) and written for the next run.
+/// The key set against the deployment's pin. A pin that differs is refused
+/// always; a deployment without one is refused where the keys came from
+/// files the caller did not make (`must_pin`), unless told otherwise.
+fn check_pin(ctx: &Ctx, keys: &ChainKeys, must_pin: bool) -> Result<()> {
+    let pin = hex::encode(keys.pin());
+    match &ctx.deployment.replay_pin {
+        Some(want) if *want == pin => println!("chain keys: pin {pin}, as the deployment says"),
+        Some(want) => anyhow::bail!(
+            "the key files are not the deployment's key set: they give the pin {pin}, the deployment pins {want}"
+        ),
+        None if must_pin => anyhow::bail!(
+            "the deployment pins no replay key set, so these key files (pin {pin}) would be taken on the directory's word; add \"replay_pin\": \"{pin}\" to the deployment if that pin is the one its publisher gives, or pass --unpinned-keys"
+        ),
+        None => println!("chain keys: pin {pin} (the deployment pins none: \"replay_pin\")"),
+    }
+    Ok(())
+}
+
 fn keys(ctx: &Ctx, dir: &Dir, sizes: Sizes) -> Result<ChainKeys> {
     let genesis = ReplayState::new().opening(ctx.deployment.activation_height);
     let verifier = ctx.deployment.verifier()?;
@@ -132,6 +150,7 @@ fn keys(ctx: &Ctx, dir: &Dir, sizes: Sizes) -> Result<ChainKeys> {
             t.elapsed().as_secs_f64(),
             hex::encode(keys.id())
         );
+        check_pin(ctx, &keys, false)?;
         return Ok(keys);
     }
     println!(
@@ -158,13 +177,14 @@ fn keys(ctx: &Ctx, dir: &Dir, sizes: Sizes) -> Result<ChainKeys> {
     keys.write(&kdir)
         .with_context(|| format!("writing the keys under {}", kdir.display()))?;
     println!("chain keys: written in {:.0} s", t.elapsed().as_secs_f64());
+    check_pin(ctx, &keys, false)?;
     Ok(keys)
 }
 
 /// The key set for deciding alone — the parameters, the verifying keys,
 /// the transfer key and the shapes, no proving key — from `keys/` under
 /// the data directory. The decider reads keys; it never makes them.
-fn keys_for_decider(ctx: &Ctx, dir: &Dir, sizes: Sizes) -> Result<ChainKeys> {
+fn keys_for_decider(ctx: &Ctx, dir: &Dir, sizes: Sizes, unpinned: bool) -> Result<ChainKeys> {
     let genesis = ReplayState::new().opening(ctx.deployment.activation_height);
     let verifier = ctx.deployment.verifier()?;
     let params = Indexer::new(ctx.deployment.clone(), verifier, ReplayState::new()).batch_params();
@@ -208,6 +228,12 @@ fn keys_for_decider(ctx: &Ctx, dir: &Dir, sizes: Sizes) -> Result<ChainKeys> {
         t.elapsed().as_secs_f64(),
         hex::encode(keys.id())
     );
+    check_pin(ctx, &keys, !unpinned)?;
+    if unpinned && ctx.deployment.replay_pin.is_none() {
+        eprintln!(
+            "WARNING: --unpinned-keys: nothing says these key files are the deployment's. Whoever wrote them can make this client accept a false step; what follows is worth what the directory is worth."
+        );
+    }
     Ok(keys)
 }
 
@@ -379,9 +405,9 @@ pub fn prove(
 /// Decide the steps on disk the client has not seen, from the keys and
 /// the client's state alone; with `latest`, the newest step alone from
 /// the genesis digest (one step attests the whole history).
-pub fn decide(ctx: &Ctx, sizes: Sizes, latest: bool) -> Result<()> {
+pub fn decide(ctx: &Ctx, sizes: Sizes, latest: bool, unpinned_keys: bool) -> Result<()> {
     let dir = Dir::of(ctx)?;
-    let keys = keys_for_decider(ctx, &dir, sizes)?;
+    let keys = keys_for_decider(ctx, &dir, sizes, unpinned_keys)?;
     if latest {
         let (index, height, path) = dir.steps()?.into_iter().last().context("no step on disk")?;
         let step = ProvenStep::from_bytes(&std::fs::read(&path)?)
