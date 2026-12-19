@@ -230,10 +230,16 @@ The inventory the five properties are checked against.
   `replay_pin`, and the deciding client refuses other files, and
   unpinned ones unless told, with a warning (W5, #22). What is
   written above about the salt "by convention" and the unpinned key
-  directory describes the state these two closed. **Open:** W1b,
-  `setup`'s kind in the digest and the identifier printed by every
-  command that follows a deployment; the file itself is unsigned, so
-  the pin is worth what the file's source is worth.
+  directory describes the state these two closed. **W1b, as built:** the file has an identifier over
+  every field (`Deployment::id`); every command prints it on stderr
+  with the setup's kind and the vault script, and
+  `--expect-deployment` refuses a file with another. `setup` was
+  left out of the rules digest on purpose: a ceremony's key and an
+  insecure seed that pin one verifying key are one rule of replay,
+  and adding the field would have invalidated every saved state for
+  nothing a replayer checks. **What stays:** the file is unsigned,
+  so the expected identifier is worth what its source is worth, and
+  nothing forces a user to pass one.
 * **The setup.** A ceremony's rule is one honest participant per
   phase; the coordinator is not trusted. An insecure seed hands the
   authority to every reader of the file.
@@ -252,7 +258,7 @@ The inventory the five properties are checked against.
 | # | Item | Property | State |
 |---|---|---|---|
 | W1a | `const_salt` checked against the name on load | authority | confirmed by the audit session; done (#21, 19 December 2026) |
-| W1b | `setup` in the rules digest; the identifier shown by every command | authority | confirmed; to build |
+| W1b | an identifier over the whole deployment file, shown by every command and checkable against an expected one | authority | built as `Deployment::id` and `--expect-deployment`; `setup` was **not** added to the rules digest (see §3.5) |
 | W2 | an attempt to exhibit two accepted nullifiers for one note across the base and swap circuits | consistency | five hand-made forgeries refused, four of them shown refused by the leaf and nothing else (`one_leaf_has_one_nullifier`, #25, read by the audit session); a search for a forgery that is **not** refused has not been made, and a dummy input's free position and `rseed` are not exercised |
 | W3 | a table from each rule to the test that rejects its lone violation | completeness | built, §5; three gaps closed with it |
 | W3a | the untraced rows of §5; the mint rule's test for Variant A | completeness | open |
