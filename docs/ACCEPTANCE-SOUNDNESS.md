@@ -237,7 +237,11 @@ The inventory the five properties are checked against.
   left out of the rules digest on purpose: a ceremony's key and an
   insecure seed that pin one verifying key are one rule of replay,
   and adding the field would have invalidated every saved state for
-  nothing a replayer checks. **What stays:** the file is unsigned,
+  nothing a replayer checks. A file with a field the reader does not know is refused on
+  load, and the shipped files' identifiers are pinned by tests
+  (`deployment_ids.rs` in both families). One asymmetry is kept:
+  the swap and batch entries enter the rules digest whole, their
+  `setup` included, which is more than replay needs. **What stays:** the file is unsigned,
   so the expected identifier is worth what its source is worth, and
   nothing forces a user to pass one.
 * **The setup.** A ceremony's rule is one honest participant per

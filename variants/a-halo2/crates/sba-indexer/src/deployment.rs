@@ -16,6 +16,7 @@ use crate::hexbytes;
 
 /// Custodial development boundary (docs/BOUNDARY.md). Absent → mints rejected.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DevBoundary {
     /// Hex `scriptPubKey` of the vault that mints must pay.
     pub vault_script_hex: String,
@@ -32,6 +33,7 @@ fn default_anchor_depth() -> u32 {
 pub const DEFAULT_ANCHOR_DEPTH: u32 = 3;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Deployment {
     /// `docs/PROFILE-A.md` version (must equal `sba_core::PROFILE_VERSION`).
     pub profile: String,
@@ -320,6 +322,9 @@ mod tests {
         };
         let id = d.state_id();
         assert!(id.starts_with("regtest-a@100/") && id.contains('#'));
+        // a field the reader does not know is an error, not a field ignored
+        let extra = d.to_json().replacen('{', "{\n  \"boundry\": null,", 1);
+        assert!(Deployment::from_json(&extra).is_err());
         // the file's identifier covers what the state id leaves out
         let file = d.id();
         assert!(d.expect_id(&file).is_ok());

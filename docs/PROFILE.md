@@ -418,7 +418,13 @@ identifier is worth what its source is worth: take it from the
 deployment's publisher, not from whoever sent the file. It is not the
 identifier a replayed state is bound to, which covers the rules of
 replay alone: a ceremony's key and the insecure seed that pin the same
-verifying key are one rule of replay and two files.
+verifying key are one rule of replay and two files. (The swap and
+batch entries enter that digest whole, their own `setup` with them:
+more than replay needs, kept because changing it would move every
+saved state's identifier.) A field the reader does not know is an
+error on load, not a field ignored, and the identifiers of the shipped
+files are pinned by a test (`sb-indexer/tests/deployment_ids.rs`), so
+that a change to the reader which would move them is seen.
 
 Anchor window (§A.6): `W = 100`, `K_min = 1`; replay in block `H` accepts
 `H − 100 ≤ h_anchor ≤ H − 1`. The anchor depth every wallet of the
