@@ -226,12 +226,16 @@ The inventory the five properties are checked against.
     lets its maker prove a false step to that client. If the keys
     come from the deployment's publisher it is hardening; if a
     client fetches them from its indexer it is a forgery path.
-  **Work items:** W1a the salt checked against the name on load
-  (every shipped deployment passes); W1b `setup`'s kind in the
-  digest, and the identifier printed by every command that follows a
-  deployment; W5 the replay chain's key-set identifier pinned in the
-  deployment and checked on read, and the commitment parameters
-  regenerated or compared, never taken from a file on its word.
+  **Since 19 December 2026:** the salt is checked against the name
+  on load in both families (W1a, #21); a Variant A deployment pins
+  the replay chain's key set, identifier and both parameter sets, in
+  `replay_pin`, and the deciding client refuses other files, and
+  unpinned ones unless told, with a warning (W5, #22). What is
+  written above about the salt "by convention" and the unpinned key
+  directory describes the state these two closed. **Open:** W1b,
+  `setup`'s kind in the digest and the identifier printed by every
+  command that follows a deployment; the file itself is unsigned, so
+  the pin is worth what the file's source is worth.
 * **The setup.** A ceremony's rule is one honest participant per
   phase; the coordinator is not trusted. An insecure seed hands the
   authority to every reader of the file.
@@ -249,12 +253,12 @@ The inventory the five properties are checked against.
 
 | # | Item | Property | State |
 |---|---|---|---|
-| W1a | `const_salt` checked against the name on load | authority | confirmed by the audit session; written (branch `deployment-salt-check`), under test |
+| W1a | `const_salt` checked against the name on load | authority | confirmed by the audit session; done (#21, 19 December 2026) |
 | W1b | `setup` in the rules digest; the identifier shown by every command | authority | confirmed; to build |
 | W2 | an attempt to exhibit two accepted nullifiers for one note across the base and swap circuits | consistency | argued and tested by the author; not attempted adversarially |
 | W3 | a table from each rule of §2 to the test that rejects its lone violation | completeness | not built |
 | W4 | a ceremony path for the batch circuit | non-vacuity | recorded in `REPLAY-PROOF.md` §4.6 |
-| W5 | the replay chain's key-set identifier pinned in the deployment; parameters not trusted from a file | authority, enforceability | traced: not bound today; written for Variant A (`replay_keys`, branch `replay-keys-pin`), not yet built or tested |
+| W5 | the replay chain's key-set identifier pinned in the deployment; parameters not trusted from a file | authority, enforceability | traced: not bound today; done for Variant A (`replay_pin`, #22, 19 December 2026); `signet-a-3` carries its pin |
 | — | P5, P7: the vault key and the invented mint | all | the development boundary's stated limits; no item short of another boundary |
 
 What this document does not claim: that the list of §2 is complete
