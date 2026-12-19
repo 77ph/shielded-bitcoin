@@ -255,7 +255,7 @@ The inventory the five properties are checked against.
 | W1b | `setup` in the rules digest; the identifier shown by every command | authority | confirmed; to build |
 | W2 | an attempt to exhibit two accepted nullifiers for one note across the base and swap circuits | consistency | five hand-made forgeries refused, four of them shown refused by the leaf and nothing else (`one_leaf_has_one_nullifier`, #25, read by the audit session); a search for a forgery that is **not** refused has not been made, and a dummy input's free position and `rseed` are not exercised |
 | W3 | a table from each rule to the test that rejects its lone violation | completeness | built, §5; three gaps closed with it |
-| W3a | the untraced rows of §5; the mint rule's test for Variant A | completeness | open |
+| W3a | the untraced rows of §5; the mint rule's test for Variant A | completeness | done; two rows end as stated gaps (the commands' halts end to end, fee vault R5) |
 | W4 | a ceremony path for the batch circuit | non-vacuity | recorded in `REPLAY-PROOF.md` §4.6 |
 | W5 | the replay chain's key-set identifier pinned in the deployment; parameters not trusted from a file | authority, enforceability | traced: not bound today; done for Variant A (`replay_pin`, #22, 19 December 2026); `signet-a-3` carries its pin |
 | — | P5, P7: the vault key and the invented mint | all | the development boundary's stated limits; no item short of another boundary |
@@ -312,20 +312,23 @@ by the leaf and by nothing else (§4, W2).
 | Rule | Refused in | Note |
 |---|---|---|
 | a vault spend that is no burn's release is a breach | `wallet_flow.rs` (one breach, 400 unaccounted) | |
-| `sb mint`, `sb payouts` halt on a breach; a partial ledger backs nothing | `light.rs` (`light_replay_equals_full_replay_and_every_check_fires`, by name) | the commands' own halts were **not traced** to a test |
+| `sb mint`, `sb payouts` halt on a breach; a partial ledger backs nothing | `sb-indexer/src/vault.rs` (`releases_are_exact_change_is_not_one_and_the_rest_is_a_breach`: a breached `Backing` halts and covers nothing); `sb-cli/tests/cli_e2e.rs` and `variant_a_e2e.rs` (a light source's ledger is partial) | the rule is tested where it is computed; that the two commands stop on it is **not** tested end to end |
 | fee vault R1 (signature), R2 (deposit), R4 (`max_fee`, credit) | `sb-cli/tests/fee_vault_e2e.rs` | |
-| fee vault R3 (the envelope would be accepted), R5 (ledger written before broadcast) | **not traced** | |
+| fee vault R3 (the envelope would be accepted) | `sb-cli/src/relay.rs` (`submit_reports_refusals_and_outages`), `fee_vault_e2e.rs` (an envelope already published) | |
+| fee vault R5 (ledger written before broadcast) | **none** | an ordering of two statements; a test of it needs a crash planted between them |
 
 **What the table shows.** Three rules had no lone-violation test and
 have one now (the mint's vault payment in all its forms; an anchor
 with no root; a locked note taken to the base circuit, which a
 document claimed was tested). Two have none and are stated: the range of a note's
 value, which native types cannot violate, and a full nullifier tree.
-Three rows are untraced rather than known to be empty. Variant A's
-replay asserts the parse, both anchor rules, a spent nullifier, the
-proof and the zero burn (`sba-indexer/tests/replay.rs`); its mint
-rule and duplicate nullifiers were not traced. **Work item** W3a: trace the untraced rows and give
-Variant A the mint rule's test.
+Variant A's replay asserts the parse, both anchor rules, duplicate
+and spent nullifiers, the proof and the zero burn
+(`sba-indexer/tests/replay.rs`) and the mint rule's seven violations
+(`sba-indexer/tests/mint_rules.rs`); the last two came with W3a,
+which also traced the rows first left untraced. What W3a leaves
+stated: the two commands' halts are tested at the ledger and not
+end to end, and R5 has no test.
 
 What this document does not claim: that the list of §2 is complete
 because it is written down, or that any line marked as holding has
