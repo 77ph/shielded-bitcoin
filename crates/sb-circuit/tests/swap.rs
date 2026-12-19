@@ -295,6 +295,65 @@ fn a_zero_value_input_must_be_unlocked() {
     assert!(satisfied(&st, &w));
 }
 
+/// `docs/ACCEPTANCE-SOUNDNESS.md`, item W2: one leaf, one nullifier. Each
+/// case is a witness built to spend a note under a nullifier other than
+/// the one replay will have seen for it, with the statement's nullifier
+/// made consistent with that witness, so that the only thing left to
+/// refuse it is what binds the leaf: the slot in the leaf hash, and the
+/// channel recomputed from the note and the owner's key.
+#[test]
+fn one_leaf_has_one_nullifier() {
+    let f = fixture();
+    let (_, y_addr) = f.y.ivk.find_address(0);
+    // 1. The owner spends the locked note as if it were plain: slot 0,
+    //    the owner's keyed nullifier. Accepted, it would leave the keyless
+    //    nullifier unspent and the refund party able to spend the note
+    //    again. Only the leaf's slot stands against it.
+    let (mut st, mut w) = claim_case(&f, 50);
+    w.inputs[0] = SwapInputWitness::plain(base_input(&f, &f.locked), y_addr.pk_d, y_addr.d);
+    st.base.nullifiers[0] = nullifier(&f.y.sk_nf, &f.locked.0.rho(), f.locked.3);
+    assert!(!satisfied(&st, &w), "a locked note has no plain spend");
+    // 2. Another opening of the same leaf: another rseed is another rho,
+    //    so another nullifier on either path.
+    let (mut st, mut w) = claim_case(&f, 50);
+    w.inputs[0].base.note.rseed = Fr::from(13u64);
+    st.base.nullifiers[0] = nullifier_locked(&w.inputs[0].base.note.rho(), f.locked.3);
+    assert!(!satisfied(&st, &w), "a locked leaf opens to one rseed");
+    let (mut st, mut w) = claim_case(&f, 50);
+    w.inputs[1].base.note.rseed = Fr::from(13u64);
+    st.base.nullifiers[1] = nullifier(&f.y.sk_nf, &w.inputs[1].base.note.rho(), f.plain.3);
+    assert!(!satisfied(&st, &w), "a plain leaf opens to one rseed");
+    // 3. Another position for the same note: the path of a neighbour.
+    let (mut st, mut w) = claim_case(&f, 50);
+    let other = f.plain.3;
+    w.inputs[0].base.pos = other;
+    w.inputs[0].base.siblings = f.tree.path(other).unwrap().siblings;
+    st.base.nullifiers[0] = nullifier_locked(&f.locked.0.rho(), other);
+    assert!(!satisfied(&st, &w), "a note is spent at its own position");
+    // 4. On the refund branch the owner's key is a free witness: nothing
+    //    ties it to the spender. Another key there is another shared
+    //    secret, so the leaf's ciphertext and tag do not come out.
+    let (st, mut w) = refund_case(&f, T_REFUND);
+    w.inputs[0].pk_owner = f.x.ivk.find_address(0).1.pk_d;
+    assert!(
+        !satisfied(&st, &w),
+        "a refund opens the leaf under its owner's key"
+    );
+    // 5. The input's value is in the leaf too: a refund of more than was locked.
+    let (mut st, mut w) = refund_case(&f, T_REFUND);
+    w.inputs[0].base.note.value += 1;
+    let (outs, chans) = outputs(&f, 501);
+    w.outputs = outs;
+    st.base.pk_eph = [chans[0].0, chans[1].0];
+    st.base.ct_note = [chans[0].1, chans[1].1];
+    assert!(!satisfied(&st, &w), "an input is worth what its leaf says");
+    // the cases these were made from still pass
+    let (st, w) = claim_case(&f, 50);
+    assert!(satisfied(&st, &w));
+    let (st, w) = refund_case(&f, T_REFUND);
+    assert!(satisfied(&st, &w));
+}
+
 #[test]
 fn every_block_rejects_its_violation() {
     let f = fixture();
