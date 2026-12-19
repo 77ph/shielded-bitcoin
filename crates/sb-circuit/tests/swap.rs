@@ -32,6 +32,21 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
+    fixture_with_leaf(|_| {})
+}
+
+/// What the tree holds at the locked note's position: the note, the key it
+/// was encrypted to and the leaf's slot. The fixture's own lock (`h_aux`,
+/// `opening`) does not move with it.
+struct LockedLeaf {
+    note: NotePlaintext,
+    pk_d: sb_primitives::JubjubAffine,
+    slot: Fr,
+}
+
+/// The fixture with another leaf at the locked note's position: the tree a
+/// forged witness would need.
+fn fixture_with_leaf(change: impl Fn(&mut LockedLeaf)) -> Fixture {
     let mut rng = StdRng::seed_from_u64(7);
     let x = WalletKeys::from_seed(&Seed([3u8; 32]));
     let y = WalletKeys::from_seed(&Seed([4u8; 32]));
@@ -51,10 +66,16 @@ fn fixture() -> Fixture {
         d: y_addr.d,
         rseed: Fr::from(11u64),
     };
-    let (pk_eph, ct) = encrypt_note(&locked_note, &y_addr.pk_d).unwrap();
+    let mut leaf = LockedLeaf {
+        note: locked_note,
+        pk_d: y_addr.pk_d,
+        slot: h_aux,
+    };
+    change(&mut leaf);
+    let (pk_eph, ct) = encrypt_note(&leaf.note, &leaf.pk_d).unwrap();
     let h1 = Fr::from(2001u64);
     tree.append(Fr::from(5u64));
-    let pos_locked = tree.append(note_leaf_aux(&salt, &h1, 0, &pk_eph, &ct, &h_aux));
+    let pos_locked = tree.append(note_leaf_aux(&salt, &h1, 0, &pk_eph, &ct, &leaf.slot));
     let plain_note = NotePlaintext {
         value: 300,
         d: y_addr.d,
@@ -212,6 +233,28 @@ fn refund_case(f: &Fixture, h_anchor: u32) -> (SwapStatement, SwapWitness) {
     )
 }
 
+/// The same statement and witness over another tree: only the anchor root
+/// and the paths of the real inputs move.
+fn over(f: &Fixture, st: &SwapStatement, w: &SwapWitness) -> (SwapStatement, SwapWitness) {
+    let (mut st, mut w) = (st.clone(), w.clone());
+    st.base.r_anchor = f.tree.root();
+    for i in w.inputs.iter_mut().filter(|i| i.base.note.value != 0) {
+        i.base.siblings = f.tree.path(i.base.pos).unwrap().siblings;
+    }
+    (st, w)
+}
+
+/// Refused over the real tree, and accepted, unchanged, over the tree that
+/// holds the leaf the forgery describes: the leaf is what refuses it.
+fn refused_by_the_leaf(
+    st: &SwapStatement,
+    w: &SwapWitness,
+    change: impl Fn(&mut LockedLeaf),
+) -> bool {
+    let (st2, w2) = over(&fixture_with_leaf(change), st, w);
+    !satisfied(st, w) && satisfied(&st2, &w2)
+}
+
 fn satisfied(st: &SwapStatement, w: &SwapWitness) -> bool {
     let cs = ConstraintSystem::<Fr>::new_ref();
     SwapCircuit {
@@ -291,6 +334,73 @@ fn a_zero_value_input_must_be_unlocked() {
     st.base.nullifiers[1] = nullifier_locked(&pad.base.note.rho(), pad.base.pos);
     assert!(!satisfied(&st, &w), "a zero-value locked input is rejected");
     // the same pad unlocked is the refund case, which passes
+    let (st, w) = refund_case(&f, T_REFUND);
+    assert!(satisfied(&st, &w));
+}
+
+/// `docs/ACCEPTANCE-SOUNDNESS.md`, item W2: one leaf, one nullifier. Each
+/// case is a witness built to spend a note under a nullifier other than
+/// the one replay will have seen for it, with the statement's nullifier
+/// made consistent with that witness. Each is refused over the real tree
+/// and accepted, with nothing changed but the root and the path, over a
+/// tree whose leaf is the one the forgery describes — so what refuses it
+/// is the leaf (its slot, and the channel recomputed from the note and the
+/// owner's key), not some other constraint the forgery happens to break.
+#[test]
+fn one_leaf_has_one_nullifier() {
+    let f = fixture();
+    let (_, y_addr) = f.y.ivk.find_address(0);
+    let x_pk = f.x.ivk.find_address(0).1.pk_d;
+    // 1. The owner spends the locked note as if it were plain: slot 0,
+    //    the owner's keyed nullifier. Accepted, it would leave the keyless
+    //    nullifier unspent and the refund party able to spend the note
+    //    again.
+    let (mut st, mut w) = claim_case(&f, 50);
+    w.inputs[0] = SwapInputWitness::plain(base_input(&f, &f.locked), y_addr.pk_d, y_addr.d);
+    st.base.nullifiers[0] = nullifier(&f.y.sk_nf, &f.locked.0.rho(), f.locked.3);
+    assert!(
+        refused_by_the_leaf(&st, &w, |l| l.slot = Fr::from(0u64)),
+        "a locked note has no plain spend"
+    );
+    // 2. Another opening of the same leaf: another rseed is another rho,
+    //    so another nullifier.
+    let (mut st, mut w) = claim_case(&f, 50);
+    w.inputs[0].base.note.rseed = Fr::from(13u64);
+    st.base.nullifiers[0] = nullifier_locked(&w.inputs[0].base.note.rho(), f.locked.3);
+    assert!(
+        refused_by_the_leaf(&st, &w, |l| l.note.rseed = Fr::from(13u64)),
+        "a leaf opens to one rseed"
+    );
+    // 3. On the refund branch the owner's key is a free witness: nothing
+    //    ties it to the spender. Another key there is another shared
+    //    secret, so the leaf's ciphertext and tag do not come out.
+    let (st, mut w) = refund_case(&f, T_REFUND);
+    w.inputs[0].pk_owner = x_pk;
+    assert!(
+        refused_by_the_leaf(&st, &w, |l| l.pk_d = x_pk),
+        "a refund opens the leaf under its owner's key"
+    );
+    // 4. The input's value is in the leaf too: a refund of more than was locked.
+    let (mut st, mut w) = refund_case(&f, T_REFUND);
+    w.inputs[0].base.note.value += 1;
+    let (outs, chans) = outputs(&f, 501);
+    w.outputs = outs;
+    st.base.pk_eph = [chans[0].0, chans[1].0];
+    st.base.ct_note = [chans[0].1, chans[1].1];
+    assert!(
+        refused_by_the_leaf(&st, &w, |l| l.note.value += 1),
+        "an input is worth what its leaf says"
+    );
+    // 5. Another position for the same note: the path of a neighbour.
+    let (mut st, mut w) = claim_case(&f, 50);
+    let other = f.plain.3;
+    w.inputs[0].base.pos = other;
+    w.inputs[0].base.siblings = f.tree.path(other).unwrap().siblings;
+    st.base.nullifiers[0] = nullifier_locked(&f.locked.0.rho(), other);
+    assert!(!satisfied(&st, &w), "a note is spent at its own position");
+    // the cases these were made from pass
+    let (st, w) = claim_case(&f, 50);
+    assert!(satisfied(&st, &w));
     let (st, w) = refund_case(&f, T_REFUND);
     assert!(satisfied(&st, &w));
 }
