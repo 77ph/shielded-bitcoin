@@ -49,6 +49,14 @@ fn mint_spend_reject_reorg_and_persist() {
     assert_eq!(env.proof.len(), PROOF_LEN);
     let bytes = env.to_bytes();
     assert!(idx.check_transfer(&bytes, 1002).unwrap().is_some());
+    // the same nullifier twice in one envelope is refused at step 5,
+    // before the proof is looked at
+    let mut twin = env.clone();
+    twin.body.nullifiers[1] = twin.body.nullifiers[0];
+    assert_eq!(
+        idx.check_transfer(&twin.to_bytes(), 1002),
+        Err(RejectReason::DuplicateNullifier)
+    );
     // a tampered proof is refused at step 6 (before the block, so that
     // step 5 does not fire first)
     let mut tampered = env.clone();
