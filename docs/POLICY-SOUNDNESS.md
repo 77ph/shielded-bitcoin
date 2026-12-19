@@ -206,8 +206,18 @@ The inventory the five properties are checked against.
     directory, and the key set's identifier is compared with the
     metadata file beside them: a check that the directory agrees with
     itself. The deployment does not pin the key set. So a light
-    client's authority is whoever gave it the key directory. A full
+    client's authority is whoever can write its key directory. A full
     replayer is not exposed: it follows blocks, not keys.
+    What this is and is not (the audit session's read of the
+    circuit): the salt is a public input the verifier supplies from
+    its own deployment, not a constant of the key, so a foreign key
+    directory does not make two deployments equal and a proof for
+    another salt fails. The exposure is a key that is not this
+    circuit's, or commitment parameters whose generators the
+    attacker chose, for the same layout of public inputs: either
+    lets its maker prove a false step to that client. If the keys
+    come from the deployment's publisher it is hardening; if a
+    client fetches them from its indexer it is a forgery path.
   **Work items:** W1a the salt checked against the name on load
   (every shipped deployment passes); W1b `setup`'s kind in the
   digest, and the identifier printed by every command that follows a
