@@ -1,10 +1,18 @@
-# The acceptance rule as the attack surface (draft, 19 December 2026)
+# Circuit, replay and setup soundness: what is accepted, and on whose word (draft, 19 December 2026)
 
-A model document. It adds no mechanism; it states one class of failure
-in this project's own terms and maps five properties onto what the
-code and the other documents already say. Unreviewed: the audit
-session reads it next. Where a line below is an open item it says
-**work item**.
+A model document. It adds no mechanism; it inventories every path
+that moves value, says which enforcer constrains it, and lists what
+is open. Unreviewed beyond the audit session's read of the items
+marked so. Where a line below is an open item it says **work item**.
+
+What this is not: a review of a spending policy. The project has no
+configurable rule-set, allow-list or budget that an operator edits;
+value is protected by proofs every full replayer re-verifies and by
+fixed protocol rules. The five properties of §3 come from that other
+kind of review and are used here only as a checklist over the
+acceptance rule; the finding they produced (§3.5) is one of setup
+integrity: which keys and parameters a verifier follows, and who
+chose them.
 
 Scope: the main protocol (`PROFILE.md`, Groth16), its development
 boundary (`BOUNDARY.md`), the swap extension (`SWAP.md`), the fee
@@ -241,12 +249,12 @@ The inventory the five properties are checked against.
 
 | # | Item | Property | State |
 |---|---|---|---|
-| W1a | `const_salt` checked against the name on load | authority | confirmed by the audit session; to build |
+| W1a | `const_salt` checked against the name on load | authority | confirmed by the audit session; written (branch `deployment-salt-check`), under test |
 | W1b | `setup` in the rules digest; the identifier shown by every command | authority | confirmed; to build |
 | W2 | an attempt to exhibit two accepted nullifiers for one note across the base and swap circuits | consistency | argued and tested by the author; not attempted adversarially |
 | W3 | a table from each rule of §2 to the test that rejects its lone violation | completeness | not built |
 | W4 | a ceremony path for the batch circuit | non-vacuity | recorded in `REPLAY-PROOF.md` §4.6 |
-| W5 | the replay chain's key-set identifier pinned in the deployment; parameters not trusted from a file | authority, enforceability | traced: not bound today; to build |
+| W5 | the replay chain's key-set identifier pinned in the deployment; parameters not trusted from a file | authority, enforceability | traced: not bound today; written for Variant A (`replay_keys`, branch `replay-keys-pin`), not yet built or tested |
 | — | P5, P7: the vault key and the invented mint | all | the development boundary's stated limits; no item short of another boundary |
 
 What this document does not claim: that the list of §2 is complete
