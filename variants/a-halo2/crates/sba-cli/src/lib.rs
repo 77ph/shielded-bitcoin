@@ -184,6 +184,9 @@ enum Cmd {
         /// The newest step alone: one step attests the whole history from the genesis.
         #[arg(long)]
         latest: bool,
+        /// Decide with keys the deployment does not pin (`replay_pin`): the key files are then taken on the directory's word.
+        #[arg(long)]
+        unpinned_keys: bool,
         #[arg(long, default_value_t = 2)]
         proofs: usize,
         #[arg(long, default_value_t = 4)]
@@ -1088,6 +1091,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
                 CarrierArg::OpReturn => CarrierMode::OpReturn,
                 CarrierArg::Witness => CarrierMode::Witness,
             },
+            replay_pin: None,
         };
         if let Some(p) = cli.profile.parent() {
             std::fs::create_dir_all(p)?;
@@ -1250,6 +1254,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
         )?,
         Cmd::ReplayDecide {
             latest,
+            unpinned_keys,
             proofs,
             slots,
             empty,
@@ -1265,6 +1270,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
                 k_p,
             },
             latest,
+            unpinned_keys,
         )?,
         Cmd::Scan { name, rescan } => {
             let (idx, _store) = ctx.indexer()?;

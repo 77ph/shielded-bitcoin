@@ -89,6 +89,7 @@ impl World {
                 operator_address: None,
             }),
             carrier: CarrierMode::OpReturn,
+            replay_pin: None,
         };
         World {
             deployment,

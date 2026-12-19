@@ -400,9 +400,13 @@ OP_RETURN carrier of §10 (the default) or the witness carrier of
 belong to the deployment layer (`BOUNDARY.md`, `SWAP.md` §12,
 `REPLAY-PROOF.md` §4.2); `deployments/signet-dev-2.json` is a real example.
 
-`const_salt = SHA-256("sb/v1/const_salt/" ‖ name)` by convention, so
+`const_salt = SHA-256("sb/v1/const_salt/" ‖ name)`, so
 different deployments produce different `h_body` and leaves for the same
-body and cannot be cross-replayed.
+body and cannot be cross-replayed. The implementation refuses a
+deployment file whose salt is not the salt of its name (since 19
+December 2026; a convention before): the salt is the only thing the
+circuit knows of the deployment, and a file may not carry another
+deployment's salt under its own name.
 
 Anchor window (§A.6): `W = 100`, `K_min = 1`; replay in block `H` accepts
 `H − 100 ≤ h_anchor ≤ H − 1`. The anchor depth every wallet of the

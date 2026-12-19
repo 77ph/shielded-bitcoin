@@ -1360,6 +1360,35 @@ impl ChainKeys {
         h.finalize().into()
     }
 
+    /// What a deployment pins of this key set (`replay_pin`): [`Self::id`]
+    /// and the two sets of commitment parameters, as they are written. A
+    /// client that reads keys and parameters from files compares this with
+    /// its deployment, so neither a key that is not this circuit's nor
+    /// generators somebody chose are taken on the directory's word.
+    pub fn pin(&self) -> [u8; 32] {
+        struct Into<'a>(&'a mut Blake2s256);
+        impl std::io::Write for Into<'_> {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                self.0.update(b);
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut h = Blake2s256::new();
+        h.update(b"sba-replay chain keys pin v1");
+        h.update(self.id());
+        self.outer
+            .write(&mut Into(&mut h))
+            .expect("hashing does not fail");
+        h.update(b"/");
+        self.pparams
+            .write(&mut Into(&mut h))
+            .expect("hashing does not fail");
+        h.finalize().into()
+    }
+
     /// The digest of the genesis opening, as the dummy step 0 exposes it:
     /// its `g`, the last of its public values `[s_prev, s_next, D, g]`.
     pub fn genesis_digest(&self) -> Fp {
@@ -2994,6 +3023,24 @@ mod chain_tests {
         assert_eq!(slim.step_q.offsets(), keys.step_q.offsets());
         assert_eq!(slim.n_slots, keys.n_slots);
         assert!(ChainProver::new(&slim).is_err());
+        // the pin a deployment carries: the same for both reads, and another
+        // once two generators of a parameter file change places — the id,
+        // which the directory's own metadata vouches for, does not see that
+        let pin = keys.pin();
+        assert_eq!(slim.pin(), pin);
+        assert_ne!(pin, id);
+        let mut bytes = std::fs::read(dir.join("t_p.params")).unwrap();
+        let (a, b) = (bytes[4..36].to_vec(), bytes[36..68].to_vec());
+        assert_ne!(a, b);
+        bytes[4..36].copy_from_slice(&b);
+        bytes[36..68].copy_from_slice(&a);
+        let exchanged = Params::<vesta::Affine>::read(&mut &bytes[..]).unwrap();
+        let mut slim = slim;
+        let honest = std::mem::replace(&mut slim.pparams, exchanged);
+        assert_eq!(slim.id(), id, "the id does not cover the parameters");
+        assert_ne!(slim.pin(), pin, "the pin does");
+        slim.pparams = honest;
+        assert_eq!(slim.pin(), pin);
         std::fs::remove_dir_all(&dir).unwrap();
         let decider = ChainDecider { keys: &keys };
         let mut prover = ChainProver::resume(&keys, &restored).unwrap();

@@ -14,5 +14,6 @@
     "vault_script_hex": "00143d7b569f7cfaf9d7066714b93fc1f94a05e36282",
     "operator_address": "tsba1f7h606qsqd6ucsxc8h3y5446k7tkhjngy4dphmar6jzw65znn4z8s5pu3ppejqmnf2wrunl7j9v"
   },
-  "carrier": "witness"
+  "carrier": "witness",
+  "replay_pin": "dd93ca4c4c7980bd089ef7242577b1872b4416f07ca3ac6f2ece8efa8d95af5a"
 }

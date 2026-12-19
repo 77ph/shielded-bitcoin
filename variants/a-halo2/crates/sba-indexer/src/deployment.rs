@@ -60,6 +60,11 @@ pub struct Deployment {
     /// carrier by default.
     #[serde(default = "default_carrier")]
     pub carrier: sb_common::carrier::CarrierMode,
+    /// The pin of the replay chain's key set (`sba_replay::ChainKeys::pin`,
+    /// 64 hex digits): what a light client's key files must hash to. It is
+    /// a client's check, not a rule of replay, and is not in the state id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replay_pin: Option<String>,
 }
 
 fn default_carrier() -> sb_common::carrier::CarrierMode {
@@ -181,6 +186,16 @@ impl Deployment {
                 expected: sba_core::PROFILE_VERSION.to_string(),
             });
         }
+        if let Some(pin) = &d.replay_pin
+            && (pin.len() != 64
+                || !pin
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+        {
+            return Err(DeploymentError::Invalid(
+                "replay_pin must be 64 lowercase hex digits".into(),
+            ));
+        }
         if d.transfer_k != K {
             return Err(DeploymentError::KMismatch {
                 found: d.transfer_k,
@@ -252,6 +267,7 @@ mod tests {
             anchor_depth: 3,
             boundary: None,
             carrier: default_carrier(),
+            replay_pin: None,
         };
         let id = d.state_id();
         assert!(id.starts_with("regtest-a@100/") && id.contains('#'));
@@ -310,6 +326,7 @@ mod tests {
             anchor_depth: 3,
             boundary: None,
             carrier: Default::default(),
+            replay_pin: None,
         };
         let json = d.to_json();
         assert!(json.contains("\"family\": \"a-halo2\""));
