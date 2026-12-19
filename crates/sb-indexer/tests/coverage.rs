@@ -194,6 +194,14 @@ fn rejection_classes_and_json_store() {
     idx.sync_with(&chain, Some(&mut store)).unwrap();
 
     let t = zero_transfer(&params, &d, &idx, ACT, &mut rng);
+    // an anchor above the chain has no root: what a relayer's check meets
+    // when an envelope names a height replay has not reached
+    let mut future = t.clone();
+    future.body.h_anchor = ACT + 5000;
+    assert!(matches!(
+        idx.check_transfer(&future.to_bytes(), ACT + 5001),
+        Err(sb_indexer::RejectReason::AnchorUnknown(_))
+    ));
     // duplicate nullifier inside the envelope
     let mut dup = t.clone();
     dup.body.nullifiers[1] = dup.body.nullifiers[0];

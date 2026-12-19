@@ -118,11 +118,9 @@ The inventory the five properties are checked against.
 * **Nothing pays on a memo.** The `"sbx"` OP_RETURN is recorded as
   opaque carrier data and is not part of replay (the earlier withdraw
   that paid on a memo was replaced by the burn on 3 December 2026).
-* **Work item: the inventory against the tests.** The repository has
-  negative tests, property tests and fuzz targets, but no table that
-  names, for each rule of §2, the test in which an input violating
-  only that rule is rejected. Building that table is the exhibit test
-  turned into a checklist; gaps in it are where to look first.
+* **The inventory against the tests** is §5: for each rule, the test
+  in which a violation of that rule alone is refused, and the rules
+  that have none.
 
 ### 3.3 Consistency: no two rules that together loosen
 
@@ -256,10 +254,78 @@ The inventory the five properties are checked against.
 | W1a | `const_salt` checked against the name on load | authority | confirmed by the audit session; done (#21, 19 December 2026) |
 | W1b | `setup` in the rules digest; the identifier shown by every command | authority | confirmed; to build |
 | W2 | an attempt to exhibit two accepted nullifiers for one note across the base and swap circuits | consistency | five hand-made forgeries refused, four of them shown refused by the leaf and nothing else (`one_leaf_has_one_nullifier`, #25, read by the audit session); a search for a forgery that is **not** refused has not been made, and a dummy input's free position and `rseed` are not exercised |
-| W3 | a table from each rule of §2 to the test that rejects its lone violation | completeness | not built |
+| W3 | a table from each rule to the test that rejects its lone violation | completeness | built, §5; three gaps closed with it |
+| W3a | the untraced rows of §5; the mint rule's test for Variant A | completeness | open |
 | W4 | a ceremony path for the batch circuit | non-vacuity | recorded in `REPLAY-PROOF.md` §4.6 |
 | W5 | the replay chain's key-set identifier pinned in the deployment; parameters not trusted from a file | authority, enforceability | traced: not bound today; done for Variant A (`replay_pin`, #22, 19 December 2026); `signet-a-3` carries its pin |
 | — | P5, P7: the vault key and the invented mint | all | the development boundary's stated limits; no item short of another boundary |
+
+## 5. Each rule and the test that refuses its violation (W3)
+
+Built on 19 December 2026 by searching the tests for each rule; "by
+name" means the test was found and not read line by line. A rule
+whose row says **none** has no test in which a violation of that rule
+alone is refused. The table is for the main protocol; Variant A has
+its own copy of replay and its own tests, traced only where noted.
+
+**The transfer circuit (`PROFILE.md` §8.3), `crates/sb-circuit/tests/transfer.rs`.**
+
+| Rule | Refused in | Note |
+|---|---|---|
+| 1, 3: keys from `sk_spend`; the spender owns the input | `every_block_is_enforced` (a foreign `sk_spend`) | |
+| 1: the input's value is the leaf's | same (value + 100, outputs balanced) | fails by membership |
+| 2: membership unless `v = 0` | same (wrong anchor; a non-member with value 1) | the dummy with `v = 0` is shown accepted |
+| 4: the nullifier | same (public nullifier + 1; wrong position) | |
+| 5: output ciphertext matches the note | same (`c0` + 1) | |
+| 6: 64-bit range of `v_burn` | `the_burn_value_is_range_checked` | |
+| 6: 64-bit range of a note's `v` | **none** | a note's value is a `u64` in every native type, so no test can hand the circuit a larger one; the constraint is there (`alloc_bounded(.., 64)`) and is exercised only by honest values |
+| 7: `v_in = v_out + v_burn` | `every_block_is_enforced` (output + 1), `a_burn_balances_inputs_against_outputs_and_the_public_value` | |
+| 8: `N`, `M`, and no free public input | `groth16_prove_verify_and_public_input_binding` (by name) | |
+
+**The swap extension (`SWAP.md` §7), `crates/sb-circuit/tests/swap.rs`.**
+E1–E7 each in `every_block_rejects_its_violation`; a zero-value locked
+input in `a_zero_value_input_must_be_unlocked`; `v_burn = 0` in
+`a_swap_burns_nothing`; one leaf, one nullifier in
+`one_leaf_has_one_nullifier`, where four forgeries are shown refused
+by the leaf and by nothing else (§4, W2).
+
+**Replay (`PROFILE.md` §11), `crates/sb-indexer/tests/`.**
+
+| Rule | Refused in | Note |
+|---|---|---|
+| 1: canonical parse | `replay.rs` (`accept_spend_reject_and_reorg`), `sb-core/tests/props.rs` (a flipped byte), the envelope fuzz targets | |
+| 3: the anchor window | `replay.rs`; `sb-cli/tests/publication_e2e.rs` | |
+| 4: a root for the anchor | `coverage.rs` (`rejection_classes_and_json_store`, an anchor above the chain) | added with this table |
+| 5: nullifiers distinct | `coverage.rs` | |
+| 5: nullifier not zero | `replay.rs` | |
+| 5: nullifier unspent | `replay.rs`, `swap_replay.rs` | |
+| 5: room in the nullifier tree | **none** | `2^32` entries; not reachable in a test without planting state |
+| 6: the proof | `coverage.rs` (a flipped proof byte), `wallet_flow.rs` | |
+| mint: a deployment without a boundary | `wallet_flow.rs` | |
+| mint: one vault output of exactly the value; a valid diversifier | `mint_rules.rs` (no output, two, a split, over, under, another script, an invalid diversifier) | added with this table; before it only "the amount differs" was tested |
+| burn: `v_burn = 0` | `wallet_flow.rs` | |
+| swap: a deployment without the extension | `swap_replay.rs` | |
+| a locked note through the base relation | `sb-circuit/tests/swap.rs` (`a_locked_note_has_no_spend_in_the_base_circuit`) | added with this table: `SWAP.md` §7 listed this break-test and no test of it was found; at the circuit, not through a replayed envelope |
+
+**The boundary and the fee vault (operator's code).**
+
+| Rule | Refused in | Note |
+|---|---|---|
+| a vault spend that is no burn's release is a breach | `wallet_flow.rs` (one breach, 400 unaccounted) | |
+| `sb mint`, `sb payouts` halt on a breach; a partial ledger backs nothing | `light.rs` (`light_replay_equals_full_replay_and_every_check_fires`, by name) | the commands' own halts were **not traced** to a test |
+| fee vault R1 (signature), R2 (deposit), R4 (`max_fee`, credit) | `sb-cli/tests/fee_vault_e2e.rs` | |
+| fee vault R3 (the envelope would be accepted), R5 (ledger written before broadcast) | **not traced** | |
+
+**What the table shows.** Three rules had no lone-violation test and
+have one now (the mint's vault payment in all its forms; an anchor
+with no root; a locked note taken to the base circuit, which a
+document claimed was tested). Two have none and are stated: the range of a note's
+value, which native types cannot violate, and a full nullifier tree.
+Three rows are untraced rather than known to be empty. Variant A's
+replay asserts the parse, both anchor rules, a spent nullifier, the
+proof and the zero burn (`sba-indexer/tests/replay.rs`); its mint
+rule and duplicate nullifiers were not traced. **Work item** W3a: trace the untraced rows and give
+Variant A the mint rule's test.
 
 What this document does not claim: that the list of §2 is complete
 because it is written down, or that any line marked as holding has

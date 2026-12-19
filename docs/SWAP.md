@@ -203,8 +203,10 @@ conservation is the same constraint over the same values; the nullifier
 set is shared. The slot cannot carry value: `h_aux` is not an input to
 `m_0`, the ciphertext or the value sum, and an output's `h_aux` is chosen
 by its creator and fixed by replay at creation. Break-tests the
-implementation carries: a locked note spent through a base envelope
-(leaf mismatch → `ProofInvalid`); a locked input with a base nullifier
+implementation carries: a locked note taken to the base circuit
+(leaf mismatch: `a_locked_note_has_no_spend_in_the_base_circuit`, at the
+circuit, added 19 December 2026 — this list named the case before a test
+of it existed); a locked input with a base nullifier
 (E7); a claim with a wrong `s` (E5); a refund with an anchor below
 `t_refund` (E6); a refund with a key other than `pk_refund` (E6); a plain
 input claiming to be locked (E4, `h_aux = 0` cannot open); output value
