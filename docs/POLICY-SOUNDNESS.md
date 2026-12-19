@@ -1,0 +1,222 @@
+# The acceptance rule as the attack surface (draft, 19 December 2026)
+
+A model document. It adds no mechanism; it states one class of failure
+in this project's own terms and maps five properties onto what the
+code and the other documents already say. Unreviewed: the audit
+session reads it next. Where a line below is an open item it says
+**work item**.
+
+Scope: the main protocol (`PROFILE.md`, Groth16), its development
+boundary (`BOUNDARY.md`), the swap extension (`SWAP.md`), the fee
+vault scaffold (`FEE-VAULT.md`), the replay proofs
+(`REPLAY-PROOF.md`, `REPLAY-PROOF-A.md`) and Variant A where it
+differs. The experiments of `POST-QUANTUM.md` are not product code and
+are outside.
+
+## 1. The class
+
+Value here is protected by a rule and by nothing else. No key holds
+the pool; no hardware attests anything (the project has no enclave,
+by an invariant of its own). A note is worth what it is worth because
+every replayer applies the same **acceptance rule** to the same
+blocks: an envelope either changes the state or is rejected and
+logged.
+
+So the class is:
+
+> **An accepting input that should not accept.** An envelope, a
+> deployment file or a release request that satisfies the rule as
+> written and yet creates value in the pool, or releases value from
+> it, that the rule's author did not mean to allow.
+
+It differs from a broken proof system or a stolen key. The proof
+verifies, the signature is good, the code does what the rule says;
+the rule is what is wrong. The test for every line below is the
+audit's: *state the rule, then exhibit the input that satisfies it and
+mints or releases what it should not.*
+
+**Who enforces what.** Four enforcers, of unequal strength:
+
+| Enforcer | Where it runs | What it can be lied to about |
+|---|---|---|
+| The circuit (a statement over public inputs) | in whoever proves; checked by every verifier | nothing, given the setup (§2.1) |
+| Replay (the acceptance order, `PROFILE.md` §11) | every full replayer, from blocks | nothing it reads from a block |
+| A replay proof's client | a light client | which envelopes exist (§2.2) |
+| The operator's code (vault payouts, fee vault) | one host, one key | everything: the key signs what it is given |
+
+## 2. Every path that moves value
+
+The inventory the five properties are checked against.
+
+| # | Path | Direction | Constrained by |
+|---|---|---|---|
+| P1 | mint, kind `0x02` | into the pool | replay: exactly one output paying exactly `v` to the vault script; no proof |
+| P2 | transfer, kind `0x01` | none (conserving) | circuit blocks 1–8; replay steps 1–7 |
+| P3 | swap, kind `0x03` | none (conserving) | the extension circuit under its own key; replay as P2 |
+| P4 | burn, kind `0x04` | out of the pool | the transfer circuit with `v_burn` public; replay rejects `v_burn = 0` |
+| P5 | payout from the vault | Bitcoin leaves the vault | the operator's code and one key |
+| P6 | fee vault: draw, reclaim | credit to miner fee, credit back to a note | the operator's code, rules R1–R5 and R-R |
+| P7 | a mint as a proof client sees it | into the pool, in the client's view | the indexer's word |
+
+## 3. The five properties
+
+### 3.1 Non-vacuity: no rule that in effect allows any spend
+
+* **The transfer statement is not vacuous in itself.** Value
+  conservation is one equation over range-checked values (blocks
+  6–7); `v_burn` is range-checked for the stated reason that without
+  it a value near the modulus creates notes from nothing. A dummy
+  input skips the Merkle check only when its value is zero, so it adds
+  nothing to the left side. No public input is left unconstrained
+  (block 8).
+* **Every Groth16 deployment so far is vacuous by its setup, and says
+  so.** `signet-dev-*` use an insecure setup from a published seed:
+  whoever reads the seed proves any statement, so P2–P4 accept
+  anything, and an accepted forged burn is a burn the operator's code
+  pays (P5). Every tool prints it. A real rule needs a ceremony
+  (`CEREMONY.md`: the tooling exists and has had no outside review) or
+  Variant A, which has no setup.
+* **The batch circuit of the main protocol's replay proof has no
+  ceremony path** and runs on an insecure setup in every deployment
+  (`REPLAY-PROOF.md` §4.6). Towards a proof client that proof is
+  vacuous today. **Work item**, already recorded there.
+* **P7 is vacuous by construction.** A mint carries no proof and is
+  valid by a fact of the Bitcoin layer; a client holding headers
+  cannot check it, so an indexer can invent one
+  (`REPLAY-PROOF.md` §3). Inherent to a light client of this
+  boundary, not fixable short of a boundary a proof can cover.
+* **P5 is not a rule at all.** The vault is one key. `sb payouts`
+  applies gates, but the key signs whatever it is handed
+  (`BOUNDARY.md`: "never hold real value").
+* **Absent sections reject.** A deployment without `boundary` rejects
+  every mint; without `swap`, every kind `0x03`. Unknown kinds are
+  rejected and logged.
+
+### 3.2 Completeness: every value-releasing path is constrained
+
+* P1–P4 are constrained for a full replayer, as the table says. P1's
+  constraint is replay's reading of the carrier transaction, which is
+  why a light source marks the vault ledger **partial**, and a partial
+  ledger backs nothing and refuses to mint.
+* **P5 is detected, not prevented.** A full replay keeps the vault
+  ledger: every spend of a vault coin is classified against the burns
+  owed, an output that is no burn's release is a **breach**, and a
+  breach halts `sb mint` and `sb payouts` until the block that carries
+  it is gone. The backing rule `U ≥ S` is checked, not trusted. None
+  of that stops the key.
+* **P6 has one stated lever.** The fee vault's operator can spend
+  below its credit with `--force` (`FEE-VAULT.md` §6, I2), loud and
+  confirmed; a client's exposure is its unspent credit.
+* **Nothing pays on a memo.** The `"sbx"` OP_RETURN is recorded as
+  opaque carrier data and is not part of replay (the earlier withdraw
+  that paid on a memo was replaced by the burn on 3 December 2026).
+* **Work item: the inventory against the tests.** The repository has
+  negative tests, property tests and fuzz targets, but no table that
+  names, for each rule of §2, the test in which an input violating
+  only that rule is rejected. Building that table is the exhibit test
+  turned into a checklist; gaps in it are where to look first.
+
+### 3.3 Consistency: no two rules that together loosen
+
+* **One statement, three kinds.** Replay derives `v_burn` from the
+  kind and body it parsed (`0` for a transfer or a swap, the body's
+  value for a burn), never from the prover, and `h_body` covers the
+  kind: an envelope cannot be proved as one kind and accepted as
+  another.
+* **Two verifying keys over one tree and one nullifier set.** This is
+  the place where two rules meet. The argument (`SWAP.md` §3): a
+  locked note's leaf carries `h_aux ≠ 0`, the base circuit hashes
+  leaves with `h_aux = 0`, so only the extension spends a locked note;
+  and its nullifier is keyless, so one locked note has one nullifier
+  whichever branch spends it. **Work item for the audit's test:** try
+  to exhibit a note with two distinct accepted nullifiers across the
+  two circuits (a plain note spent through both, or a locked note
+  through claim and refund). The project's own review
+  (`REVIEW-SWAP.md`) did not find one; it has not been attempted as a
+  stated goal by someone other than the author.
+* **Two carriers, one deployment.** A deployment selects OP_RETURN or
+  the witness carrier; under one, the other's data is ignored. An
+  envelope cannot be accepted once through each.
+* **Two deployments.** `const_salt` enters `h_body` and every leaf, so
+  an envelope of one deployment does not replay in another. But the
+  salt is `SHA-256` of the name **by convention**; see §3.5.
+* **Payout and reorganisation.** A payout is recorded under the
+  carrier's txid and the burn's `h_body`, so the same burn republished
+  under another carrier is not paid twice.
+* **Funding and minting.** Every output on the vault script counts as
+  funding, whatever carried it, and only a mint adds to supply: the
+  two rules together can over-back the pool, never under-back it.
+
+### 3.4 Enforceability: checked where the input cannot be forged, and closed on failure
+
+* **The statement is a function of the published envelope.** `h_body`,
+  `r_anchor`, `v_burn` and `const_salt` are computed by replay; the
+  prover supplies only the proof. Rejection never mutates state.
+* **The verifying key is pinned.** `transfer_vk_sha256` (and
+  `swap.vk_sha256`) are checked on every load; a key file that does
+  not hash to the pin stops the tool.
+* **What needs full blocks fails closed without them.** A partial
+  ledger backs nothing; a proof client does not mint.
+* **A Variant A client's obligation.** Its one-step check is against
+  the deployment's genesis digest and both keys
+  (`REPLAY-PROOF-A.md`). A client that takes the digest from the
+  prover checks nothing; the digest is an input the client must hold
+  from the deployment, not from the proof.
+* **P5 and P6 are not enforceable against their operator.** They are
+  enforced on the operator's host by the operator's code:
+  write-before-broadcast, one run at a time, the halts. They bind an
+  honest operator against mistakes and crashes, and bind nobody else.
+  The documents say what would replace each (a covenant or a PIPE
+  lock), and `REMAINING.md` §3 why it cannot be built on this stack
+  today.
+
+### 3.5 Authority: who can change the rule, and can they do it silently
+
+* **The rule's text.** `PROFILE.md` is versioned; a deployment names
+  its version and an implementation refuses any other. A change of
+  circuit changes the key and so the pin.
+* **A deployment's parameters.** A deployment is an unsigned JSON
+  file. It is loaded and validated field by field (profile version,
+  the vault script's form, the pins), and nothing more: on a search of
+  the loader I found **no digest over the whole file**, no check that
+  `const_salt` is the hash of `name`, and no place where a tool shows
+  the user which vault script and which setup it is about to follow.
+  Two files with one name and salt but different vault scripts, or one
+  with a ceremony key and one with an insecure seed, are two different
+  rules that produce the same `h_body` for the same body. Whoever
+  hands a user the file chooses the rule. It is not silent for long
+  (another key rejects every honest proof; another vault script
+  rejects every honest mint and the roots diverge), but nothing names
+  the difference. **Work item:** a deployment identifier that is a
+  hash of every field, printed by every tool, stored with replayed
+  state and, for Variant A, folded into the genesis digest; and
+  `const_salt` checked against it. I have not yet confirmed in the
+  code what the genesis digest covers beyond the opening state and
+  its height.
+* **The setup.** A ceremony's rule is one honest participant per
+  phase; the coordinator is not trusted. An insecure seed hands the
+  authority to every reader of the file.
+* **The operator.** Holds the vault key and the fee vault's wallet;
+  publishes its fee rate and margin. It cannot change what replay
+  accepts. What it does with the key is visible to full replayers as
+  a breach and to nobody else.
+* **The indexer of a proof client.** Chooses batch boundaries and the
+  list of envelopes; can omit, and can invent a mint (§3.1).
+* **The repository.** A release is a signed tag and a crates.io
+  publication bound to this repository and workflow; a change of the
+  rule there is a public commit.
+
+## 4. Work items, in one place
+
+| # | Item | Property | State |
+|---|---|---|---|
+| W1 | a deployment identifier over every field; `const_salt` bound to it; shown and stored | authority | not built; the finding of §3.5 to be confirmed by a second reader |
+| W2 | an attempt to exhibit two accepted nullifiers for one note across the base and swap circuits | consistency | argued and tested by the author; not attempted adversarially |
+| W3 | a table from each rule of §2 to the test that rejects its lone violation | completeness | not built |
+| W4 | a ceremony path for the batch circuit | non-vacuity | recorded in `REPLAY-PROOF.md` §4.6 |
+| W5 | what a Variant A genesis digest covers of the deployment | authority, enforceability | to be read in the code |
+| — | P5, P7: the vault key and the invented mint | all | the development boundary's stated limits; no item short of another boundary |
+
+What this document does not claim: that the list of §2 is complete
+because it is written down, or that any line marked as holding has
+been checked by anyone but the author and the project's own reviews.
