@@ -255,7 +255,7 @@ The inventory the five properties are checked against.
 |---|---|---|---|
 | W1a | `const_salt` checked against the name on load | authority | confirmed by the audit session; done (#21, 19 December 2026) |
 | W1b | `setup` in the rules digest; the identifier shown by every command | authority | confirmed; to build |
-| W2 | an attempt to exhibit two accepted nullifiers for one note across the base and swap circuits | consistency | argued and tested by the author; not attempted adversarially |
+| W2 | an attempt to exhibit two accepted nullifiers for one note across the base and swap circuits | consistency | five hand-made forgeries refused, four of them shown refused by the leaf and nothing else (`one_leaf_has_one_nullifier`, #25, read by the audit session); a search for a forgery that is **not** refused has not been made, and a dummy input's free position and `rseed` are not exercised |
 | W3 | a table from each rule of §2 to the test that rejects its lone violation | completeness | not built |
 | W4 | a ceremony path for the batch circuit | non-vacuity | recorded in `REPLAY-PROOF.md` §4.6 |
 | W5 | the replay chain's key-set identifier pinned in the deployment; parameters not trusted from a file | authority, enforceability | traced: not bound today; done for Variant A (`replay_pin`, #22, 19 December 2026); `signet-a-3` carries its pin |

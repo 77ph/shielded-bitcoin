@@ -36,6 +36,7 @@ version keeps that version's section numbering, which the documents here cite as
 - [`FEE-VAULT.md`](FEE-VAULT.md): the fee-unlock vault (§20.5) as a development scaffold.
 - [`CEREMONY.md`](CEREMONY.md): the multi-party parameter ceremony and its drills.
 - [`REMAINING.md`](REMAINING.md): the §22 items that could not be implemented, closed with numbers.
+- [`ACCEPTANCE-SOUNDNESS.md`](ACCEPTANCE-SOUNDNESS.md): every path that moves value, the enforcer that constrains it, and what is open.
 - [`POST-QUANTUM.md`](POST-QUANTUM.md): the post-quantum study.
 
 ## Variant A: no trusted setup
