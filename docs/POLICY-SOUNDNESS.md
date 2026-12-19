@@ -176,23 +176,44 @@ The inventory the five properties are checked against.
   its version and an implementation refuses any other. A change of
   circuit changes the key and so the pin.
 * **A deployment's parameters.** A deployment is an unsigned JSON
-  file. It is loaded and validated field by field (profile version,
-  the vault script's form, the pins), and nothing more: on a search of
-  the loader I found **no digest over the whole file**, no check that
-  `const_salt` is the hash of `name`, and no place where a tool shows
-  the user which vault script and which setup it is about to follow.
-  Two files with one name and salt but different vault scripts, or one
-  with a ceremony key and one with an insecure seed, are two different
-  rules that produce the same `h_body` for the same body. Whoever
-  hands a user the file chooses the rule. It is not silent for long
-  (another key rejects every honest proof; another vault script
-  rejects every honest mint and the roots diverge), but nothing names
-  the difference. **Work item:** a deployment identifier that is a
-  hash of every field, printed by every tool, stored with replayed
-  state and, for Variant A, folded into the genesis digest; and
-  `const_salt` checked against it. I have not yet confirmed in the
-  code what the genesis digest covers beyond the opening state and
-  its height.
+  file, parsed and validated field by field. Read in the code
+  (`crates/sb-indexer/src/deployment.rs` and Variant A's copy), and
+  read again by the audit session:
+  * *What is bound.* A replayed state carries `state_id`: the name,
+    the activation height, the salt and a digest of the rule
+    parameters (profile, network, carrier, the verifying keys' pins,
+    `W`, `K_min`, the boundary, and for the main protocol the swap and
+    batch sections). A state built under one vault script is not
+    resumed under another.
+  * *What is not.* The digest omits `setup`, so a ceremony key and an
+    insecure seed that pin the same hash are one rule to it (they are
+    one verifying key, so one rule for a verifier; the difference is
+    who can prove, which is the whole difference). `const_salt` is the
+    hash of the name by convention only: the derivation exists and the
+    loader never calls it. And the **circuit's** identity is the salt
+    alone: two deployments that share a salt and differ in the vault
+    script are the same to the circuit and the leaves, though their
+    `state_id`s differ. No tool shows a user the identifier of the
+    file it was handed before following it.
+  * *A Variant A light client* (traced for W5). The genesis digest is
+    the hash of the opening before the first block: empty trees and
+    the activation height. The client computes it itself, from its
+    own deployment file; it binds the height and nothing else of the
+    deployment. The step circuits' shapes are rebuilt from the
+    client's deployment (activation, `W`, `K_min`, salt, the transfer
+    key by its pinned identifier), but the two verifying keys and the
+    commitment parameters are **read from files** in the client's
+    directory, and the key set's identifier is compared with the
+    metadata file beside them: a check that the directory agrees with
+    itself. The deployment does not pin the key set. So a light
+    client's authority is whoever gave it the key directory. A full
+    replayer is not exposed: it follows blocks, not keys.
+  **Work items:** W1a the salt checked against the name on load
+  (every shipped deployment passes); W1b `setup`'s kind in the
+  digest, and the identifier printed by every command that follows a
+  deployment; W5 the replay chain's key-set identifier pinned in the
+  deployment and checked on read, and the commitment parameters
+  regenerated or compared, never taken from a file on its word.
 * **The setup.** A ceremony's rule is one honest participant per
   phase; the coordinator is not trusted. An insecure seed hands the
   authority to every reader of the file.
@@ -210,11 +231,12 @@ The inventory the five properties are checked against.
 
 | # | Item | Property | State |
 |---|---|---|---|
-| W1 | a deployment identifier over every field; `const_salt` bound to it; shown and stored | authority | not built; the finding of §3.5 to be confirmed by a second reader |
+| W1a | `const_salt` checked against the name on load | authority | confirmed by the audit session; to build |
+| W1b | `setup` in the rules digest; the identifier shown by every command | authority | confirmed; to build |
 | W2 | an attempt to exhibit two accepted nullifiers for one note across the base and swap circuits | consistency | argued and tested by the author; not attempted adversarially |
 | W3 | a table from each rule of §2 to the test that rejects its lone violation | completeness | not built |
 | W4 | a ceremony path for the batch circuit | non-vacuity | recorded in `REPLAY-PROOF.md` §4.6 |
-| W5 | what a Variant A genesis digest covers of the deployment | authority, enforceability | to be read in the code |
+| W5 | the replay chain's key-set identifier pinned in the deployment; parameters not trusted from a file | authority, enforceability | traced: not bound today; to build |
 | — | P5, P7: the vault key and the invented mint | all | the development boundary's stated limits; no item short of another boundary |
 
 What this document does not claim: that the list of §2 is complete
