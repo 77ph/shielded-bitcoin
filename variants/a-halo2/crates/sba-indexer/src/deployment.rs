@@ -82,6 +82,12 @@ pub enum DeploymentError {
     FamilyMismatch { found: String, expected: String },
     #[error("profile: {0}")]
     Invalid(String),
+    #[error("const_salt {found} is not the salt of the name {name:?} ({expected})")]
+    SaltMismatch {
+        name: String,
+        found: String,
+        expected: String,
+    },
     #[error("deployment names k = {found}, this circuit has k = {expected}")]
     KMismatch { found: u32, expected: u32 },
 }
@@ -152,6 +158,17 @@ impl Deployment {
 
     pub fn from_json(json: &str) -> Result<Self, DeploymentError> {
         let d: Deployment = serde_json::from_str(json)?;
+        // The salt is the circuit's only notion of which deployment this is
+        // (leaves, `h_body`, a public input): a file may not carry another
+        // deployment's salt under its own name.
+        let expected = Self::derive_const_salt(&d.name);
+        if d.const_salt != expected {
+            return Err(DeploymentError::SaltMismatch {
+                name: d.name,
+                found: hex::encode(d.const_salt),
+                expected: hex::encode(expected),
+            });
+        }
         if d.family != sba_core::FAMILY {
             return Err(DeploymentError::FamilyMismatch {
                 found: d.family,
@@ -238,6 +255,19 @@ mod tests {
         };
         let id = d.state_id();
         assert!(id.starts_with("regtest-a@100/") && id.contains('#'));
+        assert_eq!(Deployment::from_json(&serde_json::to_string(&d).unwrap()).unwrap(), d);
+        let mut stolen = d.clone();
+        stolen.const_salt = Deployment::derive_const_salt("signet-a-3");
+        assert!(matches!(
+            Deployment::from_json(&serde_json::to_string(&stolen).unwrap()),
+            Err(DeploymentError::SaltMismatch { .. })
+        ));
+        let mut renamed = d.clone();
+        renamed.name = "regtest-a-2".into();
+        assert!(matches!(
+            Deployment::from_json(&serde_json::to_string(&renamed).unwrap()),
+            Err(DeploymentError::SaltMismatch { .. })
+        ));
         let mut c = d.clone();
         c.carrier = sb_common::carrier::CarrierMode::OpReturn;
         assert_ne!(c.state_id(), id, "the carrier is a rule");
