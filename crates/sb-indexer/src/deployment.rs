@@ -122,6 +122,12 @@ pub enum DeploymentError {
     KeyPath(String),
     #[error("profile: {0}")]
     Invalid(String),
+    #[error("const_salt {found} is not the salt of the name {name:?} ({expected})")]
+    SaltMismatch {
+        name: String,
+        found: String,
+        expected: String,
+    },
 }
 
 /// `serde_json::to_string` behind a trait object, for the rules digest.
@@ -190,6 +196,17 @@ impl Deployment {
 
     pub fn from_json(json: &str) -> Result<Self, DeploymentError> {
         let d: Deployment = serde_json::from_str(json)?;
+        // The salt is the circuit's only notion of which deployment this is
+        // (leaves, `h_body`, a public input): a file may not carry another
+        // deployment's salt under its own name.
+        let expected = Self::derive_const_salt(&d.name);
+        if d.const_salt != expected {
+            return Err(DeploymentError::SaltMismatch {
+                name: d.name,
+                found: hex::encode(d.const_salt),
+                expected: hex::encode(expected),
+            });
+        }
         if d.profile != sb_core::PROFILE_VERSION {
             return Err(DeploymentError::ProfileMismatch {
                 found: d.profile,
@@ -412,6 +429,19 @@ mod tests {
         let json = d.to_json();
         assert!(json.contains("\"insecure-seed\""));
         assert_eq!(Deployment::from_json(&json).unwrap(), d);
+        // another deployment's salt under this name, and this salt under another name
+        let mut stolen = d.clone();
+        stolen.const_salt = Deployment::derive_const_salt("signet-dev-3");
+        assert!(matches!(
+            Deployment::from_json(&stolen.to_json()),
+            Err(DeploymentError::SaltMismatch { .. })
+        ));
+        let mut renamed = d.clone();
+        renamed.name = "regtest-dev-2".into();
+        assert!(matches!(
+            Deployment::from_json(&renamed.to_json()),
+            Err(DeploymentError::SaltMismatch { .. })
+        ));
         let other = json.replace(
             &format!("\"profile\": \"{}\"", sb_core::PROFILE_VERSION),
             "\"profile\": \"0.0\"",
