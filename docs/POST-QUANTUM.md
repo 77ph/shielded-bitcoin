@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.41)
+# The post-quantum thread: a study before any code (draft v2.43)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -3163,9 +3163,10 @@ then let its script spend, so both forms are checked here against
 an implementation. No vector in the drafts covers the five-byte
 form.
 
-**Still not shown.** A public test network with these rules (none
-exists); the stateful path past its first signature on a
-node; P-521 or the larger curves of the same post's second tier; the
+**Still not shown.** When this was written no public test network
+with these rules existed and the stateful path had not gone past its
+first signature; both are in §5.1i since 22 December 2026. What
+remains: P-521 or the larger curves of the same post's second tier; the
 other draft (CHECKSIGMUX), which has no implementation.
 
 ### 5.1g The whole stack on one node: a batch of hash-only transfers in a SHRINCS-signed reveal (v2.3) [measured]
@@ -3531,6 +3532,76 @@ pool that is not post-quantum sound, agrees with §4's answer: if this
 project's proof system changes at all, the change worth making is a
 post-quantum one.
 
+### 5.1i The reveal on a public network with the drafted rules (v2.43) [measured, through the network's explorer]
+
+Row 12 of §6.1. SHRINCSnet (`shrincsnet.com`) is a custom signet,
+public since December 2026, whose nodes run P2MR with
+`OP_CHECKSHRINCS` in tapscript leaves from height 1850 — the rules of
+the branch §5.1f built — beside the Delving design's leaf versions.
+On 22 December 2026 `experiments/shrincs-reveal/shrincsnet.py` put
+the witness carrier's reveal on it, with no node of this project:
+coins from the network's faucet, transactions through its explorer's
+REST API, and what was mined read back from there.
+
+**The run.** One SHRINCS key, an unbalanced tree of depth 8, signs a
+chain in which each reveal spends the output the one before it made.
+Every output is a two-leaf P2MR output; the leaf spent is the key,
+`OP_CHECKSHRINCS` and the envelope in 520-byte pushes; the sibling is
+the key with no envelope, so the control block is 33 bytes.
+
+| Reveal | Signature | Script | Virtual size | Height |
+|---|---|---|---|---|
+| the variant A envelope (4 924 bytes), counter 0 | 548 | 5 006 | 1 537 vB | 8038 |
+| a 700-byte envelope, counter 1 | 564 | 758 | 436 vB | 8039 |
+| a 100-byte envelope, counter 2 | 580 | 155 | 288 vB | 8040 |
+| a 700-byte envelope, stateless | 5 777 | 758 | 1 739 vB | 8042 |
+
+Each was relayed at 2 sat/vB and mined in the next block or the one
+after. For each, the explorer's weight equals this project's own
+model of it, the envelope read back from the mined witness is the
+envelope sent, and the signature is the one made. The first reveal,
+`672f71afa16aa0fdf00fc598852e084765f5709649117cc0722acdbe776fc587`,
+carries the same envelope the project mined on public signet under a
+BIP 340 key on 1 November 2026; the last is
+`ba55f305a997efc7ccbd99a9681132af92c84b0030cb2aca7c0b0c1385f4d7ff`.
+The whole output is in `data/shrincsnet-run1.json`.
+
+**The stateful path past its first signature.** Counters 0, 1 and 2
+of one key, 16 bytes more each, as §5.1e computed. The script binds a
+counter to the one message it signs in a state file before the
+signature is made, and refuses a counter recorded for another
+message; a rerun resumes from the file. This is the experiment's
+discipline and not a wallet's: the file is the only state.
+
+**A one-leaf tree.** The first reveal also made an output whose root
+is one leaf's hash. The network's notes call one-leaf trees
+non-standard; its nodes relayed and mined the spend all the same
+(counter 3, a one-byte control block, 262 vB, height 8043,
+`b699544dd1601ba00c97cceabd986e3a3693305fc351a8b4a81b3acf50016065`).
+The notes' sentence may be about the other leaf versions; this run
+shows only what happened to a `0xc0` leaf.
+
+**What it is not.**
+
+* No node of this project validated anything. What is shown is what
+  that network's nodes relayed and mined, as its explorer reports it.
+* One negative only: the first reveal with a bit of its signature
+  flipped was refused by the broadcast endpoint with the node's code
+  −26 and no reason text, so this run cannot say whether policy or
+  the script check refused it. The four tampered signatures that a
+  block refuses are §5.1f's, on a node built here. No second negative
+  was made on purpose: another signature under the same counter over
+  another message would have published a one-time key twice.
+* The commit is the faucet's transaction, not this project's, so the
+  reveal's key is not bound to the commit as §5.1e has it.
+* The second and fourth outputs are one address (the same key over
+  the same envelope).
+* The key comes from a secret written in the script. Whoever reads
+  the repository can spend what the run left (961 920 sat of test
+  coins at the last address).
+* The network says of itself that its consensus code is unreviewed
+  and that its rules will change with the drafts.
+
 ## 6. Recommendation of the study
 
 1. **A: no**, unless the owner wants the ceremony-free property or a
@@ -3617,7 +3688,7 @@ version of the study that moves a row says so in the changelog.
 | 14 | Is "zero knowledge only in the inner proof" sound as a composition? | written out: a post-processing argument that holds in an oracle model where proofs can speak about the oracle, and by the usual instantiation heuristic outside it; the transfer proof's own zero knowledge is the library's claim | §4.0f |
 | 15 | The hash-only transfer relation: review, note encryption, addresses | an experiment's relation, unreviewed; note delivery and addresses added to it in §4.1b, also unreviewed | §4.0a, §4.1b |
 | 16 | The same batch in a maintained system (Plonky3 recursion) and at a stated full soundness | first measurement: Plonky3's recursion library builds and aggregates; its last proof is 1.3 × Plonky2's in bytes and far heavier to make; **the transfer relation is ported**, hidden and verified in a layer, and damaged proofs are refused without a panic; **a batch of eight with its statements bound is 222 KB in 286 s** (Plonky2: 130 KB, about 105 s); **the root alone at a blow-up of 64–256 is 170–153 KB** for a last level of 4–14 minutes, so the blow-up does not close the gap; **folded by 8 the root is 164–145.5 KB**, about 29 KB of it the statement's width, which a hash of the statements at every node removes: **119.1 KB in about 290 s, 106.7 KB in about 590 s, under Plonky2's 130 KB in bytes and 2.8–5.6 × over it in time**, by a local patch to the library that nobody has reviewed; **with the aggregator's key bound, 121–125 KB for 8 to 32 transfers: the same object as Plonky2's 130 KB envelope**; **the step is built as a leaf of the library's state-transition tree** (no cyclic recursion there): 214 KB and about a minute for a batch of eight at a blow-up of 16, two steps merged into one proof; **with mints, burns, the log and its sums, a chain of three steps from an empty state merges left to right into one proof of 224 KB** (28 s a step, 42 s a merge for a batch of eight); **a cycle built by leaving the left child's key on wires (a local patch): one verifier key for any length from the second node on, 232 KB and about 90 s a step**; the patch and the argument are unreviewed | §4.0g–§4.0m |
-| 12 | A test network of Bitcoin's own with the output type | no public one; a regtest of a Core branch is run here | §5.1f |
+| 12 | A test network of Bitcoin's own with the output type | a public one exists since December 2026 (SHRINCSnet, a custom signet) and **the reveal was mined on it** on 22 December 2026: four spends by one key, counters 0–2 and stateless, read back through its explorer; no node of ours on it. A regtest of a Core branch is run here as before | §5.1f, §5.1i |
 
 ## 7. Sources
 
@@ -3704,6 +3775,8 @@ Machine's copy, arXiv directly):
   readme and its `recursive_aggregation` example, built and run 12
   December 2026.
 * Plonky2 1.1.0 (crates.io), as built in `experiments/plonky2-zk-shrink`.
+* SHRINCSnet, `https://shrincsnet.com/`, read 22 December 2026 (a
+  custom signet; activation heights as its front page states them).
 * `bitcoin-hashcover/bips` at `4419bc3` (`bip-checkshrincs.md`);
   `bitcoin-hashcover/bitcoin` at `81b42da`; Delving Bitcoin topics
   3559 and 3567, read 11–12 December 2026; topic 3583 ("Deriving
@@ -3711,6 +3784,14 @@ Machine's copy, arXiv directly):
 
 ## 8. Changelog
 
+* **v2.43** (22 December 2026) — §5.1i: the reveal mined on that
+  network. One key, counters 0–2 and a stateless signature, the
+  variant A envelope among them; sizes as modelled; a one-leaf tree's
+  spend relayed too. Through the network's explorer, with no node of
+  ours.
+* **v2.42** (22 December 2026) — a correction: §5.1f and §6.1 row 12
+  said no public test network with these rules exists. One does
+  (SHRINCSnet, `shrincsnet.com`, read 22 December 2026).
 * **v2.41** (19 December 2026) — §5.1h: BIP 363's text moved to
   `19e3902`; sizes unchanged, the 32-bit index padded to eight
   bytes; the old and the new reference give the same keys and

@@ -110,3 +110,24 @@ the keys and the signature bytes are the same and whether each
 version verifies the other's signatures. Run on 19 December 2026 for
 `shrincs-bip` at `9a04e76` against BIP 363's pull request at
 `19e3902`: all the same (`docs/POST-QUANTUM.md` §5.1h, v2.41).
+
+## On a public network
+
+`shrincsnet.py` puts the reveal on SHRINCSnet, a public custom signet
+with these rules (`docs/POST-QUANTUM.md` §5.1i). No node is needed:
+the network's faucet funds the first output and its explorer's API
+takes the transactions and gives back what was mined.
+
+```sh
+python3 -I shrincsnet.py /path/to/shrincs-bip state.json --self-check   # sizes by counter, on a throwaway key
+python3 -I shrincsnet.py /path/to/shrincs-bip state.json                # about ten minutes, most of it waiting for blocks
+```
+
+One key signs four reveals in a chain (counters 0, 1, 2, then
+stateless) and the spend of a one-leaf output (counter 3). **Keep the
+state file**: it records which message each counter signed, before
+the signature is made, and the script refuses a counter recorded for
+another message. A second run with a new state file would sign other
+messages under the same counters of the same key; change the run
+label in the script first. The output of the run of 22 December 2026
+is `data/shrincsnet-run1.json`.

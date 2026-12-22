@@ -1,0 +1,103 @@
+{
+ "network": "SHRINCSnet (custom signet), through https://mempool.shrincsnet.com/api",
+ "key_bytes": 48,
+ "addresses": [
+  "tb1zuvyczfqyw8vj0lpwpte9mhl4jp6ch728qknm0fgaphjg02y4v5xscsnead",
+  "tb1zz9kq0w6wrghv06vzdlxw476hs6zv8eg0k8qg38dqwhq6qtaa9zyqk67kg0",
+  "tb1zl7ut4z0cq3njdatpcqg3pneyd7dzu3q2ztulvehtuv0sm6l3lpgqlunu7q",
+  "tb1zz9kq0w6wrghv06vzdlxw476hs6zv8eg0k8qg38dqwhq6qtaa9zyqk67kg0",
+  "tb1z9cqr52d6aa5calg377x2cfue8dn5uewx94rt4kxlnyju2yathayqf8f4a3"
+ ],
+ "tip_at_start": 8036,
+ "feerate_sat_vb": 2,
+ "funding_txid": "ced319532c7d53efcd88b3f527678280c28ab3c7bacba8ec2b6f879358d9f1e5",
+ "funding_output_type": "v2_p2mr",
+ "cases": [
+  {
+   "case": "variant A envelope, stateful, counter 0",
+   "txid": "672f71afa16aa0fdf00fc598852e084765f5709649117cc0722acdbe776fc587",
+   "signature_bytes": 548,
+   "script_bytes": 5006,
+   "envelope_bytes": 4924,
+   "control_block_bytes": 33,
+   "fee_sat": 3094,
+   "model_vsize": 1537,
+   "block_height": 8038,
+   "weight": 6145,
+   "vsize": 1537,
+   "spent_output_type": "v2_p2mr",
+   "envelope_read_back": true,
+   "signature_read_back": true
+  },
+  {
+   "case": "700-byte envelope, stateful, counter 1",
+   "txid": "1f382204e6743960eacd12b956fd82461140874de3f9a5623f4b395c7d30df07",
+   "signature_bytes": 564,
+   "script_bytes": 758,
+   "envelope_bytes": 700,
+   "control_block_bytes": 33,
+   "fee_sat": 892,
+   "model_vsize": 436,
+   "block_height": 8039,
+   "weight": 1741,
+   "vsize": 436,
+   "spent_output_type": "v2_p2mr",
+   "envelope_read_back": true,
+   "signature_read_back": true
+  },
+  {
+   "case": "100-byte envelope, stateful, counter 2",
+   "txid": "a911e2e7ee1692526991e385cb1f7e75684e6d00c8d19485021cafb0cf2a59e2",
+   "signature_bytes": 580,
+   "script_bytes": 155,
+   "envelope_bytes": 100,
+   "control_block_bytes": 33,
+   "fee_sat": 596,
+   "model_vsize": 288,
+   "block_height": 8040,
+   "weight": 1152,
+   "vsize": 288,
+   "spent_output_type": "v2_p2mr",
+   "envelope_read_back": true,
+   "signature_read_back": true
+  },
+  {
+   "case": "700-byte envelope, stateless",
+   "txid": "ba55f305a997efc7ccbd99a9681132af92c84b0030cb2aca7c0b0c1385f4d7ff",
+   "signature_bytes": 5777,
+   "script_bytes": 758,
+   "envelope_bytes": 700,
+   "control_block_bytes": 33,
+   "fee_sat": 3498,
+   "model_vsize": 1739,
+   "block_height": 8042,
+   "weight": 6954,
+   "vsize": 1739,
+   "spent_output_type": "v2_p2mr",
+   "envelope_read_back": true,
+   "signature_read_back": true
+  }
+ ],
+ "negative_damaged_signature": "refused (400): {\"error\":\"sendrawtransaction RPC error: {\\\"code\\\":-26}\"}",
+ "left_unspent": {
+  "txid": "ba55f305a997efc7ccbd99a9681132af92c84b0030cb2aca7c0b0c1385f4d7ff",
+  "vout": 0,
+  "value": 961920,
+  "address": "tb1z9cqr52d6aa5calg377x2cfue8dn5uewx94rt4kxlnyju2yathayqf8f4a3"
+ },
+ "one_leaf_tree": {
+  "txid": "b699544dd1601ba00c97cceabd986e3a3693305fc351a8b4a81b3acf50016065",
+  "signature_bytes": 596,
+  "control_block_bytes": 1,
+  "fee_sat": 544,
+  "relayed_and_mined_at": 8043,
+  "vsize": 262
+ },
+ "counters_used": [
+  0,
+  1,
+  2,
+  3
+ ],
+ "tip_at_end": 8043
+}
