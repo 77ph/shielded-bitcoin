@@ -263,7 +263,7 @@ The inventory the five properties are checked against.
 |---|---|---|---|
 | W1a | `const_salt` checked against the name on load | authority | confirmed by the audit session; done (#21, 19 December 2026) |
 | W1b | an identifier over the whole deployment file, shown by every command and checkable against an expected one | authority | built as `Deployment::id` and `--expect-deployment`; `setup` was **not** added to the rules digest (see §3.5) |
-| W2 | an attempt to exhibit two accepted nullifiers for one note across the base and swap circuits | consistency | five hand-made forgeries refused, four of them shown refused by the leaf and nothing else (`one_leaf_has_one_nullifier`, #25, read by the audit session); a search for a forgery that is **not** refused has not been made, and a dummy input's free position and `rseed` are not exercised |
+| W2 | an attempt to exhibit two accepted nullifiers for one note across the base and swap circuits | consistency | five hand-made forgeries refused, four of them shown refused by the leaf and nothing else (`one_leaf_has_one_nullifier`, #25); a search for a forgery that is **not** refused was made by the audit session on 22 December 2026 (three independent readers: the lock and value conservation, a dummy's free position and `rseed`, position and the one set) and found none — by reading the constraints, not by a proof; its two residuals are closed by tests: a dummy built from another wallet's notes publishes only its own keyed nullifiers (`a_dummy_input_is_free_but_keyed_to_its_spender`), and a repeated nullifier has no insertion in the batch circuit (`a_nullifier_already_in_the_set_has_no_insertion`) |
 | W3 | a table from each rule to the test that rejects its lone violation | completeness | built, §5; three gaps closed with it |
 | W3a | the untraced rows of §5; the mint rule's test for Variant A | completeness | done; two rows end as stated gaps (the commands' halts end to end, fee vault R5) |
 | W4 | a ceremony path for the batch circuit | non-vacuity | recorded in `REPLAY-PROOF.md` §4.6 |
@@ -298,6 +298,19 @@ input in `a_zero_value_input_must_be_unlocked`; `v_burn = 0` in
 `a_swap_burns_nothing`; one leaf, one nullifier in
 `one_leaf_has_one_nullifier`, where four forgeries are shown refused
 by the leaf and by nothing else (§4, W2).
+
+**What no spend proof gives.** Neither circuit makes an envelope's two
+nullifiers distinct, and neither knows what is already spent: a
+zero-value input skips membership, so its `rho` and position are free
+and may repeat the other input's (`a_dummy_input_is_free_but_keyed_to_its_spender`
+shows the relation holding with one nullifier twice). Uniqueness is
+replay's step 5 and the insertion into the nullifier set, which the
+batch circuit proves with a strict order check
+(`a_nullifier_already_in_the_set_has_no_insertion`,
+`crates/sb-circuit/tests/batch.rs`). So nothing may act on a spend
+proof alone, and nullifiers are inserted one by one, never
+deduplicated as a set. The invariant is written where both circuits
+publish a nullifier.
 
 **Replay (`PROFILE.md` §11), `crates/sb-indexer/tests/`.**
 

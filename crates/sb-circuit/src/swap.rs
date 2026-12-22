@@ -273,6 +273,16 @@ impl ConstraintSynthesizer<Fr> for SwapCircuit {
             // E7: the nullifier of the path
             let rho = note.rho()?;
             let nf_base = nullifier_var(&sk_nf, &rho, &pos)?;
+            // INVARIANT (docs/ACCEPTANCE-SOUNDNESS.md, W2): one leaf, one
+            // nullifier. Which of the two is published is decided by
+            // `locked`, and `locked` by the leaf: `h_aux` is hashed into it
+            // (E1) and a locked input is real (E2), so its membership is
+            // enforced, and its slot opens to the lock (E4). Take any of
+            // the three away — a leaf spent without `h_aux` in its hash, a
+            // locked input that may be a dummy, a slot not opened — and a
+            // note has two nullifiers, or the keyless one is anyone's to
+            // publish. As in the base circuit, the two published
+            // nullifiers are not made distinct here: that is replay's.
             let nf_lock = nullifier_locked_var(&rho, &pos)?;
             let nf = Var::conditionally_select(&locked, &nf_lock, &nf_base)?;
             nf.enforce_equal(nf_pub_i)?;

@@ -206,6 +206,20 @@ impl ConstraintSynthesizer<Fr> for TransferCircuit {
             let is_real = !(note.v.is_zero()?);
             root.conditional_enforce_equal(&r_anchor, &is_real)?;
 
+            // INVARIANT (docs/ACCEPTANCE-SOUNDNESS.md, W2). What this
+            // circuit gives a published nullifier is its key: `sk_nf` of the
+            // spender, and for a real input the leaf's `rho` and position.
+            // It does NOT make the two nullifiers distinct, nor unspent: a
+            // zero-value input skips membership, so its `rho` and `pos` are
+            // free and may repeat the other input's. Uniqueness is replay's
+            // (step 5 and the insertion into the nullifier set, which the
+            // batch circuit proves); nothing may act on this proof alone,
+            // and a set of nullifiers may not be deduplicated in place of
+            // inserting each one. And this circuit must never accept a leaf
+            // with a non-zero `h_aux`: `leaf_var` is `leaf_var_aux` with the
+            // slot fixed to zero, which is what keeps a locked note out (its
+            // nullifier is the swap circuit's keyless one) and lets a plain
+            // note made by either circuit be spent by the other.
             let nf = nullifier_var(&sk_nf, &note.rho()?, &pos)?;
             nf.enforce_equal(nf_pub_i)?;
             v_in += &note.v;
