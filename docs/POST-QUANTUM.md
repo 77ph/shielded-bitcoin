@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.43)
+# The post-quantum thread: a study before any code (draft v2.44)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -3370,7 +3370,64 @@ disable either half of the scheme by replacing its root with a
 public constant. For a key that signs one message (§5.1e) that
 would be the stateless half, a statement that the key cannot be
 asked for a second signature that way; the size of the key and of
-the signature would not change. Not taken up here.
+the signature would not change. Taken up in the next paragraph.
+
+*A key with one half disabled (v2.44).* The draft's section
+"Disabling a Signing Component" (pull request 2407 at `19e3902`):
+a key-generation variant "MAY disable the stateful component by
+replacing `sf_root`, or the stateless component by replacing
+`sl_root`"; "a transparent public constant such as `zeros(16)`
+makes the choice visible to anyone who knows the convention"; such
+keys "are not outputs of the `shrincs_keygen` procedure" and the
+text "does not define the alternative derivation or an import
+procedure" for them. What that is, read from the reference and run
+(`experiments/shrincs-reveal/disabled_half.py`, the pull request's
+`shrincs.py`, one seed, an unbalanced tree of depth 8):
+
+* The public key is `pk_seed ‖ sl_root ‖ sf_root`, 48 bytes, so a
+  zero root is sixteen zero bytes in the key. With the stateless
+  root zeroed a stateful signature (548 bytes at counter 0) verifies
+  and a stateless one does not; with the stateful root zeroed it is
+  the other way round, 5 777 bytes. A verifier does nothing new: a
+  node needs no change to accept such a key.
+* It is another key, not a restriction of the same one. Each half
+  signs over the other half's root (the stateless path signs
+  `sf_root ‖ message`, the stateful path binds `sl_root`), so no
+  signature of the ordinary key verifies under the variant or the
+  reverse. An output has to be made for the variant from the start.
+* Forging through the disabled half means producing a tree whose
+  root is sixteen zero bytes: a preimage for the scheme's 128-bit
+  hash, the same assumption the enabled half rests on.
+* The key is in a leaf, and a P2MR output shows a leaf only when it
+  is spent. "Visible to anyone" therefore holds where the script is
+  published beforehand, not for an ordinary wallet output.
+
+Where it would matter here, and where not:
+
+* *The vault's key, stateful half disabled.* The vault's script is
+  published in the deployment's profile, so a depositor can read
+  the key before depositing. A stateful key's worst failure is not
+  its holder's alone: a counter used twice lets "anyone who observes
+  the resulting signatures" forge, which for the vault is everyone's
+  backing. A key whose stateful root is zero cannot fail that way,
+  and shows it. The price is the one §5.1h already gives for a
+  stateless vault, 1 573 vB a payout of one input against 266–326
+  with rotation, and the stateless budget of 2⁴⁰ signatures. It is
+  the choice between that risk carried by the operator's state
+  handling and about 1 300 vB a payout; this study does not make
+  it, the profile of a deployment would.
+* *The reveal's key, stateless half disabled.* Nothing gained. The
+  key signs one message by derivation (§5.1e); a stateless signature
+  by it would be safe and merely larger. The zero root would only
+  say that the larger form cannot appear, and nobody but the wallet
+  is asked.
+* *The fee vault's authorisation* (§5.1h) is stateless already and
+  off chain; a zero stateful root there states what the design
+  assumes, at no cost in size.
+
+Not built: no wallet here makes such keys, and the draft leaves
+their derivation and import undefined, so a second implementation
+would have to agree on them outside the text.
 
 ### 5.2 What "a post-quantum Bitcoin with Zcash's properties" means here
 
@@ -3532,7 +3589,7 @@ pool that is not post-quantum sound, agrees with §4's answer: if this
 project's proof system changes at all, the change worth making is a
 post-quantum one.
 
-### 5.1i The reveal on a public network with the drafted rules (v2.43) [measured, through the network's explorer]
+### 5.1i The reveal on a public network with the drafted rules (v2.43, v2.44) [measured: through the network's explorer, then on a node built here]
 
 Row 12 of §6.1. SHRINCSnet (`shrincsnet.com`) is a custom signet,
 public since December 2026, whose nodes run P2MR with
@@ -3583,8 +3640,10 @@ shows only what happened to a `0xc0` leaf.
 
 **What it is not.**
 
-* No node of this project validated anything. What is shown is what
-  that network's nodes relayed and mined, as its explorer reports it.
+* No node of this project took part in the run itself: the
+  transactions went in through the explorer, and relay between nodes
+  was not watched. A node built here validated the chain afterwards
+  (below).
 * One negative only: the first reveal with a bit of its signature
   flipped was refused by the broadcast endpoint with the node's code
   −26 and no reason text, so this run cannot say whether policy or
@@ -3601,6 +3660,26 @@ shows only what happened to a `0xc0` leaf.
   coins at the last address).
 * The network says of itself that its consensus code is unreviewed
   and that its rules will change with the drafts.
+
+**A node of this project on that network (v2.44).** The same day
+the network's node was built here from source with no local change
+(`shrincsnet/bitcoin-dev`, branch `hashcover` at `7c25529`, two
+commits past the `dd4b243` the network's downloads name; the two add
+P-521 keys in tapscript from height 6990) and synchronised from the
+genesis block from the network's own seed node, with
+`assumevalid=0`, so every script of every block was run and not
+assumed. It reached height 8115 with no block refused; its
+deployment list reads P2MR from 1, hashcover from 1850, P-521 from
+6990. It holds the faucet's transaction (height 8037) and the run's five
+at the heights given above, with the sizes and weights of the table
+(1 537, 436, 288, 1 739 and 262 vB) and witness items of 548, 564,
+580, 5 777 and 596 bytes for the signatures. What that adds to the
+explorer's word: an independent build of the published consensus
+code accepted these spends under full script checks. What it does
+not add: the code is the network's, built and not reviewed here;
+the node spoke to the network's seed node only and did not listen; nothing was sent through
+it, so the damaged signature's refusal still has no reason text.
+The node's answers are in `data/shrincsnet-node1.json`.
 
 ## 6. Recommendation of the study
 
@@ -3688,7 +3767,7 @@ version of the study that moves a row says so in the changelog.
 | 14 | Is "zero knowledge only in the inner proof" sound as a composition? | written out: a post-processing argument that holds in an oracle model where proofs can speak about the oracle, and by the usual instantiation heuristic outside it; the transfer proof's own zero knowledge is the library's claim | §4.0f |
 | 15 | The hash-only transfer relation: review, note encryption, addresses | an experiment's relation, unreviewed; note delivery and addresses added to it in §4.1b, also unreviewed | §4.0a, §4.1b |
 | 16 | The same batch in a maintained system (Plonky3 recursion) and at a stated full soundness | first measurement: Plonky3's recursion library builds and aggregates; its last proof is 1.3 × Plonky2's in bytes and far heavier to make; **the transfer relation is ported**, hidden and verified in a layer, and damaged proofs are refused without a panic; **a batch of eight with its statements bound is 222 KB in 286 s** (Plonky2: 130 KB, about 105 s); **the root alone at a blow-up of 64–256 is 170–153 KB** for a last level of 4–14 minutes, so the blow-up does not close the gap; **folded by 8 the root is 164–145.5 KB**, about 29 KB of it the statement's width, which a hash of the statements at every node removes: **119.1 KB in about 290 s, 106.7 KB in about 590 s, under Plonky2's 130 KB in bytes and 2.8–5.6 × over it in time**, by a local patch to the library that nobody has reviewed; **with the aggregator's key bound, 121–125 KB for 8 to 32 transfers: the same object as Plonky2's 130 KB envelope**; **the step is built as a leaf of the library's state-transition tree** (no cyclic recursion there): 214 KB and about a minute for a batch of eight at a blow-up of 16, two steps merged into one proof; **with mints, burns, the log and its sums, a chain of three steps from an empty state merges left to right into one proof of 224 KB** (28 s a step, 42 s a merge for a batch of eight); **a cycle built by leaving the left child's key on wires (a local patch): one verifier key for any length from the second node on, 232 KB and about 90 s a step**; the patch and the argument are unreviewed | §4.0g–§4.0m |
-| 12 | A test network of Bitcoin's own with the output type | a public one exists since December 2026 (SHRINCSnet, a custom signet) and **the reveal was mined on it** on 22 December 2026: four spends by one key, counters 0–2 and stateless, read back through its explorer; no node of ours on it. A regtest of a Core branch is run here as before | §5.1f, §5.1i |
+| 12 | A test network of Bitcoin's own with the output type | a public one exists since December 2026 (SHRINCSnet, a custom signet) and **the reveal was mined on it** on 22 December 2026: four spends by one key, counters 0–2 and stateless, read back through its explorer, and then found by a node built here that checked every script from the genesis block. A regtest of a Core branch is run here as before | §5.1f, §5.1i |
 
 ## 7. Sources
 
@@ -3784,6 +3863,14 @@ Machine's copy, arXiv directly):
 
 ## 8. Changelog
 
+* **v2.44** (22 December 2026) — §5.1i: the network's node built here
+  from source, synchronised from the genesis block with every script
+  checked, holds the run's transactions as the explorer gave them;
+  §6.1 row 12 says so. §5.1h: BIP 363's option to disable one half
+  of a key, read from the reference and run: another key and not a
+  restriction of the same one, visible only where the script is
+  published; it would matter for the vault's key, at the stateless
+  price, and not for the reveal's. Not built.
 * **v2.43** (22 December 2026) — §5.1i: the reveal mined on that
   network. One key, counters 0–2 and a stateless signature, the
   variant A envelope among them; sizes as modelled; a one-leaf tree's

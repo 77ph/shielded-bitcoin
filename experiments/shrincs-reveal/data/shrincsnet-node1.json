@@ -1,0 +1,122 @@
+{
+ "network": "SHRINCSnet (custom signet)",
+ "date": "2026-12-22",
+ "node": {
+  "source": "github.com/shrincsnet/bitcoin-dev, branch hashcover",
+  "commit": "7c25529b55aecdd5f2d56951ec8996ec750508cd",
+  "local_changes": "none",
+  "version": "v32.1.0",
+  "options": {
+   "assumevalid": "0",
+   "txindex": 1,
+   "listen": 0,
+   "testactivationheight": "p2mr@1",
+   "signetblocktime": 150,
+   "signetchallenge": "512103e315631984f5d5cbe7e95fe0cf05e9807e90a951c63fa4c01935e59286fb612551ae"
+  }
+ },
+ "sync": {
+  "from_height": 0,
+  "script_checks": "every block from 1 (assumevalid=0)",
+  "tip_height": 8115,
+  "tip_hash": "0000027bdfbe187e236b8c256bad7ea3a927fd7350ec341f9d16a8c79a8eff7a",
+  "peers": 1,
+  "deployments": {
+   "p2mr": 1,
+   "hashcover": 1850,
+   "p521": 6990
+  },
+  "rejected_blocks_logged": 0
+ },
+ "transactions": [
+  {
+   "txid": "ced319532c7d53efcd88b3f527678280c28ab3c7bacba8ec2b6f879358d9f1e5",
+   "blockhash": "0000004a979e70ccefb7d07019b3666d567d7be00c7dfe1eed3773eba91590f9",
+   "height": 8037,
+   "size": 246,
+   "vsize": 165,
+   "weight": 657,
+   "witness_item_bytes": [
+    71,
+    33
+   ],
+   "raw_sha256": "5d3735d4ca9c0ce8c32342e049d185b265abbb86c5d477c641e7418921e649d4"
+  },
+  {
+   "txid": "672f71afa16aa0fdf00fc598852e084765f5709649117cc0722acdbe776fc587",
+   "blockhash": "000002a5d6b3f12ec463695d9b69b8ca88469ded6b72815abb4902c02146fbe9",
+   "height": 8038,
+   "size": 5734,
+   "vsize": 1537,
+   "weight": 6145,
+   "witness_item_bytes": [
+    548,
+    5006,
+    33
+   ],
+   "raw_sha256": "7a5b75c44f27e5b06ea8c45dfa9695a16ee3414b8ac0c68638e1dec9fa70d4fc"
+  },
+  {
+   "txid": "1f382204e6743960eacd12b956fd82461140874de3f9a5623f4b395c7d30df07",
+   "blockhash": "0000035b85e7227c5de4e6c5d3bd98fb3e63be5afa974c28a40a6de0d39210ab",
+   "height": 8039,
+   "size": 1459,
+   "vsize": 436,
+   "weight": 1741,
+   "witness_item_bytes": [
+    564,
+    758,
+    33
+   ],
+   "raw_sha256": "b2e43a228c4bba0ff30b99f1ef9b92cf6cbc30c16a28e23cc6058df203966e5b"
+  },
+  {
+   "txid": "a911e2e7ee1692526991e385cb1f7e75684e6d00c8d19485021cafb0cf2a59e2",
+   "blockhash": "000000f50b4b7403e47f8874474e63710ba961e0632af8543559a79bd5d8a53a",
+   "height": 8040,
+   "size": 870,
+   "vsize": 288,
+   "weight": 1152,
+   "witness_item_bytes": [
+    580,
+    155,
+    33
+   ],
+   "raw_sha256": "be0e76485491bfce9d0812eb7349b8d0a953e67a16e50737eed663c3a3e7c31c"
+  },
+  {
+   "txid": "ba55f305a997efc7ccbd99a9681132af92c84b0030cb2aca7c0b0c1385f4d7ff",
+   "blockhash": "00000201a00ce5f56e6f7738efc59647f34ffbac93be875a2adf15c9901c5559",
+   "height": 8042,
+   "size": 6672,
+   "vsize": 1739,
+   "weight": 6954,
+   "witness_item_bytes": [
+    5777,
+    758,
+    33
+   ],
+   "raw_sha256": "18b7c7b6f49113d93a15f7c987ec7b613a4eda645bed414d605329cc0b53d252"
+  },
+  {
+   "txid": "b699544dd1601ba00c97cceabd986e3a3693305fc351a8b4a81b3acf50016065",
+   "blockhash": "000002b888683e8f94e9f372c151da4e74850c69c7c90fb4045991ebb5888f4a",
+   "height": 8043,
+   "size": 765,
+   "vsize": 262,
+   "weight": 1047,
+   "witness_item_bytes": [
+    596,
+    66,
+    1
+   ],
+   "raw_sha256": "47b47cf15960155ace2fcd6ab17e7ea97fe173f999510c5ff260bd15ded90bfe"
+  }
+ ],
+ "unspent_checked": {
+  "txid": "b699544dd1601ba00c97cceabd986e3a3693305fc351a8b4a81b3acf50016065",
+  "vout": 0,
+  "value_sat": 29456,
+  "address": "tb1z9cqr52d6aa5calg377x2cfue8dn5uewx94rt4kxlnyju2yathayqf8f4a3"
+ }
+}
