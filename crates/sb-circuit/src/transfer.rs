@@ -216,9 +216,10 @@ impl ConstraintSynthesizer<Fr> for TransferCircuit {
             // batch circuit proves); nothing may act on this proof alone,
             // and a set of nullifiers may not be deduplicated in place of
             // inserting each one. And this circuit must never accept a leaf
-            // with a non-zero `h_aux`: `leaf_var` here has no slot for it,
-            // which is what keeps a locked note out (its nullifier is the
-            // swap circuit's keyless one).
+            // with a non-zero `h_aux`: `leaf_var` is `leaf_var_aux` with the
+            // slot fixed to zero, which is what keeps a locked note out (its
+            // nullifier is the swap circuit's keyless one) and lets a plain
+            // note made by either circuit be spent by the other.
             let nf = nullifier_var(&sk_nf, &note.rho()?, &pos)?;
             nf.enforce_equal(nf_pub_i)?;
             v_in += &note.v;
