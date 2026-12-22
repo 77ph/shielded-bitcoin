@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.41)
+# The post-quantum thread: a study before any code (draft v2.42)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -3163,8 +3163,13 @@ then let its script spend, so both forms are checked here against
 an implementation. No vector in the drafts covers the five-byte
 form.
 
-**Still not shown.** A public test network with these rules (none
-exists); the stateful path past its first signature on a
+**Still not shown.** A run on a public test network with these rules.
+When this was written none existed; one does now — SHRINCSnet, a
+custom signet read on 22 December 2026, with the Delving design's P2MR
+leaf versions from height 1, the tapscript opcodes of the branch built
+here from height 1850 and P-521 keys in tapscript from height 6990
+— and nothing here has been run on it. Also the stateful path past
+its first signature on a
 node; P-521 or the larger curves of the same post's second tier; the
 other draft (CHECKSIGMUX), which has no implementation.
 
@@ -3617,7 +3622,7 @@ version of the study that moves a row says so in the changelog.
 | 14 | Is "zero knowledge only in the inner proof" sound as a composition? | written out: a post-processing argument that holds in an oracle model where proofs can speak about the oracle, and by the usual instantiation heuristic outside it; the transfer proof's own zero knowledge is the library's claim | §4.0f |
 | 15 | The hash-only transfer relation: review, note encryption, addresses | an experiment's relation, unreviewed; note delivery and addresses added to it in §4.1b, also unreviewed | §4.0a, §4.1b |
 | 16 | The same batch in a maintained system (Plonky3 recursion) and at a stated full soundness | first measurement: Plonky3's recursion library builds and aggregates; its last proof is 1.3 × Plonky2's in bytes and far heavier to make; **the transfer relation is ported**, hidden and verified in a layer, and damaged proofs are refused without a panic; **a batch of eight with its statements bound is 222 KB in 286 s** (Plonky2: 130 KB, about 105 s); **the root alone at a blow-up of 64–256 is 170–153 KB** for a last level of 4–14 minutes, so the blow-up does not close the gap; **folded by 8 the root is 164–145.5 KB**, about 29 KB of it the statement's width, which a hash of the statements at every node removes: **119.1 KB in about 290 s, 106.7 KB in about 590 s, under Plonky2's 130 KB in bytes and 2.8–5.6 × over it in time**, by a local patch to the library that nobody has reviewed; **with the aggregator's key bound, 121–125 KB for 8 to 32 transfers: the same object as Plonky2's 130 KB envelope**; **the step is built as a leaf of the library's state-transition tree** (no cyclic recursion there): 214 KB and about a minute for a batch of eight at a blow-up of 16, two steps merged into one proof; **with mints, burns, the log and its sums, a chain of three steps from an empty state merges left to right into one proof of 224 KB** (28 s a step, 42 s a merge for a batch of eight); **a cycle built by leaving the left child's key on wires (a local patch): one verifier key for any length from the second node on, 232 KB and about 90 s a step**; the patch and the argument are unreviewed | §4.0g–§4.0m |
-| 12 | A test network of Bitcoin's own with the output type | no public one; a regtest of a Core branch is run here | §5.1f |
+| 12 | A test network of Bitcoin's own with the output type | a public one exists since December 2026 (SHRINCSnet, a custom signet; read 22 December 2026) and is **not used here yet**; a regtest of a Core branch is run here | §5.1f |
 
 ## 7. Sources
 
@@ -3704,6 +3709,8 @@ Machine's copy, arXiv directly):
   readme and its `recursive_aggregation` example, built and run 12
   December 2026.
 * Plonky2 1.1.0 (crates.io), as built in `experiments/plonky2-zk-shrink`.
+* SHRINCSnet, `https://shrincsnet.com/`, read 22 December 2026 (a
+  custom signet; activation heights as its front page states them).
 * `bitcoin-hashcover/bips` at `4419bc3` (`bip-checkshrincs.md`);
   `bitcoin-hashcover/bitcoin` at `81b42da`; Delving Bitcoin topics
   3559 and 3567, read 11–12 December 2026; topic 3583 ("Deriving
@@ -3711,6 +3718,10 @@ Machine's copy, arXiv directly):
 
 ## 8. Changelog
 
+* **v2.42** (22 December 2026) — a correction: §5.1f and §6.1 row 12
+  said no public test network with these rules exists. One does
+  (SHRINCSnet, `shrincsnet.com`, read 22 December 2026); the runs
+  here are still on a private regtest and none used it.
 * **v2.41** (19 December 2026) — §5.1h: BIP 363's text moved to
   `19e3902`; sizes unchanged, the 32-bit index padded to eight
   bytes; the old and the new reference give the same keys and
