@@ -314,7 +314,9 @@ verifying keys and parameters from files; with the pin it refuses files
 that are not the deployment's, and without one it refuses to decide
 unless told to take the files on their word (`--unpinned-keys`). The
 pin is a client's check, not a rule of replay: it is not part of a
-replayed state's identifier. Anchor
+replayed state's identifier. The file's own identifier, printed by
+every command and checked by `--expect-deployment`, is as in
+`PROFILE.md` §9 and covers the pin. Anchor
 window, `K_min`, `anchor_depth`, boundary and extension fields as in the
 paper profile and its later documents.
 

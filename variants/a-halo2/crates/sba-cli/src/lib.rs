@@ -76,6 +76,9 @@ pub fn is_family_a(args: &[String]) -> bool {
 struct Cli {
     #[arg(long, global = true, default_value = "deployments/signet-dev-3.json")]
     profile: PathBuf,
+    /// Refuse to run unless the deployment file has this identifier (every command prints it on stderr).
+    #[arg(long, global = true, env = "SB_EXPECT_DEPLOYMENT")]
+    expect_deployment: Option<String>,
     #[arg(long, global = true, default_value = "sb-data")]
     data_dir: PathBuf,
     #[arg(long, global = true)]
@@ -1104,6 +1107,12 @@ pub fn run(args: Vec<String>) -> Result<()> {
 
     let deployment = Deployment::load(&cli.profile)
         .with_context(|| format!("profile {}", cli.profile.display()))?;
+    if let Some(want) = &cli.expect_deployment {
+        deployment
+            .expect_id(want)
+            .with_context(|| format!("profile {}", cli.profile.display()))?;
+    }
+    eprintln!("{}", deployment.describe());
     std::fs::create_dir_all(cli.data_dir.join("wallets"))?;
     let ctx = Ctx {
         passphrase_file: cli.passphrase_file.clone(),

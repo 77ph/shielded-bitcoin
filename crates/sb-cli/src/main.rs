@@ -46,6 +46,10 @@ struct Cli {
     /// Deployment profile JSON.
     #[arg(long, global = true, default_value = "deployments/signet-dev-3.json")]
     profile: PathBuf,
+    /// Refuse to run unless the deployment file has this identifier (every command prints it on stderr;
+    /// take the expected one from the deployment's publisher, not from the file's sender).
+    #[arg(long, global = true, env = "SB_EXPECT_DEPLOYMENT")]
+    expect_deployment: Option<String>,
     /// Directory for indexer state and wallets.
     #[arg(long, global = true, default_value = "sb-data")]
     data_dir: PathBuf,
@@ -1420,6 +1424,12 @@ fn main() -> Result<()> {
 
     let deployment = Deployment::load(&cli.profile)
         .with_context(|| format!("profile {}", cli.profile.display()))?;
+    if let Some(want) = &cli.expect_deployment {
+        deployment
+            .expect_id(want)
+            .with_context(|| format!("profile {}", cli.profile.display()))?;
+    }
+    eprintln!("{}", deployment.describe());
     std::fs::create_dir_all(cli.data_dir.join("wallets"))?;
     let ctx = Ctx {
         db: cli.db.clone(),

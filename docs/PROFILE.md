@@ -408,6 +408,18 @@ December 2026; a convention before): the salt is the only thing the
 circuit knows of the deployment, and a file may not carry another
 deployment's salt under its own name.
 
+A deployment file is not signed. What identifies it is its
+**identifier**, SHA-256 over every field as the file is written back
+(`Deployment::id`). Every command prints it on stderr with the two
+things a user most needs to see — whether the setup is the insecure
+one, and the vault script — and `--expect-deployment <id>` (or
+`SB_EXPECT_DEPLOYMENT`) refuses a file with another. The expected
+identifier is worth what its source is worth: take it from the
+deployment's publisher, not from whoever sent the file. It is not the
+identifier a replayed state is bound to, which covers the rules of
+replay alone: a ceremony's key and the insecure seed that pin the same
+verifying key are one rule of replay and two files.
+
 Anchor window (§A.6): `W = 100`, `K_min = 1`; replay in block `H` accepts
 `H − 100 ≤ h_anchor ≤ H − 1`. The anchor depth every wallet of the
 deployment uses, `K_wallet`, is the deployment field `anchor_depth`
