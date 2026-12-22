@@ -111,6 +111,19 @@ version verifies the other's signatures. Run on 19 December 2026 for
 `shrincs-bip` at `9a04e76` against BIP 363's pull request at
 `19e3902`: all the same (`docs/POST-QUANTUM.md` §5.1h, v2.41).
 
+## A key with one half disabled (`disabled_half.py`)
+
+    python3 -I disabled_half.py <checkout>/bip-0363/impl/shrincs.py
+
+BIP 363's text lets a key-generation variant replace one of a key's
+two roots by a public constant. The script makes both variants from
+one seed by replacing the root in the secret key with sixteen zero
+bytes, signs on both paths and prints which signatures verify, under
+the variant and under the ordinary key. Run on 22 December 2026
+against the pull request at `19e3902`: only the enabled half
+verifies, and no signature carries over between the ordinary key and
+a variant (`docs/POST-QUANTUM.md` §5.1h, v2.44).
+
 ## On a public network
 
 `shrincsnet.py` puts the reveal on SHRINCSnet, a public custom signet
@@ -131,3 +144,9 @@ another message. A second run with a new state file would sign other
 messages under the same counters of the same key; change the run
 label in the script first. The output of the run of 22 December 2026
 is `data/shrincsnet-run1.json`.
+
+Afterwards the network's node was built from source
+(`shrincsnet/bitcoin-dev`, branch `hashcover` at `7c25529`, no local
+change), synchronised from the genesis block with `assumevalid=0`
+and asked for the run's transactions; its answers are
+`data/shrincsnet-node1.json`.
