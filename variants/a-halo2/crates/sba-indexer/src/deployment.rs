@@ -325,6 +325,12 @@ mod tests {
         // a field the reader does not know is an error, not a field ignored
         let extra = d.to_json().replacen('{', "{\n  \"boundry\": null,", 1);
         assert!(Deployment::from_json(&extra).is_err());
+        // nor does a misspelt field with a default load as the default
+        let typo = d
+            .to_json()
+            .replacen("\"anchor_depth\"", "\"anchor_dept\"", 1);
+        assert_ne!(typo, d.to_json());
+        assert!(Deployment::from_json(&typo).is_err());
         // the file's identifier covers what the state id leaves out
         let file = d.id();
         assert!(d.expect_id(&file).is_ok());
