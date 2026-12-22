@@ -17,7 +17,7 @@ use crate::hexbytes;
 
 /// Where the Groth16 keys come from.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
+#[serde(tag = "kind", rename_all = "kebab-case", deny_unknown_fields)]
 pub enum Setup {
     /// Deterministic **insecure** setup from a public seed (dev/test only).
     InsecureSeed {
@@ -33,6 +33,7 @@ pub enum Setup {
 
 /// Custodial development boundary (docs/BOUNDARY.md). Absent → mints rejected.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DevBoundary {
     /// Hex `scriptPubKey` of the vault that mints must pay.
     pub vault_script_hex: String,
@@ -45,6 +46,7 @@ pub struct DevBoundary {
 /// verifying-key hash and setup. Absent → kind `0x03` envelopes are rejected.
 /// The batch circuit of `docs/REPLAY-PROOF.md` §4.2 for this deployment.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BatchDeployment {
     /// Slots per batch (`n`): the circuit's shape.
     pub n: usize,
@@ -54,6 +56,7 @@ pub struct BatchDeployment {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SwapDeployment {
     #[serde(with = "hexbytes")]
     pub vk_sha256: [u8; 32],
@@ -68,6 +71,7 @@ fn default_anchor_depth() -> u32 {
 pub const DEFAULT_ANCHOR_DEPTH: u32 = 3;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Deployment {
     /// `docs/PROFILE.md` version this deployment follows (must equal
     /// `sb_core::PROFILE_VERSION`).
@@ -512,6 +516,13 @@ mod tests {
         });
         assert_ne!(vault.id(), id);
         assert!(vault.describe().contains("vault script 51") && d.describe().contains(&id));
+        // a field the file's reader does not know is an error, not a field
+        // ignored: a misspelt `boundary` must not load as "no boundary"
+        let typo = json.replacen("\"anchor_depth\"", "\"anchor_dept\"", 1);
+        assert_ne!(typo, json);
+        assert!(Deployment::from_json(&typo).is_err());
+        let extra = json.replacen('{', "{\n  \"boundry\": null,", 1);
+        assert!(Deployment::from_json(&extra).is_err());
         // another deployment's salt under this name, and this salt under another name
         let mut stolen = d.clone();
         stolen.const_salt = Deployment::derive_const_salt("signet-dev-3");
