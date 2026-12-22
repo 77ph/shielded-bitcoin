@@ -369,9 +369,9 @@ fn a_dummy_input_is_free_but_keyed_to_its_spender() {
     s.nullifiers = his;
     assert!(satisfied(&s, &w), "a dummy's free fields are free");
     assert!(his.iter().all(|nf| !hers.contains(nf)), "keyed to another");
-    for k in 0..2 {
+    for (k, nf) in hers.iter().enumerate() {
         let mut named = s.clone();
-        named.nullifiers[k] = hers[k];
+        named.nullifiers[k] = *nf;
         assert!(
             !satisfied(&named, &w),
             "the victim's nullifier {k} published"
