@@ -325,6 +325,76 @@ fn every_block_is_enforced() {
     assert!(!satisfied(&s, &w), "non-member input accepted");
 }
 
+/// `docs/ACCEPTANCE-SOUNDNESS.md`, item W2: what a dummy input can
+/// publish. A zero-value input skips membership, so its position, its
+/// `rseed` (hence `rho`), its creating body, index and path are all free.
+/// Taking every one of them from another wallet's real notes still gives
+/// nullifiers keyed to the spender's own `sk_nf`: accepted, harmless, and
+/// never the victim's. The last case is the other half: the proof alone
+/// does not make an envelope's two nullifiers distinct — a dummy that
+/// repeats the real input's `(rho, pos)` satisfies the relation — so that
+/// rule is replay's (step 5) and the batch circuit's insertion, not this
+/// circuit's.
+#[test]
+fn a_dummy_input_is_free_but_keyed_to_its_spender() {
+    let f = fixture();
+    let mallory = WalletKeys::from_seed(&Seed([3u8; 32]));
+    let (_, m_addr) = mallory.ivk.find_address(0);
+
+    // Alice's two input witnesses, whole, with the value set to zero
+    let mut w = f.witness.clone();
+    w.sk_spend = mallory.sk_spend;
+    for i in w.inputs.iter_mut() {
+        i.note.value = 0;
+    }
+    for (k, o) in w.outputs.iter_mut().enumerate() {
+        o.note = NotePlaintext {
+            value: 0,
+            d: m_addr.d,
+            rseed: Fr::from(50 + k as u64),
+        };
+        o.pk_d = m_addr.pk_d;
+    }
+    let mut s = f.statement.clone();
+    for k in 0..2 {
+        let (p, c) = encrypt_note(&w.outputs[k].note, &w.outputs[k].pk_d).unwrap();
+        s.pk_eph[k] = p;
+        s.ct_note[k] = c;
+    }
+    let hers = f.statement.nullifiers;
+    let his = [
+        nullifier(&mallory.sk_nf, &w.inputs[0].note.rho(), w.inputs[0].pos),
+        nullifier(&mallory.sk_nf, &w.inputs[1].note.rho(), w.inputs[1].pos),
+    ];
+    s.nullifiers = his;
+    assert!(satisfied(&s, &w), "a dummy's free fields are free");
+    assert!(his.iter().all(|nf| !hers.contains(nf)), "keyed to another");
+    for k in 0..2 {
+        let mut named = s.clone();
+        named.nullifiers[k] = hers[k];
+        assert!(
+            !satisfied(&named, &w),
+            "the victim's nullifier {k} published"
+        );
+    }
+
+    // Alice herself: the second input a dummy at the first one's rho and
+    // position. One nullifier twice, and the relation holds.
+    let mut w = f.witness.clone();
+    w.inputs[1] = w.inputs[0].clone();
+    w.inputs[1].note.value = 0;
+    w.outputs[0].note.value = 300; // 600 = 300 + 300
+    let mut s = f.statement.clone();
+    let (p, c) = encrypt_note(&w.outputs[0].note, &w.outputs[0].pk_d).unwrap();
+    s.pk_eph[0] = p;
+    s.ct_note[0] = c;
+    s.nullifiers[1] = s.nullifiers[0];
+    assert!(
+        satisfied(&s, &w),
+        "distinct nullifiers are not this circuit's rule"
+    );
+}
+
 #[test]
 fn groth16_prove_verify_and_public_input_binding() {
     let f = fixture();

@@ -194,6 +194,109 @@ impl Sim {
         }
     }
 
+    /// A slot like [`Self::slot`], whose second nullifier is `second`,
+    /// inserted by hand over the leaf at `low` of the nullifier tree —
+    /// whatever that leaf is. The simulated tree cannot hold a state it
+    /// refuses, so this returns the witness with the opening a prover
+    /// would claim after it, and the simulator is not to be used further.
+    fn slot_inserting_by_hand(
+        &mut self,
+        h_anchor: u32,
+        seed: u64,
+        second: Fr,
+        low: usize,
+    ) -> (SlotWitness, StateOpening) {
+        let f = |k: u64| hash(t_batch(), &[Fr::from(seed), Fr::from(k)]);
+        let pos = (h_anchor - ACT + 1) as u64;
+        let statement = SlotStatement {
+            h_anchor,
+            r_anchor: self.roots.leaves()[pos as usize],
+            nullifiers: [f(1), second],
+            pk_eph: [JubjubAffine::default(); N_OUT],
+            ct: [
+                NoteCiphertext {
+                    c0: f(3),
+                    c1: f(4),
+                    tag: f(5),
+                },
+                NoteCiphertext {
+                    c0: f(6),
+                    c1: f(7),
+                    tag: f(8),
+                },
+            ],
+            h_body: f(9),
+            h_aux: [Fr::from(0u64); N_OUT],
+            mint: false,
+            swap: false,
+            v_pub: 0,
+        };
+        let anchor_siblings = self.roots.path_at(pos, self.roots.size()).unwrap().siblings;
+        let first = NullifierInsert::from(&self.nf.insert(statement.nullifiers[0]).unwrap());
+        // the nullifier tree as a plain tree of leaf hashes
+        let leaves = self.nf.leaves().to_vec();
+        let mut plain = NoteTree::new();
+        for l in &leaves {
+            plain.append(l.hash());
+        }
+        assert_eq!(plain.root(), self.nf.root(), "the same tree");
+        let low_leaf = leaves[low];
+        let low_path = plain.path_at(low as u64, plain.size()).unwrap();
+        // what the circuit computes: the low leaf now points at `second`,
+        // and `second` is appended pointing where the low leaf pointed
+        let mut after = NoteTree::new();
+        for (i, l) in leaves.iter().enumerate() {
+            after.append(if i == low {
+                sb_core::imt::Leaf {
+                    value: l.value,
+                    next: second,
+                }
+                .hash()
+            } else {
+                l.hash()
+            });
+        }
+        let new_path = after.append_path();
+        after.append(
+            sb_core::imt::Leaf {
+                value: second,
+                next: low_leaf.next,
+            }
+            .hash(),
+        );
+        let by_hand = NullifierInsert {
+            low: low_leaf,
+            low_path,
+            new_path,
+        };
+        let mut paths: Vec<MerklePath> = Vec::new();
+        for j in 0..N_OUT {
+            let leaf = note_leaf_aux(
+                &salt(),
+                &statement.h_body,
+                j as u64,
+                &statement.pk_eph[j],
+                &statement.ct[j],
+                &statement.h_aux[j],
+            );
+            paths.push(self.tree.append_path());
+            self.tree.append(leaf);
+        }
+        self.applied += 1;
+        let mut claimed = self.opening();
+        claimed.nf_root = after.root();
+        claimed.nf_size = after.size();
+        (
+            SlotWitness {
+                statement,
+                anchor_siblings,
+                nullifiers: [first, by_hand],
+                leaves: paths.try_into().unwrap(),
+            },
+            claimed,
+        )
+    }
+
     fn finish_block(&mut self) -> MerklePath {
         let path = self.roots.append_path();
         self.roots.append(self.tree.root());
@@ -219,6 +322,60 @@ fn circuit(n: usize, st: &BatchStatement, w: &BatchWitness) -> BatchCircuit {
         statement: Some(*st),
         witness: Some(w.clone()),
     }
+}
+
+/// `docs/ACCEPTANCE-SOUNDNESS.md`, item W2: a nullifier already in the
+/// set has no insertion. The spend circuits do not make nullifiers
+/// unique (a dummy input can repeat one, `tests/transfer.rs`); this
+/// circuit's strict `low < nf < next` does. The second slot repeats a
+/// nullifier of the first with the two witnesses a prover has for it —
+/// the leaf that holds the value, and the leaf before it — and with the
+/// next state those witnesses lead to, so that the order check is all
+/// that stands in the way; the same hand-made insertion of a value that
+/// is not in the set is accepted.
+#[test]
+fn a_nullifier_already_in_the_set_has_no_insertion() {
+    let build = |second: Option<Fr>, pick: &dyn Fn(&[sb_core::imt::Leaf], Fr) -> usize| {
+        let mut sim = Sim::new();
+        let prev = sim.opening();
+        let s1 = sim.slot(ACT + 1, 1);
+        let repeated = s1.statement.nullifiers[0];
+        let second = second.unwrap_or(repeated);
+        // the first nullifier of the second slot goes in before the pick
+        let mut ahead = sim.nf.clone();
+        let own = hash(t_batch(), &[Fr::from(2u64), Fr::from(1u64)]);
+        ahead.insert(own).unwrap();
+        let low = pick(ahead.leaves(), second);
+        let (s2, claimed) = sim.slot_inserting_by_hand(ACT + 2, 2, second, low);
+        let witness = BatchWitness {
+            prev,
+            slots: vec![Some(s1.clone()), Some(s2.clone())],
+            final_block: false,
+            root_append: None,
+        };
+        let statement = BatchStatement {
+            s_prev: prev.digest(),
+            s_next: claimed.digest(),
+            d: batch_digest(&[Some(s1.statement), Some(s2.statement)]),
+        };
+        satisfied(circuit(2, &statement, &witness)).0
+    };
+    let before = |leaves: &[sb_core::imt::Leaf], v: Fr| {
+        leaves
+            .iter()
+            .position(|l| l.value < v && (l.next == Fr::from(0u64) || l.next >= v))
+            .expect("a leaf before the value")
+    };
+    let holding = |leaves: &[sb_core::imt::Leaf], v: Fr| {
+        leaves.iter().position(|l| l.value == v).expect("the value")
+    };
+    // the control: a value not in the set, over the leaf before it
+    let fresh = hash(t_batch(), &[Fr::from(99u64)]);
+    assert!(build(Some(fresh), &before), "a hand-made insertion");
+    // the repeated nullifier over the leaf that holds it: low = nf
+    assert!(!build(None, &holding), "inserted over its own leaf");
+    // and over the leaf before it, whose next it is: nf = next
+    assert!(!build(None, &before), "inserted before itself");
 }
 
 #[test]
