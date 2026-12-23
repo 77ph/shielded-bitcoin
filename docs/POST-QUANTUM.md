@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.47)
+# The post-quantum thread: a study before any code (draft v2.48)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -3675,7 +3675,7 @@ pool that is not post-quantum sound, agrees with §4's answer: if this
 project's proof system changes at all, the change worth making is a
 post-quantum one.
 
-### 5.1i The reveal on a public network with the drafted rules (v2.43–v2.45) [measured: through the network's explorer, then on a node built here]
+### 5.1i The reveal on a public test network with the drafted rules (v2.43–v2.45) [measured: through the network's explorer, then on a node built here]
 
 Row 12 of §6.1. SHRINCSnet (`shrincsnet.com`) is a custom signet,
 public since December 2026, whose nodes run P2MR with
@@ -3798,6 +3798,192 @@ here. The key has now used counters 0 to 4; 961 356 sat of test
 coins are left at the same address. Output in
 `data/shrincsnet-node2.json`.
 
+### 5.3 Two sets of notes of 22 December read against this study (v2.48)
+
+On 22 December 2026 the repository `anthropics/crypto-notes`
+published two long notes signed "By Claude", presented "as is" as
+rough working notes, dual-licensed MIT and CC0, with scripts and
+Lean proofs beside them. Note 000011, *Notes on a design for a
+Bitcoin cryptography upgrade* (17 chapters, 12 appendices), is about
+the proposal this section's drafts come from: P2MR, SHRINCS and
+P-521. Note 000012, *Exploring post-quantum cryptography through
+Zcash* (13 chapters, about 400 pages of technical notes), is about
+the ground of §4 and §5.2: hash-based proofs that merge, note
+delivery without curves, wallets that keep no files. Both were read
+on 23 December (000011 chapters 1–14 and its `scripts/weights.py`;
+000012 its overview and chapters 1–11 and 13). What follows is what
+they confirm, what they add, and where they differ from this study.
+Nothing here is theirs restated as ours; the pointers are to their
+files.
+
+**The weights agree to the byte.** Note 000011's `weights.py`
+prices the five key types for an input in a two-leaf tree: 402 WU
+for P-521, 802 for stateful SHRINCS at its smallest, 1 001 for the
+hybrid. §5.1d's one-leaf estimates, 93, 193 and 243 vB, are 370,
+770 and 969 WU before rounding; each differs from the note's figure
+by the 32 bytes of the second leaf's hash, with the note's type byte
+per key against this study's hash-type byte cancelling in the P-521
+row. Its formula for a stateful signature by depth,
+`531 + ceil(depth/8) + 16·depth`, is the one §5.1e measured. The
+run of §5.1j (92.5 and 242.5 vB an input) is therefore also within a
+byte of the note's model. Both were derived from the same drafts, so
+this is agreement of two readings, not an independent measurement.
+
+**The note's 156 SHRINCS vectors against the two references here.**
+Chapter 14 of 000011 publishes 156 test vectors for verifiers of
+SHRINCS 0.2.0 (66 valid, 90 invalid, each invalid one breaking a
+single rule, with ten more of 2¹⁶-byte fields), aimed at checks that
+a corrupted-signature test cannot see, such as a missing digit-sum
+check that would let anyone forge from one stateful signature in a
+median of 2³⁹ hashes. Run here on 23 December
+(`experiments/shrincs-reveal/notes_vectors.py`) against the two
+checkouts this study uses: `shrincs-bip` at `9a04e76` agrees on all
+156; BIP 363's pull request at `19e3902` disagrees on 17, all of them
+valid vectors with stateful trees of depth 33 to 65 "and greatest
+index", which it rejects. That is the version change §5.1h recorded
+(the tree's maximum depth and the leaf index cut from 64 to 32 bits,
+`BXMSS_MAX_DEPTH`, `FXMSS_INDEX_BITS`), not a fault in either
+verifier: the vectors are for 0.2.0, and the BIP's draft no longer
+admits those trees. Every key of this study's runs is at depth 8 and
+unaffected. The note observes that a verifier which truncates the
+index or skips the depth check passes the specification's own tests
+and would split a chain; the BIP version's smaller limits make that
+check matter the more.
+
+**What 000011 says that bears on §5.1.**
+
+* *The unknown-key hook (its chapter 7, "A key in the wrong leaf").*
+  The note argues that under two kinds of leaf BIP 342's rule, "any
+  non-empty signature passes under a key of unknown type", should be
+  replaced by failure for all but values reserved for upgrades,
+  because a backup leaf given the wrong version or a key of the wrong
+  length is then spendable by anyone who knows the script. The draft
+  §5.1j ran, bip-p521-tapscript, is built on exactly that hook in the
+  `0xc0` leaf, and says so: before its activation "any non-empty
+  signature satisfies a 66-byte key". On SHRINCSnet the rule is
+  active, so the run met the enforced form; a coin paid to such a
+  leaf on a network where it is not would be the note's case. For
+  this study's carrier the point is already made another way in
+  §5.1d: a reveal key is a short exposure, a vault or wallet key is
+  not, and only the first may take a leaf whose rules are young.
+* *The validation charge (its chapter 6).* The note measures a
+  P-521 check at 7.4 units of a BIP 340 check (its own verifier 6 to
+  7, or 4 with a 256-bit challenge), and so would charge 370 weight
+  units at 50 a unit, or make an input's whole weight its budget. The
+  draft §5.1j ran charges 201 and admits the shortfall (a block full
+  of such checks 21 to 48 % slower than today's worst case, its own
+  table). §5.1j's five transactions say nothing about a block's worst
+  case, as that section states; the note's figures are the ones to
+  read for it.
+* *A constant root for a key that never signs statefully (its
+  chapters 4 and 13).* The note asks that a backup key close its
+  stateful mode with one public, nonzero constant that is the same
+  for everyone, so that a host which completes an HSM's key cannot
+  plant a stateful root of its own, and notes that the
+  specification's rule for valid keys needs an exception for such
+  keys. §5.1h read BIP 363's "Disabling a Signing Component" from the
+  reference and ran it: the same mechanism, seen from the key's side
+  (another key, visible where the script is published). The two
+  readings agree; the note adds the reason to standardise the
+  constant.
+* *The cover condition (its chapter 2) and a stateless input's fee
+  (its chapter 9).* A contract that relies on an ECC leaf must be
+  completable through a PQC leaf, unaided, at the same transaction.
+  This study's contracts (commit and reveal, the vault's payouts,
+  the swap's HTLC of §5.1 row 10) were run with SHRINCS keys alone,
+  with no ECC leaf to lose, so the condition holds by construction;
+  what carries over is the fee clause: a PQC spend weighs more, and
+  the note shows that a stateless input (about 6 000 WU) cannot ride
+  as a fee-paying child under BIP 431's 4 000-WU cap. The vault's
+  payouts pay their own fee from their own input and are not in that
+  case; a fee bump of a reveal by a child would be.
+* *Data in a stateless signature (its chapter 8).* The note makes a
+  valid stateless SHRINCS signature in which 5 072 of 5 777 bytes
+  are chosen text, to show that a byte discount for SHRINCS would be
+  a discount for storing any data. For the witness carrier this is a
+  second place an envelope could sit, at full weight today and so
+  with no gain over the inert branch; it would change the carrier
+  rule's reading of "the revealing input" only if such a discount
+  came. Noted, not pursued.
+* *Shared signatures (its chapter 10), many keys (its chapter 12),
+  signing devices (its chapter 13).* One signature for all of a
+  transaction's inputs under one key, 307 WU an input after the
+  first, which cannot be added to an existing leaf later; a proof
+  that forging under any of 2²⁷ keys is no easier than under one
+  (2¹²⁷ classical, with 24-word seeds); a seed pruned two ways or a
+  host that supplies half a key as ways a device goes wrong. None
+  changes a row of §6.1; the first would matter to a wallet that
+  sweeps many notes' fee coins, which this design does not do.
+
+**What 000012 says that bears on §4 and §5.2.** Its twelve ledgers
+are built from an empty chain and are not Bitcoin designs, but three
+of them meet §4's questions head on.
+
+* *Sizes against §4.0–§4.0a (rows 6, 7, 16).* Its hash-based
+  *recursive design* merges proofs of 81 kB (a merge about 0.7 s on
+  one core) and seals a block in 60 kB, which further layers bring to
+  29 and 15 kB at a price in time and assumptions; in a full block of
+  500 payments that is 0.47 kB a payment on chain, before a memo of
+  about 2 kB. §4.0a's batch measured 2.4–15 KB a transfer in Plonky2
+  and a client proof of about 125 KB; §4.0h's Plonky3 port 1.3 ×
+  that in bytes. The note's final proofs are smaller than this
+  study's by four to eight times, on a different relation and a
+  purpose-built prover; its per-payment on-chain bytes are in the
+  range §4.0e priced. No figure of this study moves; the note shows
+  where the range's floor is with today's techniques.
+* *The composition argument of §4.0f (row 14).* The note names the
+  obstacle §4.0f met: a proof that verifies another runs the hash's
+  code, so the random oracle "has no circuit" and extraction stops
+  one level down. It assumes extraction for its recursive design, as
+  §4.0f's second half does, and builds a third ledger, the *logged
+  design*, that proves it: each proof leaves about 0.6 kB of digests
+  on chain, from which validators derive the challenges themselves,
+  and a classical attacker needs about 2¹¹¹ work to create money
+  (its Theorem A; Lean for a model). Its Conjecture 3 says such a
+  proof costs about 2λ bits per challenge per proof. For zero
+  knowledge across the composition it proves a barrier for the usual
+  simulator and gives, instead, an unconditional hiding argument for
+  the outer proof's Merkle leaves (a salt mixed into the leaf under a
+  public matrix, Halevi–Micali style), valid for any hash. §4.0f's
+  argument, stated for an oracle model where proofs may speak about
+  the oracle, is the heuristic side of this; the note's two
+  constructions are what a full answer to row 14 would cost.
+* *Addresses and delivery against §4.1b (row 9).* The note proves
+  that a wallet which keeps no files and tries T keys per payment has
+  addresses linkable with advantage about 1/T whenever the KEM is a
+  black box, and builds a *diversified KEM* that escapes it: one
+  lattice secret, any number of addresses, 1 584 bytes an address
+  and a ciphertext (against 1 568 for ML-KEM-1024), under
+  Module-LWE with unboundedly many samples, or 2 384 bytes under a
+  standard instance. §4.1b gave each address its own ML-KEM-768 key
+  (1 184 bytes) and `pk`, and did not try to diversify; the note's
+  construction is the answer to what §4.1b left open there, at the
+  price of a non-standard assumption. On the download it finds that
+  scanning at ten payments a second reads about 2 GB a day and that
+  no stateless wallet reads much less without leaking something a
+  scan hides. §4.1b's 1 088-byte ciphertext per output is in the
+  same regime.
+* *Aggregators (row 13).* Among the faults the note found in every
+  design: a miner cannot tell a merged proof worth fetching from an
+  invented one, and three relay rules of its own all let an attacker
+  waste more work than it pays for. That is a named form of what
+  §4.0e left "not shown" about the ordering between aggregators.
+* *Balance without addition (its chapter 2).* A quantum algorithm
+  for abelian hidden subgroups breaks any commitment that adds
+  without limit and has short unique encodings; the sum therefore
+  moves inside the proof, which §4.1b's relation already does for a
+  single payer. For several payers the note prices committed pads at
+  40–152 bytes; this design has one payer per transfer and needs
+  none.
+
+**What the notes do not do for this study.** They do not measure a
+transaction on any Bitcoin test network; their 000011 figures are
+models of the drafts, and the agreement above is between two
+readings of one text. They do not touch the replay chain or the
+witness carrier. And they are, by their own description, unpolished
+working notes; where they state a theorem, its conditions are in the
+files pointed to, and this study has not checked the Lean proofs.
+
 ## 6. Recommendation of the study
 
 1. **A: no**, unless the owner wants the ceremony-free property or a
@@ -3882,19 +4068,23 @@ version of the study that moves a row says so in the changelog.
 | 4 | How does the vault's key keep its state, one key signing every payout? | analysed: a key signs a few inputs and hands the vault on through the change; the stateless half moves the coins once after a restore; not built | §5.1d, §5.1h |
 | 5 | Does variant B have a carrier? | **yes under P2MR with OP_CHECKSHRINCS**: a 123.5 KB batch envelope relayed and mined on regtest; no under a script limit of 10 000 bytes, where a reveal over several inputs is not designed | §5.1g, §5.1d |
 | 6 | Is there a hash-based zero-knowledge proof within the footprint gate? | not one per transfer (69 KB at best); **yes for a batch of two or more under one recursive proof**, 2.4–15 KB per transfer measured | §4.0, §4.0a |
-| 7 | What does one replay step cost in a hash-based system? | **a pool runs end to end, through blocks**: a maker writes envelopes, a node carries them under P2MR and SHRINCS, a follower with no secret builds the steps from what the blocks give back and ends in the maker's state; 4–10 s a step, a 125 KB client proof; with burns, the sums minted and burned, heights and the aggregator's fee note inside the step; the vault's rule over the log is not run | §4.0b–§4.0e |
+| 7 | What does one replay step cost in a hash-based system? | **a pool runs end to end, through blocks** (sizes read against note 000012's hash-based ledgers in §5.3): a maker writes envelopes, a node carries them under P2MR and SHRINCS, a follower with no secret builds the steps from what the blocks give back and ends in the maker's state; 4–10 s a step, a 125 KB client proof; with burns, the sums minted and burned, heights and the aggregator's fee note inside the step; the vault's rule over the log is not run | §4.0b–§4.0e |
 | 8 | Can today's notes be claimed after a change of proof system? | analysed: yes in both families, the swap's locked notes excepted | §1.2 |
 | 9 | What replaces note encryption and addresses on 255-bit curves? | analysed as sizes, and priced in the batch: 1 643 vB a transfer at 32 with ML-KEM-768, a floor of 705; **designed and run for one transfer**: a viewing key, a hiding commitment, the note through ML-KEM-768 with the value's mask tied to the commitment in the relation, a payer's disclosure; the relation runs in the batch and the cycle with no growth of a table; **the ciphertexts through blocks, a wallet finding its notes with a viewing key**: 4 615–4 705 vB a transfer at 8; addresses do not diversify | §4.1, §4.1a, §4.1b |
 | 10 | The swap's hash-locked legs and the fee vault's authorisation keys under another signature scheme | analysed: the HTLC's refund key is the reveal's case, its claim key signs one fixed spend; the authorisation is off chain and takes the stateless scheme; **the HTLC run on the regtest node**: claim 259 vB, refund 243 vB | §5.1h |
 | 11 | The commit's key path rests on secp256k1 | noted; an output type without a key path removes it | §5.1d |
-| 13 | Who aggregates, how it is paid, and what a batch's anchor is | **a first answer runs**: the fees as one note to a key the batch's proof binds; ordering between aggregators and the note's spending not shown | §4.0e |
-| 14 | Is "zero knowledge only in the inner proof" sound as a composition? | written out: a post-processing argument that holds in an oracle model where proofs can speak about the oracle, and by the usual instantiation heuristic outside it; the transfer proof's own zero knowledge is the library's claim | §4.0f |
+| 13 | Who aggregates, how it is paid, and what a batch's anchor is | **a first answer runs**: the fees as one note to a key the batch's proof binds; ordering between aggregators and the note's spending not shown; note 000012 names the relay hazard (§5.3) | §4.0e, §5.3 |
+| 14 | Is "zero knowledge only in the inner proof" sound as a composition? | written out (and set beside note 000012's logged design and re-proof barrier in §5.3): a post-processing argument that holds in an oracle model where proofs can speak about the oracle, and by the usual instantiation heuristic outside it; the transfer proof's own zero knowledge is the library's claim | §4.0f |
 | 15 | The hash-only transfer relation: review, note encryption, addresses | an experiment's relation, unreviewed; note delivery and addresses added to it in §4.1b, also unreviewed | §4.0a, §4.1b |
 | 16 | The same batch in a maintained system (Plonky3 recursion) and at a stated full soundness | first measurement: Plonky3's recursion library builds and aggregates; its last proof is 1.3 × Plonky2's in bytes and far heavier to make; **the transfer relation is ported**, hidden and verified in a layer, and damaged proofs are refused without a panic; **a batch of eight with its statements bound is 222 KB in 286 s** (Plonky2: 130 KB, about 105 s); **the root alone at a blow-up of 64–256 is 170–153 KB** for a last level of 4–14 minutes, so the blow-up does not close the gap; **folded by 8 the root is 164–145.5 KB**, about 29 KB of it the statement's width, which a hash of the statements at every node removes: **119.1 KB in about 290 s, 106.7 KB in about 590 s, under Plonky2's 130 KB in bytes and 2.8–5.6 × over it in time**, by a local patch to the library that nobody has reviewed; **with the aggregator's key bound, 121–125 KB for 8 to 32 transfers: the same object as Plonky2's 130 KB envelope**; **the step is built as a leaf of the library's state-transition tree** (no cyclic recursion there): 214 KB and about a minute for a batch of eight at a blow-up of 16, two steps merged into one proof; **with mints, burns, the log and its sums, a chain of three steps from an empty state merges left to right into one proof of 224 KB** (28 s a step, 42 s a merge for a batch of eight); **a cycle built by leaving the left child's key on wires (a local patch): one verifier key for any length from the second node on, 232 KB and about 90 s a step**; the patch and the argument are unreviewed | §4.0g–§4.0m |
 | 12 | A test network of Bitcoin's own with the output type | a public one exists since December 2026 (SHRINCSnet, a custom signet) and **the reveal was mined on it** on 22 December 2026: four spends by one key, counters 0–2 and stateless, read back through its explorer, and then found by a node built here that checked every script from the genesis block; a further spend went out through that node, which names the reason for each of five damaged copies. A regtest of a Core branch is run here as before | §5.1f, §5.1i |
 
 ## 7. Sources
 
+* `anthropics/crypto-notes`, notes `000011-bitcoin-upgrade` and
+  `000012-pq-zcash` (22 December 2026, "By Claude", MIT or CC0):
+  their `README.md`, chapters as cited in §5.3,
+  `000011/scripts/weights.py` and `000011/scripts/vectors/verify.csv`.
 * This repository: `PROFILE.md`, `WITNESS-CARRIER.md` §6,
   `REPLAY-PROOF.md`, `REMAINING.md`, `BOUNDARY.md`, `RUNS.md`.
 * ethresear.ch, *Post-Quantum Threats to Ethereum Privacy* (thread
@@ -3987,6 +4177,18 @@ Machine's copy, arXiv directly):
 
 ## 8. Changelog
 
+* **v2.48** (23 December 2026) — §5.3: two notes of 22 December from
+  `anthropics/crypto-notes` (000011 on the P2MR/SHRINCS/P-521
+  proposal, 000012 on post-quantum Zcash) read against this study:
+  the input weights agree to the byte; the note's 156 SHRINCS vectors
+  all pass on `shrincs-bip` at `9a04e76` and 17 of them (depth 33–65)
+  fail on BIP 363's `19e3902`, the version change of §5.1h; the
+  unknown-key hook, the validation charge, the constant root, the
+  cover condition, data in a stateless signature; 000012's sizes,
+  its logged design and re-proof barrier set beside §4.0f, its
+  diversified KEM beside §4.1b, its relay hazard beside §4.0e. §6.1
+  rows 7, 13 and 14 point there. The §5.1i heading now says "test
+  network".
 * **v2.47** (23 December 2026) — §5.1j: P-521 keys in a `0xc0` leaf
   under bip-p521-tapscript, run on SHRINCSnet (a public test network
   running the draft) through the node built here: a hybrid P-521 + SHRINCS leaf and a P-521 leaf,
