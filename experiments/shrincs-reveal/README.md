@@ -111,6 +111,17 @@ version verifies the other's signatures. Run on 19 December 2026 for
 `shrincs-bip` at `9a04e76` against BIP 363's pull request at
 `19e3902`: all the same (`docs/POST-QUANTUM.md` §5.1h, v2.41).
 
+## The test vectors of crypto-notes 000011 (`notes_vectors.py`)
+
+    python3 -I notes_vectors.py <checkout> verify.csv
+
+Runs the 156 SHRINCS 0.2.0 vectors of `anthropics/crypto-notes`
+(`notes/000011-bitcoin-upgrade/scripts/vectors/verify.csv`) through
+a checkout's `impl/shrincs.py`. On 23 December 2026: `9a04e76` agrees
+on all 156; BIP 363's `19e3902` rejects 17 valid vectors with trees
+of depth 33–65, which its 32-bit depth and index no longer admit
+(`docs/POST-QUANTUM.md` §5.3).
+
 ## A key with one half disabled (`disabled_half.py`)
 
     python3 -I disabled_half.py <checkout>/bip-0363/impl/shrincs.py
