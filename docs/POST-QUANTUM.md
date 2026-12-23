@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.48)
+# The post-quantum thread: a study before any code (draft v2.49)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -3850,6 +3850,26 @@ index or skips the depth check passes the specification's own tests
 and would split a chain; the BIP version's smaller limits make that
 check matter the more.
 
+*Added in v2.49, the same day.* The vectors were then run through
+the verifier of the node that validates SHRINCSnet itself,
+`src/crypto/shrincs.cpp` of the `hashcover` branch at `7c25529`,
+the build of §5.1i and §5.1j, by a 30-line harness around its
+`shrincs::Verify` (`experiments/shrincs-reveal/notes_vectors_node.cpp`,
+built with the node's `sha256.cpp` and nothing else of it). It agrees
+with all 156, and with the ten long vectors of `verify_long.csv`
+(fields of 2¹⁶ bytes or more; `9a04e76` agrees with those too). So
+the node accepts the depth-33-to-65 trees that BIP 363's `19e3902`
+rejects: its constants are `FXMSS_HEIGHT 255`, `FXMSS_INDEX_BITS 64`
+and a stateful signature of at most 4 619 bytes, the 0.2.0 shape.
+Read plainly: the network this study measured on runs the
+specification's 0.2.0 tree limits, and the BIP's current text has
+narrower ones; a key with a tree deeper than 32 would be spendable
+on SHRINCSnet today and invalid under the BIP as now written. No
+coin of this study is such a key (depth 8 throughout). This is a
+drafts-in-motion observation, as §5.1h's was, and no finding
+against either; it is recorded because the two documents a reader
+would check against each other differ on it.
+
 **What 000011 says that bears on §5.1.**
 
 * *The unknown-key hook (its chapter 7, "A key in the wrong leaf").*
@@ -4177,6 +4197,13 @@ Machine's copy, arXiv directly):
 
 ## 8. Changelog
 
+* **v2.49** (23 December 2026) — §5.3: the note's 156 vectors and
+  its ten long ones also run through the SHRINCSnet node's own
+  verifier at `7c25529`: all agree; the node keeps 0.2.0's 64-bit
+  index and depth up to 255, where BIP 363's `19e3902` cuts to 32,
+  so the live test network and the BIP's current text differ on
+  trees deeper than 32 (no key of this study is one).
+  `experiments/shrincs-reveal/notes_vectors_node.cpp`.
 * **v2.48** (23 December 2026) — §5.3: two notes of 22 December from
   `anthropics/crypto-notes` (000011 on the P2MR/SHRINCS/P-521
   proposal, 000012 on post-quantum Zcash) read against this study:
