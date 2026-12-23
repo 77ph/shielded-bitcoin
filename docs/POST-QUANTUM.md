@@ -3432,7 +3432,7 @@ Not built: no wallet here makes such keys, and the draft leaves
 their derivation and import undefined, so a second implementation
 would have to agree on them outside the text.
 
-### 5.1j P-521 keys in a tapscript leaf, on the public network (v2.47) [measured: through the node built here]
+### 5.1j P-521 keys in a tapscript leaf, on SHRINCSnet, a public test network running the draft (v2.47) [measured: through the node built here]
 
 The P-521 rows of §5.1d's two tables were estimates with a key of
 unfixed encoding. On 22 December a draft fixed it:
@@ -3877,7 +3877,7 @@ version of the study that moves a row says so in the changelog.
 | # | Question | State on 11 December 2026 | Where |
 |---|---|---|---|
 | 1 | Does the witness carrier fit Bitcoin's next output type? | yes for both families, on the drafts; **a node built from one draft mined the reveal** (regtest), and since 13 December the draft's own relay rule passes it between nodes | §5.1d, §5.1f |
-| 2 | What does a signature cost the carrier and the boundary? | computed; the reveal's SHRINCS rows measured against the reference; **the P-521 and hybrid rows measured on the public network** under a draft of 22 December that fixes the encoding: the inputs within half a vbyte of the estimates, the reveals 12 vB above for the output script's size | §5.1d, §5.1e, §5.1j |
+| 2 | What does a signature cost the carrier and the boundary? | computed; the reveal's SHRINCS rows measured against the reference; **the P-521 and hybrid rows measured on SHRINCSnet (a public test network running the draft)** under a draft of 22 December that fixes the encoding: the inputs within half a vbyte of the estimates, the reveals 12 vB above for the output script's size | §5.1d, §5.1e, §5.1j |
 | 3 | How does a reveal key keep its state? | it keeps none: one key, one message, by derivation; run in the experiment, not in the wallet | §5.1e |
 | 4 | How does the vault's key keep its state, one key signing every payout? | analysed: a key signs a few inputs and hands the vault on through the change; the stateless half moves the coins once after a restore; not built | §5.1d, §5.1h |
 | 5 | Does variant B have a carrier? | **yes under P2MR with OP_CHECKSHRINCS**: a 123.5 KB batch envelope relayed and mined on regtest; no under a script limit of 10 000 bytes, where a reveal over several inputs is not designed | §5.1g, §5.1d |
@@ -3988,8 +3988,8 @@ Machine's copy, arXiv directly):
 ## 8. Changelog
 
 * **v2.47** (23 December 2026) — §5.1j: P-521 keys in a `0xc0` leaf
-  under bip-p521-tapscript, run on the public network through the
-  node built here: a hybrid P-521 + SHRINCS leaf and a P-521 leaf,
+  under bip-p521-tapscript, run on SHRINCSnet (a public test network
+  running the draft) through the node built here: a hybrid P-521 + SHRINCS leaf and a P-521 leaf,
   each as a reveal and as a plain input; the sizes meet §5.1d's
   estimates (the inputs within half a vbyte, the reveals 12 vB above
   for the output script); ten damaged copies refused with reasons,
