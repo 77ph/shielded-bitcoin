@@ -122,6 +122,19 @@ on all 156; BIP 363's `19e3902` rejects 17 valid vectors with trees
 of depth 33–65, which its 32-bit depth and index no longer admit
 (`docs/POST-QUANTUM.md` §5.3).
 
+## The same vectors through the node's verifier (`notes_vectors_node.cpp`)
+
+    g++ -std=c++20 -O2 -I <node>/src -DDISABLE_OPTIMIZED_SHA256 \
+        -o node_vectors notes_vectors_node.cpp \
+        <node>/src/crypto/shrincs.cpp <node>/src/crypto/sha256.cpp
+    ./node_vectors verify.csv
+
+A harness around `shrincs::Verify` of the SHRINCSnet node
+(`hashcover` at `7c25529`). On 23 December 2026 it agreed with all
+156 vectors and the ten long ones: the node keeps SHRINCS 0.2.0's
+64-bit index and depth up to 255 (`docs/POST-QUANTUM.md` §5.3,
+v2.49).
+
 ## A key with one half disabled (`disabled_half.py`)
 
     python3 -I disabled_half.py <checkout>/bip-0363/impl/shrincs.py
