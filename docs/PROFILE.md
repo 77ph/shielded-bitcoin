@@ -30,6 +30,13 @@ Terminology follows the paper: `v` value, `d` diversifier, `rseed` note seed,
 | Jubjub generator `G` | The Zcash Sapling spending-key base `G` is **not** used, and the protocol needs no fixed generator: only the `G_d` bases of §4.2 appear. Where tests need a fixed point they use arkworks' Jubjub generator; `DiversifyHash(0^11)`, if it exists at all (§4.2: half of all diversifiers have no image), is one more `G_d` and nothing else. |
 | Proof encoding | 192 bytes: `A` (G1, 48 bytes compressed) `‖ B` (G2, 96 bytes) `‖ C` (G1, 48 bytes), arkworks canonical compressed encoding |
 
+*The pairing curve's margin, a point to watch (23 December 2026).*
+BLS12-381 is usually put near 126 bits. A cost estimate published in
+December 2026 puts it lower, conditional on hypotheses it states and
+with no practical break; it is quoted with its source in
+`REMAINING.md` §3.3a and is not restated here as this profile's
+level. Nothing in the profile changes.
+
 All field elements on the wire are **32-byte little-endian canonical** encodings
 (value `< q`, else reject).
 
