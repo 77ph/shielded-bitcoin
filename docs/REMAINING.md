@@ -445,6 +445,11 @@ figures.
   describes no attack. Botrel's estimate (2026/2831, conditional on
   hypotheses it lists) is about 2^95.4 for BN254 and 2^120.4 for
   BLS12-381, with "neither curve" facing "a practical break today".
+  Its ledger counts instructions and does not price the attack's
+  memory, under 2¹²⁰ bytes in all on BLS12-381 and about 2⁹⁷ on
+  BN254, which the paper says no realistic memory-costed model could
+  supply without raising the cost (its §9.3; read in full here: §1,
+  §9, §10).
   EPOQUE keeps BN254 as a benchmark "without claiming 100 bits of
   security for the resulting application" (§1.2). This profile's
   pairing curve is BLS12-381; neither scheme gives a measured or
