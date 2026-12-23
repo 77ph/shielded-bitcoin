@@ -150,3 +150,13 @@ Afterwards the network's node was built from source
 change), synchronised from the genesis block with `assumevalid=0`
 and asked for the run's transactions; its answers are
 `data/shrincsnet-node1.json`.
+
+`shrincsnet_node.py` continues the run on that node:
+
+    python3 -I shrincsnet_node.py /path/to/shrincs-bip state.json /path/to/bitcoin-cli -datadir=<the node's>
+
+One more spend by the same key (counter 4, recorded in the same
+state file before signing). Five damaged copies made from that one
+signature go to `testmempoolaccept`, which names a reason and
+broadcasts nothing; the sound one is sent through the node and
+waited for. Run on 23 December 2026: `data/shrincsnet-node2.json`.

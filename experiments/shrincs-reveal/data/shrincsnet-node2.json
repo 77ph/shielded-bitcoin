@@ -1,0 +1,59 @@
+{
+ "node": "/Satoshi:32.1.0/",
+ "tip_at_start": "8192",
+ "signature_bytes": 612,
+ "counter": 4,
+ "fee_sat": 564,
+ "model_vsize": 272,
+ "negatives": [
+  {
+   "case": "one bit of the signature flipped",
+   "allowed": false,
+   "reject_reason": "mempool-script-verify-flag-failed (Invalid SHRINCS signature)"
+  },
+  {
+   "case": "the signature one byte short",
+   "allowed": false,
+   "reject_reason": "mempool-script-verify-flag-failed (Invalid SHRINCS signature size)"
+  },
+  {
+   "case": "another envelope in the script",
+   "allowed": false,
+   "reject_reason": "mempool-script-verify-flag-failed (Witness program hash mismatch)"
+  },
+  {
+   "case": "one bit of the control block's sibling flipped",
+   "allowed": false,
+   "reject_reason": "mempool-script-verify-flag-failed (Witness program hash mismatch)"
+  },
+  {
+   "case": "one satoshi less in the output (another message)",
+   "allowed": false,
+   "reject_reason": "mempool-script-verify-flag-failed (Invalid SHRINCS signature)"
+  }
+ ],
+ "sound": {
+  "txid": "a18fc3d7328b1c8e175aec840deb983a6625d6ac8f2bf584fa14ed71f4eb29f0",
+  "allowed": true,
+  "vsize": 272,
+  "reject_reason": null,
+  "block_height": 8193,
+  "blockhash": "000003777821a6d36b3d5ca88e76751b230e006e06c23313c52a1f59eb9d91b6",
+  "weight": 1087,
+  "signature_read_back": true
+ },
+ "peers": "1",
+ "counters_used": [
+  0,
+  1,
+  2,
+  3,
+  4
+ ],
+ "left_unspent": {
+  "txid": "a18fc3d7328b1c8e175aec840deb983a6625d6ac8f2bf584fa14ed71f4eb29f0",
+  "vout": 0,
+  "value": 961356,
+  "address": "tb1z9cqr52d6aa5calg377x2cfue8dn5uewx94rt4kxlnyju2yathayqf8f4a3"
+ }
+}
