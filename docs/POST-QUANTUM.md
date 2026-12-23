@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.46)
+# The post-quantum thread: a study before any code (draft v2.47)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -2738,7 +2738,10 @@ of it.
   the branch follows.
 * *A P-521 Schnorr signature* encoded as BIP 340's would be 132 bytes
   (topic 3493); the public key's encoding is not fixed anywhere.
-  Below it is taken as 67 bytes **[estimate]**.
+  Below it is taken as 67 bytes **[estimate]**. *Since fixed (v2.47):*
+  a draft of 22 December, bip-p521-tapscript, makes a 66-byte key
+  before `OP_CHECKSIG*` in a `0xc0` leaf a P-521 key, with a 132-byte
+  signature; the rows below are measured against it in §5.1j.
 
 **Question 1: does the reveal's inert branch fit the new leaf?** The
 reveal's script is `<key> OP_CHECKSIG OP_FALSE OP_IF <chunks> OP_ENDIF`
@@ -3429,6 +3432,89 @@ Not built: no wallet here makes such keys, and the draft leaves
 their derivation and import undefined, so a second implementation
 would have to agree on them outside the text.
 
+### 5.1j P-521 keys in a tapscript leaf, on SHRINCSnet, a public test network running the draft (v2.47) [measured: through the node built here]
+
+The P-521 rows of §5.1d's two tables were estimates with a key of
+unfixed encoding. On 22 December a draft fixed it:
+*bip-p521-tapscript* (rbitcoin-org/bips at `e763b36`, with
+*bip-p521-schnorr* beside it) gives meaning to one key length BIP
+342 leaves unknown. A 66-byte key before `OP_CHECKSIG`,
+`OP_CHECKSIGVERIFY` or `OP_CHECKSIGADD` in a leaf of version `0xc0`
+is a P-521 key in a packed encoding (the *y* parity in a spare bit of
+the top byte), its signature 132 bytes or 133 with a hash type, its
+signature message BIP 342's with `key_version` 0x04, and each check
+costs 201 units of the validation budget. No new opcode and no new
+leaf version: the draft's own example of a script that needs every
+key is `<k1> OP_CHECKSIGVERIFY <p521> OP_CHECKSIGVERIFY <shrincs>
+OP_CHECKSHRINCS`, the hybrid of §5.1d written in opcodes. The
+network's node enforces it from height 6990 (the two commits past
+the downloads' `dd4b243`, §5.1i), and relays a 133-byte item when
+the script has a 66-byte push directly before one of those opcodes;
+the 5 778-byte allowance for `OP_CHECKSHRINCS*` takes precedence.
+
+The run of 23 December, through the node built here and with the
+same key as before (its counters 5, 6 and 7, each recorded in the
+state file before signing) and a P-521 key of the experiment
+(`experiments/shrincs-reveal/p521_packed.py`, written from the
+draft's text and agreeing with the node's 19 test vectors, signing
+with zero auxiliary randomness as the draft allows). The coin left by
+§5.1i was split into four one-leaf outputs and the rest, and each of
+the four spent once, back to the run's resting script:
+
+| | The leaf's script | Witness items, bytes | vB | §5.1d's estimate |
+|---|---|---|---|---|
+| A | `<p521> OP_CHECKSIGVERIFY <shrincs> OP_CHECKSHRINCS`, then the 700-byte envelope's inert branch | 644 (SHRINCS, counter 6), 132, script 826, control 1 | 498 | 462 at a first signature; 474 here when the signature's 96 extra bytes are taken off |
+| B | `<p521> OP_CHECKSIG`, then the inert branch | 132, script 776, control 1 | 324 | 312 |
+| C | `<p521> OP_CHECKSIGVERIFY <shrincs> OP_CHECKSHRINCS` | 660 (counter 7), 132, script 118, control 1 | 324, the input 270.5 | 243 an input at a first signature; 242.5 here with the signature's 112 extra bytes taken off |
+| D | `<p521> OP_CHECKSIG`, signed with hash type 0x01 | 133, script 68, control 1 | 146, the input 92.5 | 93 an input |
+
+The input rows meet the estimates within half a vbyte once the
+signature's growth by counter is taken off. Both reveal rows sit 12
+vB above theirs, the same 12 in each: the reveal the estimates were
+built on (§5.1e) paid to a 22-byte P2WPKH script and these pay to a
+34-byte P2MR one, 12 bytes outside the witness. The keys cost what
+was estimated. A hybrid leaf signs two messages for one input, BIP
+342's with `key_version` 0x03 for the SHRINCS key and 0x04 for the
+P-521 key, which the run asserts are different.
+
+Ten damaged copies went to the node's `testmempoolaccept`, none
+needing a second SHRINCS signature: in A the SHRINCS signature stays
+sound and only the P-521 one is damaged, and B has no SHRINCS key.
+Each came back `mempool-script-verify-flag-failed` with its reason:
+
+| The copy | The node's reason |
+|---|---|
+| B, one bit of the signature flipped; B, the R parity bit flipped | Invalid P-521 signature |
+| B, the signature one byte short; A, the two signatures in the other order | Invalid P-521 signature size |
+| B, hash type 0x00 appended as a 133rd byte | Invalid P-521 signature hash type |
+| B, signed over the SHRINCS message (`key_version` 0x03); B, signed over BIP 342's (0x00) | Invalid P-521 signature |
+| A, the P-521 signature empty beside a sound SHRINCS one | Script failed an OP_CHECKSIGVERIFY operation |
+| B, the signature empty | Script evaluated without error but finished with a false/empty top stack element |
+
+The two `key_version` rows are the ones that matter for the hybrid:
+a P-521 signature over the message the SHRINCS key signs, or over
+the message a 32-byte key would sign, is refused, so a signature
+cannot move between key types on one transaction, which is what BIP
+342's `key_version` is for. The empty-signature rows are BIP 342's
+own: an empty signature fails the check without spending budget, and
+`OP_CHECKSIGVERIFY` fails the script where `OP_CHECKSIG` leaves a
+false result.
+
+The five sound transactions were accepted by the same call, sent
+through the node and requested by both of its full-relay peers. At
+the time of writing no block had been found for half an hour and the
+network's explorer was re-indexing from its genesis, so their heights
+are not yet recorded; `data/shrincsnet-p521.json` holds the
+transactions, sizes, fees and reasons, and the heights are added
+when they are mined. The key has used counters 0 to 7; 760 440 sat of
+test coins rest at the same script as before. What this shows: the
+hybrid of §5.1d is one leaf today under a published draft, at the
+estimated size, and a node with the draft's code refuses every
+damage tried at its mempool's door. What it does not show: a block
+with such a spend refused (regtest only, §5.1f), and the draft's
+validation-weight argument, which is for a block full of such checks
+and not for five transactions.
+
 ### 5.2 What "a post-quantum Bitcoin with Zcash's properties" means here
 
 Nothing in (i)–(iii) has a shielded layer; the Zcash-like properties
@@ -3791,7 +3877,7 @@ version of the study that moves a row says so in the changelog.
 | # | Question | State on 11 December 2026 | Where |
 |---|---|---|---|
 | 1 | Does the witness carrier fit Bitcoin's next output type? | yes for both families, on the drafts; **a node built from one draft mined the reveal** (regtest), and since 13 December the draft's own relay rule passes it between nodes | §5.1d, §5.1f |
-| 2 | What does a signature cost the carrier and the boundary? | computed; the reveal's SHRINCS rows measured against the reference; the P-521 and hybrid rows wait for an encoding | §5.1d, §5.1e |
+| 2 | What does a signature cost the carrier and the boundary? | computed; the reveal's SHRINCS rows measured against the reference; **the P-521 and hybrid rows measured on SHRINCSnet (a public test network running the draft)** under a draft of 22 December that fixes the encoding: the inputs within half a vbyte of the estimates, the reveals 12 vB above for the output script's size | §5.1d, §5.1e, §5.1j |
 | 3 | How does a reveal key keep its state? | it keeps none: one key, one message, by derivation; run in the experiment, not in the wallet | §5.1e |
 | 4 | How does the vault's key keep its state, one key signing every payout? | analysed: a key signs a few inputs and hands the vault on through the change; the stateless half moves the coins once after a restore; not built | §5.1d, §5.1h |
 | 5 | Does variant B have a carrier? | **yes under P2MR with OP_CHECKSHRINCS**: a 123.5 KB batch envelope relayed and mined on regtest; no under a script limit of 10 000 bytes, where a reveal over several inputs is not designed | §5.1g, §5.1d |
@@ -3901,6 +3987,14 @@ Machine's copy, arXiv directly):
 
 ## 8. Changelog
 
+* **v2.47** (23 December 2026) — §5.1j: P-521 keys in a `0xc0` leaf
+  under bip-p521-tapscript, run on SHRINCSnet (a public test network
+  running the draft) through the node built here: a hybrid P-521 + SHRINCS leaf and a P-521 leaf,
+  each as a reveal and as a plain input; the sizes meet §5.1d's
+  estimates (the inputs within half a vbyte, the reveals 12 vB above
+  for the output script); ten damaged copies refused with reasons,
+  two of them signatures over another key type's message. §6.1 row 2
+  moved. Heights to follow when the network mines again.
 * **v2.46** (23 December 2026) — §6 item 5: the first size for a
   witness encryption under a hash-based verifier (EPOQUE, about 390 TB
   a key release, estimated), pointing to `REMAINING.md` §3.3a.

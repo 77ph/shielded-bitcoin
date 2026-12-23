@@ -1,0 +1,169 @@
+{
+ "network": "SHRINCSnet (custom signet), through the node built here (shrincsnet/bitcoin-dev hashcover at 7c25529)",
+ "date": "2026-12-23",
+ "p521_rules": "bip-p521-tapscript at e763b36: 66-byte packed key, key_version 0x04, 132/133-byte signature, 201 WU a check; active from height 6990",
+ "p521_pubkey_bytes": 66,
+ "shrincs_pubkey_bytes": 48,
+ "envelope_bytes": 700,
+ "feerate_sat_vb": 2,
+ "status": "all five accepted by the node's testmempoolaccept and sent; requested by both full-relay peers; no block found yet when recorded (the network's explorer was re-indexing from its genesis)",
+ "transactions": [
+  {
+   "case": "the split of the run's coin into four outputs and the rest, SHRINCS counter 5",
+   "txid": "8d09aa851531ea9e0613b6390286bd038966f52ed95f4d6642a72cf88af99453",
+   "witness_item_bytes": [
+    628,
+    58,
+    33
+   ],
+   "model_vsize": 448,
+   "weight": 1791,
+   "fee_sat": 916,
+   "outputs": 5,
+   "counter": 5
+  },
+  {
+   "case": "A: hybrid P-521 + SHRINCS stateful (counter 6), a 700-byte envelope",
+   "txid": "5bd92c172439529ed703fa14fb477323804ce023dafb42b67489bd4cea932d86",
+   "witness_item_bytes": [
+    644,
+    132,
+    826,
+    1
+   ],
+   "model_vsize": 498,
+   "weight": 1990,
+   "fee_sat": 1016,
+   "outputs": 1,
+   "p521_signature_bytes": 132,
+   "shrincs_signature_bytes": 644,
+   "counter": 6,
+   "hash_type": 0
+  },
+  {
+   "case": "B: P-521 alone, a 700-byte envelope",
+   "txid": "4560485aa89ff355082f62dad19dca635e7d73f5ec813bcb4eb962ccfe15f6c3",
+   "witness_item_bytes": [
+    132,
+    776,
+    1
+   ],
+   "model_vsize": 324,
+   "weight": 1293,
+   "fee_sat": 668,
+   "outputs": 1,
+   "p521_signature_bytes": 132,
+   "shrincs_signature_bytes": 0,
+   "counter": null,
+   "hash_type": 0
+  },
+  {
+   "case": "C: hybrid P-521 + SHRINCS stateful (counter 7), plain",
+   "txid": "7018e72de3ef3b22ddea07f73a73fdc7ea1f21f955e28aae0909488decc488fc",
+   "witness_item_bytes": [
+    660,
+    132,
+    118,
+    1
+   ],
+   "model_vsize": 324,
+   "weight": 1296,
+   "fee_sat": 668,
+   "outputs": 1,
+   "p521_signature_bytes": 132,
+   "shrincs_signature_bytes": 660,
+   "counter": 7,
+   "hash_type": 0
+  },
+  {
+   "case": "D: P-521 alone, plain, hash type 0x01",
+   "txid": "3018d0889f3fe79fe519b86859b2571f059822ea38de0ac930ff4bae74e59d91",
+   "witness_item_bytes": [
+    133,
+    68,
+    1
+   ],
+   "model_vsize": 146,
+   "weight": 584,
+   "fee_sat": 312,
+   "outputs": 1,
+   "p521_signature_bytes": 133,
+   "shrincs_signature_bytes": 0,
+   "counter": null,
+   "hash_type": 1
+  }
+ ],
+ "negatives": [
+  {
+   "case": "A: sound SHRINCS, one bit of the P-521 signature flipped",
+   "allowed": false,
+   "reject_reason": "mempool-script-verify-flag-failed (Invalid P-521 signature)"
+  },
+  {
+   "case": "A: sound SHRINCS, empty P-521 signature",
+   "allowed": false,
+   "reject_reason": "mempool-script-verify-flag-failed (Script failed an OP_CHECKSIGVERIFY operation)"
+  },
+  {
+   "case": "A: the two signatures in the other order",
+   "allowed": false,
+   "reject_reason": "mempool-script-verify-flag-failed (Invalid P-521 signature size)"
+  },
+  {
+   "case": "B: one bit of the P-521 signature flipped",
+   "allowed": false,
+   "reject_reason": "mempool-script-verify-flag-failed (Invalid P-521 signature)"
+  },
+  {
+   "case": "B: the P-521 signature one byte short",
+   "allowed": false,
+   "reject_reason": "mempool-script-verify-flag-failed (Invalid P-521 signature size)"
+  },
+  {
+   "case": "B: hash type 0x00 appended (133 bytes)",
+   "allowed": false,
+   "reject_reason": "mempool-script-verify-flag-failed (Invalid P-521 signature hash type)"
+  },
+  {
+   "case": "B: the R parity bit flipped",
+   "allowed": false,
+   "reject_reason": "mempool-script-verify-flag-failed (Invalid P-521 signature)"
+  },
+  {
+   "case": "B: signed over the SHRINCS message (key_version 0x03)",
+   "allowed": false,
+   "reject_reason": "mempool-script-verify-flag-failed (Invalid P-521 signature)"
+  },
+  {
+   "case": "B: signed over BIP 342's message (key_version 0x00)",
+   "allowed": false,
+   "reject_reason": "mempool-script-verify-flag-failed (Invalid P-521 signature)"
+  },
+  {
+   "case": "B: an empty P-521 signature",
+   "allowed": false,
+   "reject_reason": "mempool-script-verify-flag-failed (Script evaluated without error but finished with a false/empty top stack element)"
+  }
+ ],
+ "counters_used": [
+  0,
+  1,
+  2,
+  3,
+  4,
+  5,
+  6,
+  7
+ ],
+ "left_unspent": {
+  "txid": "8d09aa851531ea9e0613b6390286bd038966f52ed95f4d6642a72cf88af99453",
+  "vout": 4,
+  "value": 760440
+ },
+ "against_the_estimates_of_5.1d": {
+  "B reveal": "324 vB measured, 312 estimated: the 12 vB are the output script, P2MR (34 bytes) here against the P2WPKH (22) of the reveal the estimate was built on",
+  "A reveal": "498 vB measured with a 644-byte signature (counter 6); 474 at the estimate's first signature (548), against 462: the same 12 vB",
+  "D input": "146 vB whole; the input 92.5 after the 43-byte output and 10.5 of overhead, against 93",
+  "C input": "324 vB whole with a 660-byte signature; the input 270.5, 242.5 at the first signature, against 243"
+ }
+}
