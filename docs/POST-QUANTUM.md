@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.45)
+# The post-quantum thread: a study before any code (draft v2.46)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -3736,7 +3736,14 @@ coins are left at the same address. Output in
    code, no shielded-layer changes, recorded in `RUNS.md`; nothing more
    until a post-quantum output type exists on Bitcoin's own signet.
 5. **Not now**: anything that waits on BIP-360/361 activation, on a PQ
-   signature BIP, or on PIPEs over post-quantum keys.
+   signature BIP, or on PIPEs over post-quantum keys. *On the last
+   (23 December 2026): the first figure for a witness encryption
+   under a hash-based verifier is EPOQUE's estimate of about 390 TB a
+   key release, for statements of 2¹⁷ constraints with larger ones
+   "reduced to this size by recursion", security conjectured and a
+   quantum analysis called "still required" by its authors
+   (`REMAINING.md` §3.3a). The recursive proofs of §4.0 are the shape
+   such a lock would take as its statement; the size keeps it out.*
 
 Added in v1.5 (9 December 2026): none of the items changes. Bitcoin's
 design (§5.1c) gives items 2 and 7 a second reason, since a proof
@@ -3894,6 +3901,9 @@ Machine's copy, arXiv directly):
 
 ## 8. Changelog
 
+* **v2.46** (23 December 2026) — §6 item 5: the first size for a
+  witness encryption under a hash-based verifier (EPOQUE, about 390 TB
+  a key release, estimated), pointing to `REMAINING.md` §3.3a.
 * **v2.45** (23 December 2026) — §5.1i: one more spend by the run's
   key (counter 4) sent through the node built here and mined; five
   damaged copies of it refused by that node's script check, each

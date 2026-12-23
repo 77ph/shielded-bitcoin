@@ -1,4 +1,4 @@
-# What remains of §22, and why not now (draft v0.3)
+# What remains of §22, and why not now (draft v0.5)
 
 Status: a closing document for the paper's §22, the companion of the
 roadmap. Every item of §22 now ends in one of two ways: as an
@@ -385,13 +385,85 @@ counterexamples (2026/186 §5). The linear-verifier WE line "cannot be
 used to construct WE for Groth16 SNARK, which has a quadratic verifier"
 (2026/186 §1.3).
 
+### 3.3a Since October: that scheme broken, two successors [cited; read 23 December 2026]
+
+§3.3 was written on 29 October 2026 and describes the AADP as a
+standing candidate. It was not one by then, and this section corrects
+the record; §3.3 is left as written, as the account of 2026/175's own
+figures.
+
+* **The AADP and the original ADP are broken.** El Gebali, Rebenko,
+  Schofnegger, Soukhanov, *Breaking ADP-Based Witness Encryption*
+  (2026/1594, August 2026; three of its authors are authors of the
+  AADP): for sparse circuits, "the natural regime for both schemes",
+  commutators of the public ciphertext matrices have low rank, and
+  "elementary linear algebra on these matrices then recovers the
+  encrypted message directly from the public ciphertext, without
+  knowledge of any witness"; "we verify both in practice" (abstract).
+  Independently, 2026/1583 gives "a deterministic polynomial-time
+  attack that recovers the encrypted bit" of the original candidate
+  of [BIJ+20] (abstract).
+* **The successor by the same group: EPOQUE** (22 December 2026, on
+  its authors' site, no ePrint number yet). Three countermeasures
+  against that family of attacks, combined in its §5. For the same
+  BN254 verifier as 2026/175 (now n = 14 099 variables, m = 14 387
+  gates, with k = 25, g = 23, q = 348, d = 935) the ciphertext is
+  (n′ + 1) d² field elements with n′ = n + m − 2:
+
+      28 485 × 935² × 32 B = 7.97 × 10¹¹ B = 0.80 TB (0.72 TiB)     [computed]
+
+  against 3.72 × 10¹⁴ B in §3.3, a factor of 467. On BLS12-381,
+  "around 2 TB" (§5.4). Under a hash-based verifier (Spartan's first
+  sumcheck with WHIR, statements of 2¹⁷ constraints, a prover allowed
+  to run for days so that the proof stays under 20 KB), "about 390
+  TB", and "reducing the resulting ciphertext size is an open
+  problem" (§7). What has not changed: "We conjecture that ADP.Gen …
+  is extractably indistinguishable … We support this conjecture with
+  the analysis that follows" (§5.3); its theorem in an idealized
+  model needs more Koszul gadgets than the instance uses, and it
+  "only shows that this range suffices in an idealized model"
+  (§5.3); correctness rests on a heuristic assumption about the
+  decryptor's search (§5.1); the sizes are estimates, with no
+  implementation. Read here: §1–§5 and §7–§8; its cryptanalysis (§6
+  and the appendices) was not studied.
+* **A scheme with a proof: Praxis** (Tse, Vanjani, Vesely,
+  2026/2971, November 2026; from its abstract, the full text was
+  not read). "We … prove it extractable in the bilinear generic
+  group and random oracle models under Module-SIS. Our instantiation
+  encrypts to a Groth16 verifier on BN254, set up honestly, which
+  serves every NP relation at the same cost: at 100-bit security,
+  its ciphertext is 7.88 GiB" (8.46 GB), with encryption at 2^34.2
+  base-field multiplications and decryption at 2^33.0 on average,
+  and "Lean 4 proofs of correctness and extraction at this
+  instantiation's parameters". It is a pairing-based scheme: EPOQUE
+  says of it and its relatives that they "are more efficient in the
+  classical setting, whereas ADPs may allow for post-quantum
+  security" (§7).
+* **The curve both figures are given on.** The Ethereum Foundation's
+  notice of 6 December 2026: "BN254 should now be treated as
+  insecure, including against classical, non-quantum attackers"; it
+  describes no attack. Botrel's estimate (2026/2831, conditional on
+  hypotheses it lists) is about 2^95.4 for BN254 and 2^120.4 for
+  BLS12-381, with "neither curve" facing "a practical break today".
+  Its ledger counts instructions and does not price the attack's
+  memory, under 2¹²⁰ bytes in all on BLS12-381 and about 2⁹⁷ on
+  BN254, which the paper says no realistic memory-costed model could
+  supply without raising the cost (its §9.3; read in full here: §1,
+  §9, §10).
+  EPOQUE keeps BN254 as a benchmark "without claiming 100 bits of
+  security for the resulting application" (§1.2). This profile's
+  pairing curve is BLS12-381; neither scheme gives a measured or
+  proven figure on it (EPOQUE's 2 TB is called a preliminary
+  estimate).
+
 ### 3.4 Mapped onto this stack
 
 * **Per release.** One PIPE releases one key once. A peg-out is one
-  release, so one ciphertext of ≥ 338 TiB per withdrawal, generated at
-  deposit time for a statement that must already name the exit
-  condition. The number is for the authors' tailored SNARK over BN254
-  at ~100-bit security. A ciphertext that verified this profile's
+  release, so one ciphertext per withdrawal, generated at deposit
+  time for a statement that must already name the exit condition:
+  ≥ 338 TiB on the figures of §3.3, about 0.80 TB or 7.88 GiB on
+  those of §3.3a. The numbers are for verifiers over BN254 at a
+  nominal 100-bit security. A ciphertext that verified this profile's
   Groth16 proofs directly would be larger: |F| is 48 bytes on BLS12-381
   (× 1.5 in the formula) and a Groth16 verification is four Miller
   loops where the tailored verifier's "pairing equation" is counted
@@ -420,13 +492,23 @@ used to construct WE for Groth16 SNARK, which has a quadratic verifier"
 
 ### 3.5 Verdict
 
-Not now, by orders of magnitude and by an open problem. The only
-candidate the PIPEs authors consider implementable needs ≈ 3.7 × 10¹⁴
-bytes per key release, has no end-to-end implementation, rests on a
-heuristic security claim whose soundness conditions the authors list as
-open, and releases a key once, which fits a peg-out and not the fee
-vault. The item reopens when a WE for a SNARK verifier exists with a
-security reduction and ciphertexts measured in megabytes, or when
+Not now, by orders of magnitude and by an open problem. As written in
+October: the only candidate the PIPEs authors consider implementable
+needs ≈ 3.7 × 10¹⁴ bytes per key release, has no end-to-end
+implementation, rests on a heuristic security claim whose soundness
+conditions the authors list as open, and releases a key once, which
+fits a peg-out and not the fee vault. As it stands on 23 December
+2026 (§3.3a): that candidate is broken; its successor is estimated at
+0.80 TB with security still a conjecture; a scheme with a proof in
+idealized models is at 7.88 GiB for a Groth16 verifier, on a curve
+now treated as insecure and not this profile's; none has an
+implementation of a PIPE, and each releases a key once. The distance
+to the condition below went from about eight orders of magnitude to
+about three or four on the proven scheme's figure, and the verdict
+does not move. The item reopens when a WE for a SNARK verifier exists with a
+security reduction, on a curve at this profile's security level, and
+ciphertexts measured in megabytes (one is made for every locked
+output and has to be published for whoever withdraws), or when
 Bitcoin gains a covenant opcode, at which point the vault's rule R1–R5
 and the withdraw flow are the specification to enforce.
 
@@ -478,6 +560,22 @@ refuses non-browser clients.
 * [2026/175] Soukhanov, Rebenko, El Gebali, Komarov, Kilinc-Alper,
   Abdalla, Towa, *Implementable Witness Encryption from Arithmetic
   Affine Determinant Programs*. §1, §3, §3.5, §4.10.
+* [2026/1594] El Gebali, Rebenko, Schofnegger, Soukhanov, *Breaking
+  ADP-Based Witness Encryption*. Abstract.
+* [2026/1583] Jo, *Cryptanalysis of a Candidate Witness Encryption
+  Scheme for Affine Determinant Programs*. Abstract.
+* [EPOQUE] Soukhanov, Rebenko, El Gebali, Komarov, Kilinc-Alper,
+  Abdalla, Towa, Schofnegger, Brandt, *EPOQUE: Efficient Witness
+  Encryption for NP from Generalized Affine Determinant Programs
+  Towards a Post-Quantum Era*, 22 December 2026,
+  `allocinit.xyz/uploads/epoque.pdf` (SHA-256 `cb735881…2a6dd7c870`
+  as read). §1–§5, §7, §8.
+* [2026/2971] Tse, Vanjani, Vesely, *Praxis: Practical Witness
+  Encryption for NP*. Abstract.
+* [2026/2831] Botrel, *Twisted Towers: Fully Costed Special Tower NFS
+  Attacks on BLS12-381 and BN254*. Abstract.
+* Ethereum Foundation, *A security warning about the BN254 curve*,
+  6 December 2026, `blog.ethereum.org/2026/12/06/bn254-security-warning`.
 * [2024/916] Lipmaa, *Polymath: Groth16 Is Not The Limit*, CRYPTO 2024.
   §1, Table 1.
 * [2024/1245] Dellepere, Mishra, Shirzad, *Garuda and Pari: Faster and
@@ -509,6 +607,12 @@ Measurements: `experiments/twochain` (both 2-chains, `--prove`) and
 
 ## 6. Changelog
 
+* **v0.5** (23 December 2026) — §3.3a: the AADP of §3.3 was broken in
+  August 2026 (2026/1594), which §3.3 of 29 October did not say; its
+  successor EPOQUE (0.80 TB estimated, security conjectured) and
+  Praxis (7.88 GiB, proven in idealized models, on BN254); the BN254
+  notice. §3.4 and §3.5 follow; the verdict does not move, and its
+  condition now names the curve.
 * **v0.4** (17 November 2026) — the note after the §4 table: variant A
   and its accumulated replay proof, and what they change for §2 and the
   §22.2 row.

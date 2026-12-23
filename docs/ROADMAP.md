@@ -243,9 +243,11 @@ behaviour side by side, recorded in `RUNS.md`.
 ### Closed without implementation, with numbers (`REMAINING.md`, reviewed: `REVIEW-REMAINING.md`)
 
 * Peg-in and peg-out through PIPEs v2 (§20.4, §22.3; ePrint 2026/186):
-  the only WE instantiation its authors consider implementable needs
-  ≈ 338 TiB per key release, has no implementation, rests on a
-  heuristic security claim, and releases a key once (`REMAINING.md` §3).
+  the WE instantiation it names (≈ 338 TiB per key release) was
+  broken in August 2026; its successor is estimated at 0.80 TB with
+  conjectured security, and a scheme with a proof in idealized models
+  at 7.88 GiB on BN254; none has an implementation of a PIPE, and
+  each releases a key once (`REMAINING.md` §3, §3.3a).
 * Proof systems with smaller proofs (Polymath, Pari; §22.1): 16–32
   bytes per envelope, ≤ 3.9 % of the carrier, against a new
   circuit-specific setup without a published ceremony, a different
