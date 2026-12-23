@@ -160,3 +160,19 @@ state file before signing). Five damaged copies made from that one
 signature go to `testmempoolaccept`, which names a reason and
 broadcasts nothing; the sound one is sent through the node and
 waited for. Run on 23 December 2026: `data/shrincsnet-node2.json`.
+
+`shrincsnet_p521.py` puts P-521 keys beside the SHRINCS one, under
+bip-p521-tapscript as the network's node enforces it from height
+6990 (`docs/POST-QUANTUM.md` §5.1j):
+
+    python3 -I shrincsnet_p521.py /path/to/shrincs-bip state.json [--no-wait] /path/to/bitcoin-cli -datadir=<the node's>
+
+The coin is split into four one-leaf outputs (a hybrid
+`<p521> OP_CHECKSIGVERIFY <shrincs> OP_CHECKSHRINCS` leaf and a
+`<p521> OP_CHECKSIG` leaf, each with and without the 700-byte inert
+branch) and each is spent once; SHRINCS counters 5, 6 and 7 are used
+and recorded as before. Ten damaged copies go to `testmempoolaccept`;
+none needs a second SHRINCS signature. `p521_packed.py` is the P-521
+signer (bip-p521-schnorr's packed encoding), checked against the
+node's vectors with `python3 -I p521_packed.py <vectors.json>`. Run
+on 23 December 2026: `data/shrincsnet-p521.json`.
