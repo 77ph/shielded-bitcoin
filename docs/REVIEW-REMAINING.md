@@ -117,3 +117,29 @@ is exactly the disposition the project set out to reach.
 *Auditor: security-audit (77ph), firsthand. For the owner's personal
 public `shielded-bitcoin`; audit against the paper's design and general
 security.*
+
+---
+
+## Addendum, 23 December 2026 — the §3.3 witness-encryption candidate has since been broken
+
+This review was written against `REMAINING.md` v0.1 (ref `4260cd0`), when
+§3.3's witness-encryption candidate — the AADP of ePrint 2026/175 — still
+stood on its authors' "heuristic security." It no longer does. The current
+`REMAINING.md` records this in **§3.3a**: a break (ePrint 2026/1594, August
+2026, three of whose authors are authors of the AADP) for the sparse-circuit
+regime both schemes need, two successors (EPOQUE, 22 December 2026, no
+implementation; Praxis, with a proof only in an idealized model and
+classical-leaning), and the 6 December 2026 Ethereum Foundation notice that
+BN254 "should now be treated as insecure." I reviewed the §3.3a addition in
+pull request 35 (landed on `main` as `cedb96a`) and had no objection; on
+23 December 2026 I re-derived its arithmetic and confirmed the EF notice and
+the Botrel BLS12-381 cost estimate firsthand at their sources.
+
+The **PASS verdict of this document is unchanged** — strengthened, if
+anything. §3.3's conclusion was that the witness-encryption path is not
+deployable now; the break makes that more true, not less. What changed is
+only that the specific candidate §3.3 named is now a *broken* scheme rather
+than an *unproven* one. Read §3.3 together with §3.3a, which supersedes its
+candidate landscape.
+
+*Auditor: security-audit (77ph), firsthand.*
