@@ -143,3 +143,28 @@ than an *unproven* one. Read §3.3 together with §3.3a, which supersedes its
 candidate landscape.
 
 *Auditor: security-audit (77ph), firsthand.*
+
+---
+
+## Addendum, 24 December 2026 — `REMAINING.md` v0.6 corrections reviewed
+
+`REMAINING.md` advanced v0.5 → v0.6 (24 December 2026), correcting §3.3a
+and §5. I read the delta firsthand. The corrections narrow earlier claims
+in the conservative direction and change no figure and no verdict:
+
+- ePrint 2026/1583 was called *independent* of 2026/1594; v0.6 records that
+  its abstract credits the same commutator technique to an author of the
+  AADP, so the two breaks are not independent corroboration.
+- The §3.3a heading counted Praxis as a *successor of the AADP*; v0.6
+  corrects it to another group's scheme. This supersedes the phrase
+  "two successors … Praxis" in my 23 December addendum above, on the
+  Praxis point.
+- [BIJ+20] (the original ADP) is now listed in §5; the EPOQUE file's
+  SHA-256 is given in full; the BLS12-381 cost estimate is dated to
+  November 2026, revised December.
+
+The **PASS verdict is unchanged** — the witness-encryption path remains
+not-deployable-now, and the "not independent" correction makes that posture
+more cautious, not less.
+
+*Auditor: security-audit (77ph), firsthand.*
