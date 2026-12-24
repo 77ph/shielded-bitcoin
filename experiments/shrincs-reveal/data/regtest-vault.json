@@ -1,0 +1,237 @@
+{
+ "node": "/Satoshi:32.99.0/",
+ "tree": "unbalanced, depth 15, 16 leaves",
+ "today": {
+  "payout_vsize_p2wpkh_one_input_two_outputs": 141
+ },
+ "script_bytes": 50,
+ "phase_a": {
+  "deposits": 4,
+  "payouts": [
+   {
+    "counter": 0,
+    "signature_bytes": 548,
+    "vsize": 277,
+    "fee_rate": 2.0,
+    "change_to": "S1",
+    "policy": "allowed"
+   },
+   {
+    "counter": 1,
+    "signature_bytes": 564,
+    "vsize": 281,
+    "fee_rate": 2.0,
+    "change_to": "S1",
+    "policy": "allowed"
+   },
+   {
+    "counter": 2,
+    "signature_bytes": 580,
+    "vsize": 285,
+    "fee_rate": 2.0,
+    "change_to": "S1",
+    "policy": "allowed"
+   },
+   {
+    "counter": 3,
+    "signature_bytes": 596,
+    "vsize": 289,
+    "fee_rate": 2.0,
+    "change_to": "S1",
+    "policy": "allowed"
+   },
+   {
+    "counter": 4,
+    "signature_bytes": 612,
+    "vsize": 293,
+    "fee_rate": 2.0,
+    "change_to": "S1",
+    "policy": "allowed"
+   },
+   {
+    "counter": 5,
+    "signature_bytes": 628,
+    "vsize": 297,
+    "fee_rate": 2.0,
+    "change_to": "S1",
+    "policy": "allowed"
+   },
+   {
+    "counter": 6,
+    "signature_bytes": 644,
+    "vsize": 301,
+    "fee_rate": 2.0,
+    "change_to": "S1",
+    "policy": "allowed"
+   },
+   {
+    "counter": 7,
+    "signature_bytes": 660,
+    "vsize": 305,
+    "fee_rate": 2.0,
+    "change_to": "S1",
+    "policy": "allowed"
+   },
+   {
+    "counter": 8,
+    "signature_bytes": 677,
+    "vsize": 309,
+    "fee_rate": 2.01,
+    "change_to": "S1",
+    "policy": "allowed"
+   },
+   {
+    "counter": 9,
+    "signature_bytes": 693,
+    "vsize": 313,
+    "fee_rate": 2.01,
+    "change_to": "S1",
+    "policy": "allowed"
+   },
+   {
+    "counter": 10,
+    "signature_bytes": 709,
+    "vsize": 317,
+    "fee_rate": 2.01,
+    "change_to": "S1",
+    "policy": "allowed"
+   },
+   {
+    "counter": 11,
+    "signature_bytes": 725,
+    "vsize": 321,
+    "fee_rate": 2.01,
+    "change_to": "S1",
+    "policy": "allowed"
+   },
+   {
+    "counter": 12,
+    "signature_bytes": 741,
+    "vsize": 325,
+    "fee_rate": 2.01,
+    "change_to": "S1",
+    "policy": "allowed"
+   },
+   {
+    "counter": 13,
+    "signature_bytes": 757,
+    "vsize": 329,
+    "fee_rate": 2.01,
+    "change_to": "S1",
+    "policy": "allowed"
+   },
+   {
+    "counter": 14,
+    "signature_bytes": 773,
+    "vsize": 333,
+    "fee_rate": 2.01,
+    "change_to": "S2",
+    "policy": "allowed"
+   },
+   {
+    "counter": 15,
+    "signature_bytes": 773,
+    "vsize": 333,
+    "fee_rate": 2.01,
+    "change_to": "S2",
+    "policy": "allowed"
+   }
+  ],
+  "counter_past_the_tree": "the reference signs, and the signature has 5777 bytes: the stateless half",
+  "coins_left_on_s1": 2,
+  "stateless_sweep": {
+   "inputs": 2,
+   "signature_bytes": [
+    5777,
+    5777
+   ],
+   "vsize": 3053,
+   "fee_rate": 2.01,
+   "policy": "allowed"
+  },
+  "coins_on_s2_after": 3,
+  "deposit_to_retired_s1": {
+   "signature_bytes": 5777,
+   "vsize": 1553,
+   "policy": "allowed"
+  }
+ },
+ "phase_b": {
+  "payouts": [
+   {
+    "counter": 0,
+    "signature_bytes": 548,
+    "vsize": 277
+   },
+   {
+    "counter": 1,
+    "signature_bytes": 564,
+    "vsize": 281
+   },
+   {
+    "counter": 2,
+    "signature_bytes": 580,
+    "vsize": 285
+   },
+   {
+    "counter": 3,
+    "signature_bytes": 596,
+    "vsize": 289
+   },
+   {
+    "counter": 4,
+    "signature_bytes": 612,
+    "vsize": 293
+   },
+   {
+    "counter": 5,
+    "signature_bytes": 628,
+    "vsize": 297
+   }
+  ],
+  "withheld": {
+   "counter": 6,
+   "valid_alone": "valid"
+  },
+  "same_counter_other_message": {
+   "also_valid_alone": "valid",
+   "signatures_differ": true,
+   "messages_differ": true
+  },
+  "restored_signer_reads": {
+   "confirmed_spends_under_s2": 6,
+   "signature_bytes_seen": [
+    548,
+    564,
+    580,
+    596,
+    612,
+    628
+   ],
+   "counter_actually_used": 7,
+   "lower_bound_is_short_by": 1,
+   "as_expected": true
+  },
+  "stateless_move": {
+   "inputs": 4,
+   "signature_bytes": [
+    5777,
+    5777,
+    5777,
+    5777
+   ],
+   "vsize": 6052,
+   "fee_rate": 2.01,
+   "policy": "allowed"
+  },
+  "withheld_after_the_move": "block refused: TestBlockValidity failed: bad-txns-inputs-missingorspent, CheckTxInputs: inputs missing/spent in transaction e254a1b88057d46df3c76ed8c9232293096060e18",
+  "coins_on_s3": 1
+ },
+ "negatives": {
+  "payout signed with the previous key": "block refused: TestBlockValidity failed: block-script-verify-flag-failed (Invalid SHRINCS signature), input 0 of f5f1b4e54b25f39342dc26d01f546716712943bcb28929e5f5f7",
+  "one bit of the signature flipped": "block refused: TestBlockValidity failed: block-script-verify-flag-failed (Invalid SHRINCS signature), input 0 of be17afea1ac047df91f31e99febc3b53276202c4515a7b1c1244",
+  "payout amount changed after signing": "block refused: TestBlockValidity failed: block-script-verify-flag-failed (Invalid SHRINCS signature), input 0 of 44ba3d9487f2391a95b2cacdebb05ee81739bf9e5fbf923f62da"
+ },
+ "height": 137,
+ "run": "24 December 2026, regtest of bitcoin-hashcover/bitcoin at 4c336d6 (build5), shrincs-bip at 9a04e76, regtest_vault.py"
+}
