@@ -118,6 +118,37 @@ else is **unaccounted**. A spend with an unaccounted output is a
 **breach**. The ledger rolls back with the blocks it was read from, the
 Postgres store keeps it, and `U(h)` is its unspent value.
 
+"The vault script" is a **chain of scripts**. The profile names the
+first; a spend of vault coins that carries exactly one **succession
+mark** — a zero-value `OP_RETURN` output whose data is the tag
+`sb/vault/next` followed by a scriptPubKey not yet in the chain — and
+pays exactly one output to that script adds the script to the chain, as
+its current member, from that spend on. That output is change; anything
+else about the spend classifies as above. (Change is decided before
+a release: a burn whose payout script is a script of the chain would
+never show as released, so `sb withdraw` refuses every script of the
+chain as a destination, as it refused the vault's before.) A mark that spends nothing of
+the vault, two marks, a mark for a script already in the chain or one no
+output pays name nothing, and the outputs classify as without it (so a
+payment to an unknown script stays unaccounted). Every script of the
+chain funds the vault and is spent from it: a deposit to a retired one
+still counts, and a mint may pay any of them, though `sb mint` pays the
+current one. The chain shrinks with a rollback of the spend that grew
+it. The mark is read in a transaction that is not a carrier; the
+indexer's API serves a block's successions beside its carriers, with
+the same proof of position, so that a proof client (a light replay,
+whose ledger is partial and backs nothing) follows the chain of scripts
+and accepts the same mints as a full one. `sb payouts --succeed` makes the succession to a fresh receive
+address of the operator wallet, in the first payout's change or, with
+nothing pending, by moving every coin; `sb status` prints the chain once
+it has two scripts. This is the rule a key with a bounded number of
+signatures needs: the next key's script enters the chain in a spend the
+current key signs, before the current key runs out
+([`POST-QUANTUM.md`](POST-QUANTUM.md) §5.1h, §5.1k). The vault is still
+one operator: a succession is the operator's own act, and the chain
+makes it visible rather than preventing a dishonest one (a successor the
+operator does not control shows as a breach at its first spend).
+
 The rule gates the two places value moves:
 
 * `sb payouts` pays a pending burn `v` only while nothing halts — no

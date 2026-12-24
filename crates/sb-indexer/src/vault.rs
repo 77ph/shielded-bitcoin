@@ -11,11 +11,22 @@
 //! script is neither a release nor a loss; anything else leaving is
 //! **unaccounted** — a breach that halts minting and payouts (`sb status`
 //! lists it) until the deployment's owner has looked at it.
+//!
+//! The vault is a **chain of scripts**, not one script: the profile names
+//! the first, and a spend of vault coins that carries one mark output
+//! (`OP_RETURN` with [`SUCCESSION_TAG`] and a script) and pays exactly one
+//! output to that script adds the script to the chain, as its current
+//! member. Every script of the chain funds the vault and is spent from it;
+//! change to any of them is change; a mint pays any of them. This is how a
+//! key hands the vault on through its change (`docs/POST-QUANTUM.md`
+//! §5.1h, §5.1k): a signature scheme with a bounded number of signatures
+//! per key needs the next key's script in the chain before the current one
+//! runs out, signed by the key it replaces.
 
 use std::collections::HashSet;
 
 use bitcoin::hashes::Hash;
-use bitcoin::{OutPoint, ScriptBuf, Transaction};
+use bitcoin::{OutPoint, Script, ScriptBuf, Transaction};
 use serde::{Deserialize, Serialize};
 
 use sb_core::event::{AcceptedEvent, EventKind, txid_hex};
@@ -26,6 +37,42 @@ use crate::hexbytes;
 /// Blocks after which an accepted burn without a release on the chain is
 /// overdue (`sb status`): a day of blocks.
 pub const PAYOUT_WITHIN: u32 = 144;
+
+/// The tag of the output that names a vault spend's successor script:
+/// `OP_RETURN <tag || scriptPubKey>`.
+pub const SUCCESSION_TAG: &[u8] = b"sb/vault/next";
+
+/// The mark output's script for a succession to `next`.
+pub fn succession_mark(next: &Script) -> ScriptBuf {
+    let data = [SUCCESSION_TAG, next.as_bytes()].concat();
+    bitcoin::script::Builder::new()
+        .push_opcode(bitcoin::opcodes::all::OP_RETURN)
+        .push_slice(bitcoin::script::PushBytesBuf::try_from(data).expect("a script fits a push"))
+        .into_script()
+}
+
+/// The script a mark output names, if `spk` is one: `OP_RETURN` and one
+/// push of the tag followed by a non-empty script, nothing else.
+pub fn succession_named(spk: &Script) -> Option<ScriptBuf> {
+    use bitcoin::script::Instruction;
+    let mut it = spk.instructions();
+    match it.next() {
+        Some(Ok(Instruction::Op(bitcoin::opcodes::all::OP_RETURN))) => {}
+        _ => return None,
+    }
+    let data = match it.next() {
+        Some(Ok(Instruction::PushBytes(b))) => b.as_bytes(),
+        _ => return None,
+    };
+    if it.next().is_some() {
+        return None;
+    }
+    let rest = data.strip_prefix(SUCCESSION_TAG)?;
+    if rest.is_empty() {
+        return None;
+    }
+    Some(ScriptBuf::from_bytes(rest.to_vec()))
+}
 
 /// An output on the vault script.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -63,6 +110,14 @@ pub struct VaultSpend {
     pub released: Vec<Release>,
     /// Value to scripts no pending burn called for: a breach when non-zero.
     pub unaccounted: u64,
+    /// The script this spend added to the vault's chain, when it carried a
+    /// succession mark and paid that script.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "hexbytes::opt_bytes"
+    )]
+    pub next_script: Option<Vec<u8>>,
 }
 
 impl VaultSpend {
@@ -164,30 +219,98 @@ impl VaultLedger {
             .position(|o| o.spent_at.is_none() && o.txid == txid && o.vout == op.vout)
     }
 
-    /// Does `tx` spend a vault output, does it pay the vault script?
-    pub fn touches(&self, tx: &Transaction, vault: &ScriptBuf) -> (bool, bool) {
+    /// The vault's chain of scripts: `first` (the profile's) and every
+    /// successor the spends added, in order; the last is the current one.
+    pub fn chain(&self, first: &ScriptBuf) -> Vec<ScriptBuf> {
+        let mut chain = vec![first.clone()];
+        chain.extend(
+            self.spends
+                .iter()
+                .filter_map(|s| s.next_script.as_ref())
+                .map(|b| ScriptBuf::from_bytes(b.clone())),
+        );
+        chain
+    }
+
+    /// The script a deposit is told to pay: the chain's last.
+    pub fn current(&self, first: &ScriptBuf) -> ScriptBuf {
+        self.chain(first).pop().expect("the chain has its first")
+    }
+
+    /// Is `spk` a script of the vault's chain?
+    pub fn in_chain(&self, first: &ScriptBuf, spk: &Script) -> bool {
+        self.chain(first).iter().any(|s| s.as_script() == spk)
+    }
+
+    /// Does `tx` spend a vault output, does it pay a script of the chain?
+    pub fn touches(&self, tx: &Transaction, first: &ScriptBuf) -> (bool, bool) {
         let spends = tx
             .input
             .iter()
             .any(|i| self.unspent_index(&i.previous_output).is_some());
-        let pays = tx.output.iter().any(|o| o.script_pubkey == *vault);
+        let chain = self.chain(first);
+        let pays = tx.output.iter().any(|o| chain.contains(&o.script_pubkey));
         (spends, pays)
+    }
+
+    /// The successor a vault spend names: exactly one mark output, naming a
+    /// script not in the chain, and exactly one output paying it. Anything
+    /// else (two marks, a mark alone, a mark for a known script) names none,
+    /// and the outputs classify as they would without the mark.
+    fn successor(tx: &Transaction, chain: &[ScriptBuf]) -> Option<ScriptBuf> {
+        let mut marks = tx
+            .output
+            .iter()
+            .filter_map(|o| succession_named(&o.script_pubkey));
+        let next = marks.next()?;
+        if marks.next().is_some() || chain.contains(&next) {
+            return None;
+        }
+        let paying = tx.output.iter().filter(|o| o.script_pubkey == next).count();
+        (paying == 1).then_some(next)
     }
 
     /// Record one transaction of block `height`. `pending` is what the
     /// operator owes before it, in acceptance order (unused unless the
     /// transaction spends the vault): each output paying a pending burn's
-    /// script exactly its value releases that burn, once.
+    /// script exactly its value releases that burn, once. A succession
+    /// mark is read.
     pub fn scan_tx(
         &mut self,
         height: u32,
         tx: &Transaction,
-        vault: &ScriptBuf,
-        mut pending: Vec<PendingBurn>,
+        first: &ScriptBuf,
+        pending: Vec<PendingBurn>,
     ) {
-        let (spends, pays) = self.touches(tx, vault);
+        self.scan_tx_in(height, tx, first, pending, true)
+    }
+
+    /// [`scan_tx`](Self::scan_tx) with the succession mark read only when
+    /// `succession` is set: replay clears it for a carrier transaction, so
+    /// that a light replay, which is served the successions beside the
+    /// carriers and cannot tell a carrier's mark from a stranger's, reads
+    /// the same chain as a full one.
+    pub fn scan_tx_in(
+        &mut self,
+        height: u32,
+        tx: &Transaction,
+        first: &ScriptBuf,
+        mut pending: Vec<PendingBurn>,
+        succession: bool,
+    ) {
+        let (spends, pays) = self.touches(tx, first);
         if !spends && !pays {
             return;
+        }
+        let mut chain = self.chain(first);
+        // a succession is signed by the vault's own key: only a spend names one
+        let next = if spends && succession {
+            Self::successor(tx, &chain)
+        } else {
+            None
+        };
+        if let Some(n) = &next {
+            chain.push(n.clone());
         }
         let txid = tx.compute_txid().to_byte_array();
         let mut taken = 0u64;
@@ -204,7 +327,7 @@ impl VaultLedger {
         let mut unaccounted = 0u64;
         for (vout, o) in tx.output.iter().enumerate() {
             let value = o.value.to_sat();
-            if o.script_pubkey == *vault {
+            if chain.contains(&o.script_pubkey) {
                 self.outputs.push(VaultOutput {
                     height,
                     txid,
@@ -218,6 +341,10 @@ impl VaultLedger {
                 continue;
             }
             if !spends {
+                continue;
+            }
+            // the mark of this spend's own succession carries no value
+            if next.is_some() && value == 0 && succession_named(&o.script_pubkey).is_some() {
                 continue;
             }
             match pending
@@ -242,8 +369,29 @@ impl VaultLedger {
                 returned,
                 released,
                 unaccounted,
+                next_script: next.map(|n| n.to_bytes()),
             });
         }
+    }
+
+    /// A light replay's record of a succession the indexer served beside
+    /// the carriers: the chain grows by the script the mark names, with
+    /// nothing else known of the spend (the ledger is partial and backs
+    /// nothing). A transaction without a well-formed mark records nothing.
+    pub fn note_succession(&mut self, height: u32, tx: &Transaction, first: &ScriptBuf) {
+        let chain = self.chain(first);
+        let Some(next) = Self::successor(tx, &chain) else {
+            return;
+        };
+        self.spends.push(VaultSpend {
+            height,
+            txid: tx.compute_txid().to_byte_array(),
+            taken: 0,
+            returned: 0,
+            released: Vec::new(),
+            unaccounted: 0,
+            next_script: Some(next.to_bytes()),
+        });
     }
 
     /// Undo every block above `height`.
@@ -480,5 +628,148 @@ mod tests {
         // the file keeps it
         let json = serde_json::to_string(&l).unwrap();
         assert_eq!(serde_json::from_str::<VaultLedger>(&json).unwrap(), l);
+    }
+
+    #[test]
+    fn a_marked_spend_hands_the_vault_on_through_its_change() {
+        let v = vault();
+        let s2 = ScriptBuf::from_bytes([vec![0x00, 0x14], vec![0xdd; 20]].concat());
+        let s3 = ScriptBuf::from_bytes([vec![0x00, 0x14], vec![0xee; 20]].concat());
+        let dest = ScriptBuf::from_bytes([vec![0x00, 0x14], vec![0xbb; 20]].concat());
+        assert_eq!(succession_named(&succession_mark(&s2)), Some(s2.clone()));
+        assert_eq!(succession_named(&v), None);
+        let mut l = VaultLedger::default();
+        let f1 = pay(vec![(v.clone(), 10_000)], vec![(Txid::all_zeros(), 0)]);
+        l.scan_tx(1, &f1, &v, vec![]);
+        // a mark in a transaction that spends nothing of the vault names
+        // nothing: no vault key signed it
+        let stray = pay(
+            vec![(succession_mark(&s2), 0), (s2.clone(), 5)],
+            vec![(Txid::all_zeros(), 1)],
+        );
+        l.scan_tx(1, &stray, &v, vec![]);
+        assert_eq!((l.chain(&v), l.unspent()), (vec![v.clone()], 10_000));
+        // a payout whose change goes to S2 under a mark: a release, the
+        // change counted as returned, S2 the current script from here
+        let r = pay(
+            vec![
+                (dest.clone(), 700),
+                (succession_mark(&s2), 0),
+                (s2.clone(), 9_200),
+            ],
+            vec![(f1.compute_txid(), 0)],
+        );
+        l.scan_tx(2, &r, &v, vec![burn(1, &dest, 700)]);
+        let s = l.spends.last().unwrap();
+        assert_eq!(
+            (
+                s.taken,
+                s.returned,
+                s.unaccounted,
+                s.fee(),
+                s.released.len()
+            ),
+            (10_000, 9_200, 0, 100, 1)
+        );
+        assert_eq!(s.next_script.as_deref(), Some(s2.as_bytes()));
+        assert_eq!(l.chain(&v), vec![v.clone(), s2.clone()]);
+        assert_eq!(l.current(&v), s2);
+        assert!(l.in_chain(&v, &s2) && l.in_chain(&v, &v) && !l.in_chain(&v, &s3));
+        assert_eq!(l.unspent(), 9_200);
+        // a deposit to the retired script still counts
+        let late = pay(vec![(v.clone(), 1_000)], vec![(Txid::all_zeros(), 2)]);
+        l.scan_tx(3, &late, &v, vec![]);
+        assert_eq!((l.unspent(), l.unspent_count()), (10_200, 2));
+        // two marks, a mark for a script already in the chain, and a mark
+        // whose script no output pays name no successor; the outputs then
+        // classify as without the mark (an unknown script is unaccounted)
+        let two = pay(
+            vec![
+                (succession_mark(&s3), 0),
+                (succession_mark(&dest), 0),
+                (s3.clone(), 100),
+                (s2.clone(), 9_000),
+            ],
+            vec![(r.compute_txid(), 2)],
+        );
+        let mut c = l.clone();
+        c.scan_tx(4, &two, &v, vec![]);
+        let s = c.spends.last().unwrap();
+        assert_eq!(
+            (s.next_script.clone(), s.unaccounted, s.returned),
+            (None, 100, 9_000)
+        );
+        assert!(s.is_breach());
+        let known = pay(
+            vec![(succession_mark(&v), 0), (v.clone(), 9_100)],
+            vec![(r.compute_txid(), 2)],
+        );
+        let mut c = l.clone();
+        c.scan_tx(4, &known, &v, vec![]);
+        let s = c.spends.last().unwrap();
+        assert_eq!(
+            (s.next_script.clone(), s.unaccounted, s.returned),
+            (None, 0, 9_100)
+        );
+        let alone = pay(
+            vec![(succession_mark(&s3), 0), (s2.clone(), 9_100)],
+            vec![(r.compute_txid(), 2)],
+        );
+        let mut c = l.clone();
+        c.scan_tx(4, &alone, &v, vec![]);
+        let s = c.spends.last().unwrap();
+        assert_eq!((s.next_script.clone(), s.unaccounted), (None, 0));
+        assert_eq!(c.chain(&v).len(), 2);
+        // a mark that carries value: the value is unaccounted
+        let paid_mark = pay(
+            vec![(succession_mark(&s3), 10), (s3.clone(), 9_000)],
+            vec![(r.compute_txid(), 2)],
+        );
+        let mut c = l.clone();
+        c.scan_tx(4, &paid_mark, &v, vec![]);
+        let s = c.spends.last().unwrap();
+        assert_eq!(
+            (s.next_script.as_deref(), s.unaccounted, s.returned),
+            (Some(s3.as_bytes()), 10, 9_000)
+        );
+        // a second succession from S2 to S3 with every coin moved, then a
+        // rollback below it: S3 leaves the chain with its outputs
+        let on = pay(
+            vec![(succession_mark(&s3), 0), (s3.clone(), 10_000)],
+            vec![(r.compute_txid(), 2), (late.compute_txid(), 0)],
+        );
+        l.scan_tx(5, &on, &v, vec![]);
+        assert_eq!(l.chain(&v), vec![v.clone(), s2.clone(), s3.clone()]);
+        assert_eq!((l.unspent(), l.unspent_count()), (10_000, 1));
+        l.rollback_to(4);
+        assert_eq!(l.chain(&v), vec![v.clone(), s2.clone()]);
+        assert_eq!((l.unspent(), l.unspent_count()), (10_200, 2));
+        // a light replay follows the chain from the served succession alone,
+        // backing nothing; a carrier's mark is not read by either replay
+        let mut light = VaultLedger {
+            partial: true,
+            ..VaultLedger::default()
+        };
+        light.note_succession(1, &stray, &v);
+        light.note_succession(2, &r, &v);
+        assert_eq!(light.chain(&v), vec![v.clone(), s2.clone()]);
+        assert_eq!((light.unspent(), light.spends.len()), (0, 1));
+        let mut c = VaultLedger::default();
+        c.scan_tx(1, &f1, &v, vec![]);
+        c.scan_tx_in(2, &r, &v, vec![burn(1, &dest, 700)], false);
+        assert_eq!(c.chain(&v), vec![v.clone()]);
+        assert_eq!(c.spends.last().unwrap().unaccounted, 9_200);
+        // the file keeps the chain, and a file from before the chain loads
+        let json = serde_json::to_string(&l).unwrap();
+        assert_eq!(serde_json::from_str::<VaultLedger>(&json).unwrap(), l);
+        let old =
+            r#"{"height":2,"txid":"00","taken":1,"returned":0,"released":[],"unaccounted":0}"#
+                .replace("\"00\"", &format!("\"{}\"", "00".repeat(32)));
+        assert_eq!(
+            serde_json::from_str::<VaultSpend>(&old)
+                .unwrap()
+                .next_script,
+            None
+        );
     }
 }

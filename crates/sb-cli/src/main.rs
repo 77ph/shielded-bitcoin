@@ -338,6 +338,12 @@ enum Cmd {
         fee_rate: u64,
         #[arg(long)]
         no_broadcast: bool,
+        /// Hand the vault on to a fresh receive address of this wallet: the
+        /// first payout's change (every coin, with nothing pending) goes to
+        /// it under the succession mark, and replay's ledger makes it the
+        /// vault's current script (docs/BOUNDARY.md, "Supply").
+        #[arg(long)]
+        succeed: bool,
     },
     /// Pay transparent coins from the wallet's funding address (e.g. to fund another wallet's fees).
     FundSend {
@@ -735,7 +741,7 @@ impl Ctx {
             .receive_address(Self::funding_state(wallet))
     }
 
-    /// The dev boundary's vault script, if the profile has one.
+    /// The dev boundary's first vault script, if the profile has one.
     fn vault_script(&self) -> Result<Option<bitcoin::ScriptBuf>> {
         Ok(match &self.deployment.boundary {
             Some(b) => Some(bitcoin::ScriptBuf::from_bytes(hex::decode(
@@ -743,6 +749,22 @@ impl Ctx {
             )?)),
             None => None,
         })
+    }
+
+    /// The vault's chain of scripts as the replayed state shows it
+    /// (`docs/BOUNDARY.md`, "Supply"): the profile's first and every
+    /// successor a marked spend added; empty without a boundary.
+    fn vault_scripts(&self) -> Result<Vec<bitcoin::ScriptBuf>> {
+        let Some(first) = self.vault_script()? else {
+            return Ok(Vec::new());
+        };
+        let state = self.store()?.load()?;
+        Ok(state.vault.chain(&first))
+    }
+
+    /// The vault script a deposit pays today: the chain's last.
+    fn vault_current(&self) -> Result<Option<bitcoin::ScriptBuf>> {
+        Ok(self.vault_scripts()?.pop())
     }
 
     /// Pay `outputs` from the wallet's fee coins, broadcast, and persist the
@@ -760,7 +782,7 @@ impl Ctx {
         let (coins, st) = funding.coins_except(
             publisher.as_ref(),
             Self::funding_state(wallet),
-            self.vault_script()?.as_ref(),
+            &self.vault_scripts()?,
         )?;
         let (tx, next) = funding.build_tx(&coins, st, outputs, fee_rate)?;
         // counters first: a crash after the broadcast must not reuse the
@@ -773,35 +795,52 @@ impl Ctx {
     }
 
     /// A payment from the vault alone (`docs/BOUNDARY.md`, "Supply"): the
-    /// inputs are this wallet's coins on the vault script and the change
-    /// returns to it, so that replay's ledger sees a release and the vault's
-    /// value stays what the script holds. Signed, not broadcast; also
-    /// returns what leaves the vault, the outputs and the fee.
+    /// inputs are this wallet's coins on the vault's scripts and the change
+    /// returns to the current one, so that replay's ledger sees a release
+    /// and the vault's value stays what the chain holds. With `next`, the
+    /// change goes to that script under the succession mark instead, and
+    /// the ledger adds it to the chain. Signed, not broadcast; also returns
+    /// what leaves the vault, the outputs and the fee.
     pub(crate) fn vault_payment(
         &self,
         wallet: &Wallet,
-        vault: &bitcoin::ScriptBuf,
+        first: &bitcoin::ScriptBuf,
         ledger: &sb_indexer::vault::VaultLedger,
-        outputs: Vec<bitcoin::TxOut>,
+        mut outputs: Vec<bitcoin::TxOut>,
         fee_rate: u64,
+        next: Option<bitcoin::ScriptBuf>,
     ) -> Result<Option<(bitcoin::Transaction, u64)>> {
         let publisher = self.publisher()?;
         let funding = self.funding(wallet)?;
         let st = Self::funding_state(wallet);
+        let chain = ledger.chain(first);
         let (coins, _) = funding.coins(publisher.as_ref(), st)?;
         let coins: Vec<funding::Coin> = coins
             .into_iter()
             .filter(|c| {
                 funding
                     .key(c.chain, c.index)
-                    .is_ok_and(|k| k.address.script_pubkey() == *vault)
+                    .is_ok_and(|k| chain.contains(&k.address.script_pubkey()))
             })
             .collect();
         if coins.is_empty() {
             bail!(
-                "this wallet holds no coins on the vault script; the vault must be one of the operator wallet's funding addresses"
+                "this wallet holds no coins on the vault's scripts; the vault must be one of the operator wallet's funding addresses"
             );
         }
+        let change = match &next {
+            Some(n) => {
+                if chain.contains(n) {
+                    bail!("the vault's next script is already in its chain");
+                }
+                outputs.push(bitcoin::TxOut {
+                    value: bitcoin::Amount::ZERO,
+                    script_pubkey: sb_indexer::succession_mark(n),
+                });
+                n.clone()
+            }
+            None => chain.last().expect("the chain has its first").clone(),
+        };
         // the ledger's coins alone: one the replay does not hold (paid before
         // the activation height, or change not replayed yet) is outside `U`,
         // and a payment from it would not show as this burn's release
@@ -812,7 +851,19 @@ impl Ctx {
         if coins.is_empty() {
             return Ok(None);
         }
-        let (tx, _) = funding.build_tx_to(&coins, st, outputs, fee_rate, vault.clone())?;
+        let (tx, _) = funding.build_tx_to(&coins, st, outputs, fee_rate, change.clone())?;
+        if next.is_some()
+            && tx
+                .output
+                .iter()
+                .filter(|o| o.script_pubkey == change)
+                .count()
+                != 1
+        {
+            bail!(
+                "the succession needs the change output, and the vault's coins leave none above the dust limit"
+            );
+        }
         let spent: u64 = tx
             .input
             .iter()
@@ -822,7 +873,7 @@ impl Ctx {
         let returned: u64 = tx
             .output
             .iter()
-            .filter(|o| o.script_pubkey == *vault)
+            .filter(|o| chain.contains(&o.script_pubkey) || o.script_pubkey == change)
             .map(|o| o.value.to_sat())
             .sum();
         Ok(Some((tx, spent.saturating_sub(returned))))
@@ -1008,7 +1059,7 @@ impl Ctx {
         let (coins, st) = fw.coins_except(
             publisher.as_ref(),
             Self::funding_state(wallet),
-            self.vault_script()?.as_ref(),
+            &self.vault_scripts()?,
         )?;
         let memo = entry.memo_bytes()?;
         let p = witness::build_pair(
@@ -1638,11 +1689,9 @@ fn main() -> Result<()> {
             fee_rate,
             no_broadcast,
         } => {
-            let boundary = ctx
-                .deployment
-                .boundary
-                .clone()
-                .ok_or_else(|| anyhow!("profile has no dev boundary"))?;
+            if ctx.deployment.boundary.is_none() {
+                bail!("profile has no dev boundary");
+            }
             // the backing rule (docs/BOUNDARY.md, "Supply"): no value enters a
             // vault that does not hold the pool's, or whose operator released
             // what no burn called for
@@ -1672,7 +1721,10 @@ fn main() -> Result<()> {
                 note,
                 pk_d: addr.pk_d,
             };
-            let vault = bitcoin::ScriptBuf::from_bytes(hex::decode(&boundary.vault_script_hex)?);
+            // the chain's current script (docs/BOUNDARY.md, "Supply")
+            let vault = ctx
+                .vault_current()?
+                .ok_or_else(|| anyhow!("profile has no dev boundary"))?;
             let extra = vec![bitcoin::TxOut {
                 value: bitcoin::Amount::from_sat(amount),
                 script_pubkey: vault,
@@ -1767,9 +1819,9 @@ fn main() -> Result<()> {
             max_fee,
             force,
         } => {
-            let Some(boundary) = ctx.deployment.boundary.as_ref() else {
+            if ctx.deployment.boundary.is_none() {
                 bail!("profile has no dev boundary: nothing redeems the pool's notes");
-            };
+            }
             if amount < funding::DUST_LIMIT {
                 bail!(
                     "withdraw amount {amount} is below the dust limit ({} sat); the operator could not pay it",
@@ -1778,7 +1830,7 @@ fn main() -> Result<()> {
             }
             let script = funding::destination_script(&to, ctx.btc_network())?;
             let dest = &to;
-            if hex::encode(script.as_bytes()) == boundary.vault_script_hex {
+            if ctx.vault_scripts()?.contains(&script) {
                 bail!(
                     "the destination is the vault itself: a payment to it is change, never a release"
                 );
@@ -1958,6 +2010,7 @@ fn main() -> Result<()> {
             name,
             fee_rate,
             no_broadcast,
+            succeed,
         } => {
             let boundary = ctx
                 .deployment
@@ -2007,6 +2060,23 @@ fn main() -> Result<()> {
                 }
             }
             let mut available = backing.vault.saturating_sub(in_flight);
+            // the succession: the chain's next script is this wallet's next
+            // receive address, taken by the first payment that confirms it
+            let mut next = if succeed {
+                let fw = ctx.funding(&w)?;
+                // the first receive index without coins, as the scan finds it
+                let (_, st) = fw.coins(publisher.as_ref(), Ctx::funding_state(&w))?;
+                w.funding_receive = st.receive;
+                w.funding_change = st.change;
+                let k = fw.key(funding::Chain::Receive, st.receive)?;
+                println!(
+                    "succession: the vault's next script is {} (this wallet's receive address {})",
+                    k.address, st.receive
+                );
+                Some(k.address.script_pubkey())
+            } else {
+                None
+            };
             for p in pending {
                 let spk = bitcoin::ScriptBuf::from_bytes(p.script_pubkey.clone());
                 let dest = funding::destination_label(&spk, ctx.btc_network());
@@ -2030,8 +2100,14 @@ fn main() -> Result<()> {
                     value: bitcoin::Amount::from_sat(p.amount),
                     script_pubkey: spk,
                 };
-                let Some((tx, outflow)) =
-                    ctx.vault_payment(&w, &vault, &idx.state.vault, vec![out], fee_rate)?
+                let Some((tx, outflow)) = ctx.vault_payment(
+                    &w,
+                    &vault,
+                    &idx.state.vault,
+                    vec![out],
+                    fee_rate,
+                    next.clone(),
+                )?
                 else {
                     println!(
                         "  deferred: this wallet's coins on the vault script are not in the replayed vault ledger (paid before the activation height, or change not replayed yet); sync, or fund the vault after the activation"
@@ -2047,6 +2123,11 @@ fn main() -> Result<()> {
                     continue;
                 }
                 let txid = tx.compute_txid();
+                if next.take().is_some() {
+                    // the address is used: its counter first, as in `pay`
+                    w.funding_receive += 1;
+                    println!("  the change hands the vault on in {txid}");
+                }
                 // the ledger first, then the broadcast
                 w.record_payout(
                     &p,
@@ -2060,6 +2141,32 @@ fn main() -> Result<()> {
                 publisher.broadcast(&tx)?;
                 available -= outflow;
                 println!("  paid in {txid} ({outflow} sat from the vault with the fee)");
+            }
+            // nothing pending took the succession: every coin moves to the
+            // next script, and only the fee leaves the vault
+            if let Some(n) = next
+                && !no_broadcast
+            {
+                if let Some(why) = backing.halt() {
+                    bail!("payouts halted: {why}");
+                }
+                let Some((tx, outflow)) =
+                    ctx.vault_payment(&w, &vault, &idx.state.vault, vec![], fee_rate, Some(n))?
+                else {
+                    bail!(
+                        "succession deferred: this wallet's coins on the vault's scripts are not in the replayed vault ledger; sync first"
+                    );
+                };
+                if !backing.covers(outflow, backing.vault - available) {
+                    bail!(
+                        "succession deferred: its fee of {outflow} sat would leave the vault below the pool"
+                    );
+                }
+                let txid = tx.compute_txid();
+                w.funding_receive += 1;
+                w.save(&ctx.wallet_path(&name))?;
+                publisher.broadcast(&tx)?;
+                println!("handed on in {txid} ({outflow} sat to the miner)");
             }
         }
     }
@@ -2097,6 +2204,25 @@ fn print_status(idx: &Indexer) {
                 backing.overdue,
                 sb_indexer::PAYOUT_WITHIN
             );
+        }
+        if let Some(b) = &idx.deployment.boundary
+            && let Ok(first) = hex::decode(&b.vault_script_hex)
+        {
+            let chain = s.vault.chain(&bitcoin::ScriptBuf::from_bytes(first));
+            if chain.len() > 1 {
+                println!(
+                    "  vault scripts: {} in the chain, the current one {}",
+                    chain.len(),
+                    hex::encode(chain.last().expect("non-empty").as_bytes())
+                );
+                for sp in s.vault.spends.iter().filter(|sp| sp.next_script.is_some()) {
+                    println!(
+                        "  succession at {}: {}",
+                        sp.height,
+                        sb_core::event::txid_hex(&sp.txid)
+                    );
+                }
+            }
         }
         for b in s.vault.breaches() {
             println!(

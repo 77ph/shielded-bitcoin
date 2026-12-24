@@ -9,6 +9,7 @@ use std::net::TcpListener;
 
 use anyhow::Result;
 use bitcoin::BlockHash;
+use bitcoin::hashes::Hash;
 use serde_json::{Value, json};
 
 use sb_indexer::chain::light::BlockView;
@@ -118,12 +119,25 @@ impl Server {
             .indexer
             .root_at(cp.height)
             .map(|r| hex::encode(sb_primitives::encoding::fr_to_bytes(&r)));
-        let view = BlockView::from_block(
+        // the vault's successions of this block go with the carriers: a
+        // light replay follows the chain of scripts from them
+        // (docs/BOUNDARY.md, "Supply")
+        let successions: Vec<bitcoin::Txid> = self
+            .indexer
+            .state
+            .vault
+            .spends
+            .iter()
+            .filter(|s| s.height == cp.height && s.next_script.is_some())
+            .map(|s| bitcoin::Txid::from_byte_array(s.txid))
+            .collect();
+        let view = BlockView::from_block_with(
             self.indexer.deployment.carrier,
             &sb_core::envelope::CANDIDATE_PREFIX,
             cp.height,
             &block,
             root,
+            &successions,
         );
         (200, serde_json::to_value(view).unwrap_or(Value::Null))
     }

@@ -58,7 +58,7 @@ The inventory the five properties are checked against.
 
 | # | Path | Direction | Constrained by |
 |---|---|---|---|
-| P1 | mint, kind `0x02` | into the pool | replay: exactly one output paying exactly `v` to the vault script; no proof |
+| P1 | mint, kind `0x02` | into the pool | replay: exactly one output paying exactly `v` to a script of the vault's chain; no proof |
 | P2 | transfer, kind `0x01` | none (conserving) | circuit blocks 1–8; replay steps 1–7 |
 | P3 | swap, kind `0x03` | none (conserving) | the extension circuit under its own key; replay as P2 |
 | P4 | burn, kind `0x04` | out of the pool | the transfer circuit with `v_burn` public; replay rejects `v_burn = 0` |
@@ -149,9 +149,11 @@ The inventory the five properties are checked against.
 * **Payout and reorganisation.** A payout is recorded under the
   carrier's txid and the burn's `h_body`, so the same burn republished
   under another carrier is not paid twice.
-* **Funding and minting.** Every output on the vault script counts as
-  funding, whatever carried it, and only a mint adds to supply: the
-  two rules together can over-back the pool, never under-back it.
+* **Funding and minting.** Every output on a script of the vault's
+  chain (`BOUNDARY.md`, "Supply": the profile's first and the
+  successors its marked spends add) counts as funding, whatever
+  carried it, and only a mint adds to supply: the two rules together
+  can over-back the pool, never under-back it.
 
 ### 3.4 Enforceability: checked where the input cannot be forged, and closed on failure
 
