@@ -89,6 +89,9 @@ pub const SCHEME_BIP340: &str = "bip340";
 /// Every scheme this code verifies. A request names its scheme
 /// (`FEE-VAULT.md` §3); one not listed here is refused by name, so a
 /// vault and a wallet of different ages disagree loudly, not silently.
+/// A name is `[a-z0-9]+`: it travels in a URL path (`/credit/<name>`)
+/// and before a colon in the ledger's `scheme:hex`, so no `:`, no `/`,
+/// nothing a path or a split would read otherwise.
 pub const SCHEMES: &[&str] = &[SCHEME_BIP340];
 
 /// Length of a public key under `scheme`.
@@ -156,6 +159,18 @@ mod tests {
         assert!(verify(&k0.public(), &r, &sig).is_err());
         assert!(verify(&k0.public(), &m, &sig[..63]).is_err());
         assert!(verify(&[0u8; 32], &m, &sig).is_err());
+    }
+
+    #[test]
+    fn a_scheme_name_is_lowercase_letters_and_digits_only() {
+        for s in SCHEMES {
+            assert!(
+                !s.is_empty()
+                    && s.bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()),
+                "scheme name {s:?} would not survive a URL path or the ledger's scheme:hex"
+            );
+        }
     }
 
     #[test]
