@@ -1689,11 +1689,9 @@ fn main() -> Result<()> {
             fee_rate,
             no_broadcast,
         } => {
-            let boundary = ctx
-                .deployment
-                .boundary
-                .clone()
-                .ok_or_else(|| anyhow!("profile has no dev boundary"))?;
+            if ctx.deployment.boundary.is_none() {
+                bail!("profile has no dev boundary");
+            }
             // the backing rule (docs/BOUNDARY.md, "Supply"): no value enters a
             // vault that does not hold the pool's, or whose operator released
             // what no burn called for
@@ -1821,9 +1819,9 @@ fn main() -> Result<()> {
             max_fee,
             force,
         } => {
-            let Some(boundary) = ctx.deployment.boundary.as_ref() else {
+            if ctx.deployment.boundary.is_none() {
                 bail!("profile has no dev boundary: nothing redeems the pool's notes");
-            };
+            }
             if amount < funding::DUST_LIMIT {
                 bail!(
                     "withdraw amount {amount} is below the dust limit ({} sat); the operator could not pay it",
