@@ -325,7 +325,7 @@ impl Relayer {
         while max_requests.is_none_or(|m| served < m) {
             let (conn, peer) = listener.accept()?;
             let _ = conn.set_read_timeout(Some(Duration::from_secs(10)));
-            let (status, body) = match read_request(&conn) {
+            let (status, body) = match read_request(&conn, sb_common::http::MAX_BODY) {
                 Ok((method, path, body)) => self.handle(&method, &path, &body, peer.ip()),
                 Err(e) => (400, json!({"error": e.to_string()})),
             };

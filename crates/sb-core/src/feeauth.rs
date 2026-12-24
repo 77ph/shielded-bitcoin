@@ -29,10 +29,10 @@ pub const KEY_HASH_TAG: &[u8] = b"sb/v1/feeauth/key";
 /// in for injectivity. The scheme's name is under the hash: the same
 /// bytes under two schemes are two commitments.
 pub fn key_commitment_under(scheme: &str, key: &[u8]) -> Fr {
-    if scheme == "bip340" {
-        if let Ok(k) = <&[u8; 32]>::try_from(key) {
-            return key_commitment(k);
-        }
+    if scheme == "bip340"
+        && let Ok(k) = <&[u8; 32]>::try_from(key)
+    {
+        return key_commitment(k);
     }
     let mut h = Sha256::new();
     h.update(KEY_HASH_TAG);
