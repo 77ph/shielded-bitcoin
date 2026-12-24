@@ -124,7 +124,10 @@ mark** — a zero-value `OP_RETURN` output whose data is the tag
 `sb/vault/next` followed by a scriptPubKey not yet in the chain — and
 pays exactly one output to that script adds the script to the chain, as
 its current member, from that spend on. That output is change; anything
-else about the spend classifies as above. A mark that spends nothing of
+else about the spend classifies as above. (Change is decided before
+a release: a burn whose payout script is a script of the chain would
+never show as released, so `sb withdraw` refuses every script of the
+chain as a destination, as it refused the vault's before.) A mark that spends nothing of
 the vault, two marks, a mark for a script already in the chain or one no
 output pays name nothing, and the outputs classify as without it (so a
 payment to an unknown script stays unaccounted). Every script of the
