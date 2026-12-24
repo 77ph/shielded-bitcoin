@@ -1,4 +1,4 @@
-# What remains of §22, and why not now (draft v0.5)
+# What remains of §22, and why not now (draft v0.6)
 
 Status: a closing document for the paper's §22, the companion of the
 roadmap. Every item of §22 now ends in one of two ways: as an
@@ -385,7 +385,7 @@ counterexamples (2026/186 §5). The linear-verifier WE line "cannot be
 used to construct WE for Groth16 SNARK, which has a quadratic verifier"
 (2026/186 §1.3).
 
-### 3.3a Since October: that scheme broken, two successors [cited; read 23 December 2026]
+### 3.3a Since October: that scheme broken, and what followed [cited; read 23 December 2026]
 
 §3.3 was written on 29 October 2026 and describes the AADP as a
 standing candidate. It was not one by then, and this section corrects
@@ -400,9 +400,11 @@ figures.
   "elementary linear algebra on these matrices then recovers the
   encrypted message directly from the public ciphertext, without
   knowledge of any witness"; "we verify both in practice" (abstract).
-  Independently, 2026/1583 gives "a deterministic polynomial-time
-  attack that recovers the encrypted bit" of the original candidate
-  of [BIJ+20] (abstract).
+  A second paper, 2026/1583, is not independent of it: "the recovery
+  of hidden column spaces in our attack uses this commutator
+  technique", which it credits to an author of the AADP. It gives "a
+  deterministic polynomial-time attack that recovers the encrypted
+  bit" of the original candidate of [BIJ+20] (abstract).
 * **The successor by the same group: EPOQUE** (22 December 2026, on
   its authors' site, no ePrint number yet). Three countermeasures
   against that family of attacks, combined in its §5. For the same
@@ -560,6 +562,10 @@ refuses non-browser clients.
 * [2026/175] Soukhanov, Rebenko, El Gebali, Komarov, Kilinc-Alper,
   Abdalla, Towa, *Implementable Witness Encryption from Arithmetic
   Affine Determinant Programs*. §1, §3, §3.5, §4.10.
+* [BIJ+20] Bartusek, Ishai, Jain, Ma, Sahai, Zhandry, *Affine
+  Determinant Programs: A Framework for Obfuscation and Witness
+  Encryption*, ITCS 2020. The original ADP. Not read here: it is named
+  in the quotations from 2026/175 and in 2026/1583's abstract.
 * [2026/1594] El Gebali, Rebenko, Schofnegger, Soukhanov, *Breaking
   ADP-Based Witness Encryption*. Abstract.
 * [2026/1583] Jo, *Cryptanalysis of a Candidate Witness Encryption
@@ -568,8 +574,9 @@ refuses non-browser clients.
   Abdalla, Towa, Schofnegger, Brandt, *EPOQUE: Efficient Witness
   Encryption for NP from Generalized Affine Determinant Programs
   Towards a Post-Quantum Era*, 22 December 2026,
-  `allocinit.xyz/uploads/epoque.pdf` (SHA-256 `cb735881…2a6dd7c870`
-  as read). §1–§5, §7, §8.
+  `allocinit.xyz/uploads/epoque.pdf`, SHA-256 as read
+  `cb735881ff0636fab69d47ab8f05b5fe716d985d3d79c675d35f732a6dd7c870`.
+  §1–§5, §7, §8.
 * [2026/2971] Tse, Vanjani, Vesely, *Praxis: Practical Witness
   Encryption for NP*. Abstract.
 * [2026/2831] Botrel, *Twisted Towers: Fully Costed Special Tower NFS
@@ -607,6 +614,13 @@ Measurements: `experiments/twochain` (both 2-chains, `--prove`) and
 
 ## 6. Changelog
 
+* **v0.6** (24 December 2026) — corrections to v0.5's §3.3a and §5.
+  2026/1583 was called independent of 2026/1594; its abstract says its
+  attack uses the same commutator technique. The heading of §3.3a
+  counted Praxis as a successor of the AADP; it is another group's
+  scheme.
+  [BIJ+20] is listed in §5, and the SHA-256 of the EPOQUE file is given
+  in full. No figure and no verdict changes.
 * **v0.5** (23 December 2026) — §3.3a: the AADP of §3.3 was broken in
   August 2026 (2026/1594), which §3.3 of 29 October did not say; its
   successor EPOQUE (0.80 TB estimated, security conjectured) and

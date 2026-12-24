@@ -31,10 +31,10 @@ Terminology follows the paper: `v` value, `d` diversifier, `rseed` note seed,
 | Proof encoding | 192 bytes: `A` (G1, 48 bytes compressed) `‖ B` (G2, 96 bytes) `‖ C` (G1, 48 bytes), arkworks canonical compressed encoding |
 
 *The pairing curve's margin, a point to watch (23 December 2026).*
-BLS12-381 is usually put near 126 bits. A cost estimate published in
-December 2026 puts it lower, conditional on hypotheses it states and
-with no practical break; it is quoted with its source in
-`REMAINING.md` §3.3a and is not restated here as this profile's
+BLS12-381 is usually put near 126 bits. A cost estimate of November
+2026, revised in December, puts it lower, conditional on hypotheses
+it states and with no practical break; it is quoted with its source
+in `REMAINING.md` §3.3a and is not restated here as this profile's
 level. Nothing in the profile changes.
 
 All field elements on the wire are **32-byte little-endian canonical** encodings
