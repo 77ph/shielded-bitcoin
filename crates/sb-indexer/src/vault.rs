@@ -249,10 +249,7 @@ impl VaultLedger {
             .iter()
             .any(|i| self.unspent_index(&i.previous_output).is_some());
         let chain = self.chain(first);
-        let pays = tx
-            .output
-            .iter()
-            .any(|o| chain.iter().any(|s| *s == o.script_pubkey));
+        let pays = tx.output.iter().any(|o| chain.contains(&o.script_pubkey));
         (spends, pays)
     }
 

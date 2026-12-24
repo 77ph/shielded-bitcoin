@@ -198,7 +198,7 @@ impl Relayer {
         self.funding.coins_except(
             self.publisher.as_ref(),
             self.funding_state(),
-            vault.as_ref(),
+            vault.as_slice(),
         )
     }
 

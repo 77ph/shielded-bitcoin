@@ -671,7 +671,7 @@ impl Ctx {
         let (coins, st) = funding.coins_except(
             publisher.as_ref(),
             Self::funding_state(wallet),
-            self.vault_script()?.as_ref(),
+            self.vault_script()?.as_slice(),
         )?;
         let (tx, next) = funding.build_tx(&coins, st, outputs, fee_rate)?;
         wallet.funding_receive = next.receive;
@@ -754,7 +754,7 @@ impl Ctx {
         let (coins, st) = fw.coins_except(
             publisher.as_ref(),
             Self::funding_state(wallet),
-            self.vault_script()?.as_ref(),
+            self.vault_script()?.as_slice(),
         )?;
         let p = witness::build_pair(
             &fw,
