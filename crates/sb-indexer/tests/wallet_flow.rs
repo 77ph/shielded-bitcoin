@@ -454,6 +454,107 @@ fn mint_pay_change_persist_reorg() {
         .scan(&salt, &idx.state.events, &idx.state.nullifiers)
         .unwrap();
     assert_eq!(alice.balance(), 750);
+
+    // the vault hands itself on (docs/BOUNDARY.md, "Supply"): a spend of
+    // its 700-sat change pays S2 under the succession mark; S2 is the
+    // current script from then on, a mint to it is accepted, and a mint to
+    // the retired script still is (its coin still backs the pool)
+    let s2 = ScriptBuf::from_bytes(vec![0x53]);
+    let before_mint = MintEnvelope {
+        note: NotePlaintext {
+            value: 100,
+            d: alice_addr.d,
+            rseed: Fr::rand(&mut rng),
+        },
+        pk_d: alice_addr.pk_d,
+    };
+    // before the succession, S2 is nobody's vault
+    chain.push_block(vec![mint_tx(&before_mint.to_bytes(), &s2, 100, 3)]);
+    idx.sync(&chain).unwrap();
+    assert!(
+        idx.state
+            .rejections
+            .last()
+            .unwrap()
+            .reason
+            .contains("vault")
+    );
+    let handed = spend(
+        vec![(release_txid, 1)],
+        vec![(sb_indexer::succession_mark(&s2), 0), (s2.clone(), 650)],
+    );
+    let handed_txid = handed.compute_txid();
+    chain.push_block(vec![handed]);
+    idx.sync(&chain).unwrap();
+    let tip = idx.state.last_height().unwrap();
+    assert_eq!(
+        idx.state.vault.chain(&vault),
+        vec![vault.clone(), s2.clone()]
+    );
+    assert_eq!(idx.state.vault.current(&vault), s2);
+    let sp = idx.state.vault.spends.last().unwrap();
+    assert_eq!(
+        (
+            sp.taken,
+            sp.returned,
+            sp.unaccounted,
+            sp.fee(),
+            sp.next_script.as_deref()
+        ),
+        (700, 650, 0, 50, Some(s2.as_bytes()))
+    );
+    let backing = idx.state.backing(tip);
+    assert_eq!(
+        (backing.vault, backing.supply, backing.breaches),
+        (1149, 750, 0)
+    );
+    let to_s2 = MintEnvelope {
+        note: NotePlaintext {
+            value: 100,
+            d: alice_addr.d,
+            rseed: Fr::rand(&mut rng),
+        },
+        pk_d: alice_addr.pk_d,
+    };
+    let to_old = MintEnvelope {
+        note: NotePlaintext {
+            value: 40,
+            d: alice_addr.d,
+            rseed: Fr::rand(&mut rng),
+        },
+        pk_d: alice_addr.pk_d,
+    };
+    chain.push_block(vec![
+        mint_tx(&to_s2.to_bytes(), &s2, 100, 4),
+        mint_tx(&to_old.to_bytes(), &vault, 40, 5),
+    ]);
+    let r = idx.sync(&chain).unwrap();
+    assert_eq!(
+        (r.accepted, r.rejected),
+        (2, 0),
+        "{:?}",
+        idx.state.rejections
+    );
+    let tip = idx.state.last_height().unwrap();
+    let backing = idx.state.backing(tip);
+    assert_eq!((backing.vault, backing.supply), (1289, 890));
+    // the chain survives persistence and leaves with a reorganisation
+    let reloaded = ReplayState::from_json(&idx.state.to_json()).unwrap();
+    assert_eq!(reloaded.vault.chain(&vault), idx.state.vault.chain(&vault));
+    chain.reorg_to(tip - 2);
+    chain.push_block_salted(vec![], 11);
+    idx.sync(&chain).unwrap();
+    assert_eq!(idx.state.vault.chain(&vault), vec![vault.clone()]);
+    assert!(
+        !idx.state
+            .vault
+            .confirmed_spends()
+            .contains(&handed_txid.to_string())
+    );
+    assert_eq!(
+        idx.state.backing(idx.state.last_height().unwrap()).vault,
+        1199
+    );
 }
 
 /// A transaction spending `inputs` into `outputs` (the mock chain checks no

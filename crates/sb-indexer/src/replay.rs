@@ -415,7 +415,7 @@ impl Indexer {
     }
 
     /// The vault ledger's view of one transaction (`docs/BOUNDARY.md`,
-    /// "Supply"): outputs on the vault script and spends of them, classified
+    /// "Supply"): outputs on the vault's scripts and spends of them, classified
     /// against the burns owed. Only from full blocks: a partial block (a
     /// light source) marks the ledger partial, and it backs nothing after.
     fn scan_vault(&mut self, height: u32, tx: &Transaction) {
@@ -759,10 +759,13 @@ impl Indexer {
             .vault_script
             .as_ref()
             .ok_or(RejectReason::MintDisabled)?;
+        // any script of the vault's chain: a deposit to a retired one still
+        // backs the pool (docs/BOUNDARY.md, "Supply")
+        let chain = self.state.vault.chain(vault);
         let paid: Vec<u64> = tx
             .output
             .iter()
-            .filter(|o| o.script_pubkey == *vault)
+            .filter(|o| chain.contains(&o.script_pubkey))
             .map(|o| o.value.to_sat())
             .collect();
         if paid.len() != 1 || paid[0] != envelope.note.value {

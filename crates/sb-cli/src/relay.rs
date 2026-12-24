@@ -243,16 +243,17 @@ impl Relayer {
     /// payouts' alone (`docs/BOUNDARY.md`, "Supply").
     pub(crate) fn fee_coins(&self) -> Result<(Vec<sb_common::funding::Coin>, FundingState)> {
         let vault = match &self.indexer.deployment.boundary {
-            Some(b) => Some(bitcoin::ScriptBuf::from_bytes(hex::decode(
-                &b.vault_script_hex,
-            )?)),
-            None => None,
+            Some(b) => self
+                .indexer
+                .state
+                .vault
+                .chain(&bitcoin::ScriptBuf::from_bytes(hex::decode(
+                    &b.vault_script_hex,
+                )?)),
+            None => Vec::new(),
         };
-        self.funding.coins_except(
-            self.publisher.as_ref(),
-            self.funding_state(),
-            vault.as_ref(),
-        )
+        self.funding
+            .coins_except(self.publisher.as_ref(), self.funding_state(), &vault)
     }
 
     /// Build the carrier from the fee wallet's coins at this service's fee

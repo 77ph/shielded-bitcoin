@@ -189,17 +189,17 @@ impl FundingWallet {
         &self,
         publisher: &dyn Publisher,
         st: FundingState,
-        excluded: Option<&ScriptBuf>,
+        excluded: &[ScriptBuf],
     ) -> Result<(Vec<Coin>, FundingState)> {
         let (coins, st) = self.coins(publisher, st)?;
-        let Some(excluded) = excluded else {
+        if excluded.is_empty() {
             return Ok((coins, st));
-        };
+        }
         let coins = coins
             .into_iter()
             .filter(|c| {
                 self.key(c.chain, c.index)
-                    .is_ok_and(|k| k.address.script_pubkey() != *excluded)
+                    .is_ok_and(|k| !excluded.contains(&k.address.script_pubkey()))
             })
             .collect();
         Ok((coins, st))
