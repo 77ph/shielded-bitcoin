@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.49)
+# The post-quantum thread: a study before any code (draft v2.50)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -3342,9 +3342,10 @@ the signatures small and makes the counter's loss survivable:
   intends. A payout that spends k vault coins signs k times, so
   the vault consolidates as it pays.
 
-*Not done:* the vault's rotation and the authorisation in code; the
-ledger's rule with a chain of scripts in `sb`; the HTLC's keys in
-the wallet (the run derives them in the script).
+*Not done:* the authorisation in code; the ledger's rule with a
+chain of scripts in `sb`; the HTLC's keys in the wallet (the run
+derives them in the script). *The vault's rotation is run in §5.1k
+(v2.50).*
 
 *The BIP's text, 18 December 2026 (v2.40).* Pull request 2413 in
 `bitcoin/bips` was merged: BIP 360's pseudocode now sorts a
@@ -3514,6 +3515,82 @@ damage tried at its mempool's door. What it does not show: a block
 with such a spend refused (regtest only, §5.1f), and the draft's
 validation-weight argument, which is for a block full of such checks
 and not for five transactions.
+
+### 5.1k The vault's key rotating through its change, on a node (v2.50) [measured: regtest]
+
+Row 4 of §6.1, which §5.1h analysed and did not build. Run on
+24 December 2026 (`experiments/shrincs-reveal/regtest_vault.py`,
+results in `data/regtest-vault.json`) on a regtest of the
+`bitcoin-hashcover/bitcoin` branch at `4c336d6`, the build of §5.1f
+and the HTLC run, with the reference `shrincs-bip` at `9a04e76`
+signing. The vault script is one leaf, `<48-byte key>
+OP_CHECKSHRINCS`, 50 bytes, under a P2MR output with no key path; a
+key is an unbalanced tree of depth 15, so 16 leaves and 16 payouts,
+the size §5.1h proposed. Nothing of the wallet: keys and state live
+in the script, and the node does the validating.
+
+**The rotation (phase A).** Four deposits fund S1. Sixteen payouts
+each spend one vault coin, pay 30 000 sat to a fresh P2WPKH output
+and return the change to the vault; the last two return it to S2,
+the next key's script, so the succession is signed by the key it
+replaces, on chain. All sixteen were accepted by the node's mempool
+under its own relay rule and mined.
+
+| counter | signature | payout, 1 in 2 out | §5.1h's estimate |
+|---|---|---|---|
+| 0 | 548 B | 277 vB | 266 |
+| 7 | 660 B | 305 vB | |
+| 8 | 677 B | 309 vB | |
+| 14, 15 | 773 B | 333 vB | 326 |
+
+The signature grows 16 bytes a counter (17 once at counter 8, for
+the index byte), the payout 4 vB. The estimate is 11 and 7 vB low:
+it priced both outputs as P2WPKH, and the change here is a 43-byte
+P2MR output, 12 vB more; and the tree's last two leaves share a
+depth, so the largest signature is 773 bytes, not 788. Today's
+payout is 141 vB; so a vault payout under this scheme costs 2.0 to
+2.4 times today's.
+
+With no leaf left, the two coins still on S1 moved to S2 in one
+transaction through the key's stateless half: two 5 777-byte
+signatures, 3 053 vB. A deposit paid to the retired S1 afterwards
+was spent the same way, 1 553 vB (§5.1h's 1 573 was for two
+outputs). Both relayed under the node's rule. One observation about
+the reference: asked to sign at counter 16, past the tree, it does
+not refuse; it returns a stateless signature (5 777 bytes, valid).
+A signer that keeps its counter in a wider integer than its tree
+will therefore not notice exhaustion by an error, only by the size
+of what it signed.
+
+**The counter's loss (phase B).** K2 made six payouts from S2 and
+signed a seventh at counter 6 that was withheld, as a payment made
+and not confirmed before a restore. Both that payout and a second
+one signed under the same counter for another address validate in a
+block on their own (`generateblock` without submission): consensus
+sees a valid leaf, not a reused one, which is why the state is the
+signer's to keep. The restored signer then read the chain as §5.1h
+said it could: six confirmed spends under S2, their signatures
+548 to 628 bytes, so a lower bound of six on the counter, short by
+one of the truth. It did not continue the counter. It moved every
+S2 coin to S3 through the stateless half in one transaction (four
+inputs, 6 052 vB), and the withheld payout was refused by block
+validation afterwards (`bad-txns-inputs-missingorspent`). The
+stateless half is the recovery, used once; the counter is never
+reused.
+
+**Refused by block validation**, each with `Invalid SHRINCS
+signature`: a payout signed with the previous key under the new
+script, one bit of a signature flipped, and an amount changed after
+signing.
+
+**What this shows and does not.** The rotation and the recovery run
+end to end on a node of the drafted rules, with the sizes above; the
+ledger rule they need (`BOUNDARY.md`'s "outputs on the vault script"
+becoming "outputs on a script of the vault's chain") is still not in
+`sb`, and the authorisation key of §5.1h is not in code. The vault
+remains one key held by the operator, as §5.1h says. A regtest, not
+a public network; the same spends on SHRINCSnet would differ only in
+fees.
 
 ### 5.2 What "a post-quantum Bitcoin with Zcash's properties" means here
 
@@ -3798,7 +3875,7 @@ here. The key has now used counters 0 to 4; 961 356 sat of test
 coins are left at the same address. Output in
 `data/shrincsnet-node2.json`.
 
-### 5.3 Two sets of notes of 22 December read against this study (v2.48)
+### 5.5 Two sets of notes of 22 December read against this study (v2.48)
 
 On 22 December 2026 the repository `anthropics/crypto-notes`
 published two long notes signed "By Claude", presented "as is" as
@@ -4085,16 +4162,16 @@ version of the study that moves a row says so in the changelog.
 | 1 | Does the witness carrier fit Bitcoin's next output type? | yes for both families, on the drafts; **a node built from one draft mined the reveal** (regtest), and since 13 December the draft's own relay rule passes it between nodes | §5.1d, §5.1f |
 | 2 | What does a signature cost the carrier and the boundary? | computed; the reveal's SHRINCS rows measured against the reference; **the P-521 and hybrid rows measured on SHRINCSnet (a public test network running the draft)** under a draft of 22 December that fixes the encoding: the inputs within half a vbyte of the estimates, the reveals 12 vB above for the output script's size | §5.1d, §5.1e, §5.1j |
 | 3 | How does a reveal key keep its state? | it keeps none: one key, one message, by derivation; run in the experiment, not in the wallet | §5.1e |
-| 4 | How does the vault's key keep its state, one key signing every payout? | analysed: a key signs a few inputs and hands the vault on through the change; the stateless half moves the coins once after a restore; not built | §5.1d, §5.1h |
+| 4 | How does the vault's key keep its state, one key signing every payout? | analysed and **run on a regtest node**: a key of 16 leaves signs 16 payouts (277–333 vB against 141 today) and hands the vault on through the change; the stateless half moves the coins once after a restore, and a withheld payout cannot follow; the ledger's rule for the chain of scripts not in `sb` | §5.1d, §5.1h, §5.1k |
 | 5 | Does variant B have a carrier? | **yes under P2MR with OP_CHECKSHRINCS**: a 123.5 KB batch envelope relayed and mined on regtest; no under a script limit of 10 000 bytes, where a reveal over several inputs is not designed | §5.1g, §5.1d |
 | 6 | Is there a hash-based zero-knowledge proof within the footprint gate? | not one per transfer (69 KB at best); **yes for a batch of two or more under one recursive proof**, 2.4–15 KB per transfer measured | §4.0, §4.0a |
-| 7 | What does one replay step cost in a hash-based system? | **a pool runs end to end, through blocks** (sizes read against note 000012's hash-based ledgers in §5.3): a maker writes envelopes, a node carries them under P2MR and SHRINCS, a follower with no secret builds the steps from what the blocks give back and ends in the maker's state; 4–10 s a step, a 125 KB client proof; with burns, the sums minted and burned, heights and the aggregator's fee note inside the step; the vault's rule over the log is not run | §4.0b–§4.0e |
+| 7 | What does one replay step cost in a hash-based system? | **a pool runs end to end, through blocks** (sizes read against note 000012's hash-based ledgers in §5.5): a maker writes envelopes, a node carries them under P2MR and SHRINCS, a follower with no secret builds the steps from what the blocks give back and ends in the maker's state; 4–10 s a step, a 125 KB client proof; with burns, the sums minted and burned, heights and the aggregator's fee note inside the step; the vault's rule over the log is not run | §4.0b–§4.0e |
 | 8 | Can today's notes be claimed after a change of proof system? | analysed: yes in both families, the swap's locked notes excepted | §1.2 |
 | 9 | What replaces note encryption and addresses on 255-bit curves? | analysed as sizes, and priced in the batch: 1 643 vB a transfer at 32 with ML-KEM-768, a floor of 705; **designed and run for one transfer**: a viewing key, a hiding commitment, the note through ML-KEM-768 with the value's mask tied to the commitment in the relation, a payer's disclosure; the relation runs in the batch and the cycle with no growth of a table; **the ciphertexts through blocks, a wallet finding its notes with a viewing key**: 4 615–4 705 vB a transfer at 8; addresses do not diversify | §4.1, §4.1a, §4.1b |
 | 10 | The swap's hash-locked legs and the fee vault's authorisation keys under another signature scheme | analysed: the HTLC's refund key is the reveal's case, its claim key signs one fixed spend; the authorisation is off chain and takes the stateless scheme; **the HTLC run on the regtest node**: claim 259 vB, refund 243 vB | §5.1h |
 | 11 | The commit's key path rests on secp256k1 | noted; an output type without a key path removes it | §5.1d |
-| 13 | Who aggregates, how it is paid, and what a batch's anchor is | **a first answer runs**: the fees as one note to a key the batch's proof binds; ordering between aggregators and the note's spending not shown; note 000012 names the relay hazard (§5.3) | §4.0e, §5.3 |
-| 14 | Is "zero knowledge only in the inner proof" sound as a composition? | written out (and set beside note 000012's logged design and re-proof barrier in §5.3): a post-processing argument that holds in an oracle model where proofs can speak about the oracle, and by the usual instantiation heuristic outside it; the transfer proof's own zero knowledge is the library's claim | §4.0f |
+| 13 | Who aggregates, how it is paid, and what a batch's anchor is | **a first answer runs**: the fees as one note to a key the batch's proof binds; ordering between aggregators and the note's spending not shown; note 000012 names the relay hazard (§5.5) | §4.0e, §5.5 |
+| 14 | Is "zero knowledge only in the inner proof" sound as a composition? | written out (and set beside note 000012's logged design and re-proof barrier in §5.5): a post-processing argument that holds in an oracle model where proofs can speak about the oracle, and by the usual instantiation heuristic outside it; the transfer proof's own zero knowledge is the library's claim | §4.0f |
 | 15 | The hash-only transfer relation: review, note encryption, addresses | an experiment's relation, unreviewed; note delivery and addresses added to it in §4.1b, also unreviewed | §4.0a, §4.1b |
 | 16 | The same batch in a maintained system (Plonky3 recursion) and at a stated full soundness | first measurement: Plonky3's recursion library builds and aggregates; its last proof is 1.3 × Plonky2's in bytes and far heavier to make; **the transfer relation is ported**, hidden and verified in a layer, and damaged proofs are refused without a panic; **a batch of eight with its statements bound is 222 KB in 286 s** (Plonky2: 130 KB, about 105 s); **the root alone at a blow-up of 64–256 is 170–153 KB** for a last level of 4–14 minutes, so the blow-up does not close the gap; **folded by 8 the root is 164–145.5 KB**, about 29 KB of it the statement's width, which a hash of the statements at every node removes: **119.1 KB in about 290 s, 106.7 KB in about 590 s, under Plonky2's 130 KB in bytes and 2.8–5.6 × over it in time**, by a local patch to the library that nobody has reviewed; **with the aggregator's key bound, 121–125 KB for 8 to 32 transfers: the same object as Plonky2's 130 KB envelope**; **the step is built as a leaf of the library's state-transition tree** (no cyclic recursion there): 214 KB and about a minute for a batch of eight at a blow-up of 16, two steps merged into one proof; **with mints, burns, the log and its sums, a chain of three steps from an empty state merges left to right into one proof of 224 KB** (28 s a step, 42 s a merge for a batch of eight); **a cycle built by leaving the left child's key on wires (a local patch): one verifier key for any length from the second node on, 232 KB and about 90 s a step**; the patch and the argument are unreviewed | §4.0g–§4.0m |
 | 12 | A test network of Bitcoin's own with the output type | a public one exists since December 2026 (SHRINCSnet, a custom signet) and **the reveal was mined on it** on 22 December 2026: four spends by one key, counters 0–2 and stateless, read back through its explorer, and then found by a node built here that checked every script from the genesis block; a further spend went out through that node, which names the reason for each of five damaged copies. A regtest of a Core branch is run here as before | §5.1f, §5.1i |
@@ -4103,7 +4180,7 @@ version of the study that moves a row says so in the changelog.
 
 * `anthropics/crypto-notes`, notes `000011-bitcoin-upgrade` and
   `000012-pq-zcash` (22 December 2026, "By Claude", MIT or CC0):
-  their `README.md`, chapters as cited in §5.3,
+  their `README.md`, chapters as cited in §5.5,
   `000011/scripts/weights.py` and `000011/scripts/vectors/verify.csv`.
 * This repository: `PROFILE.md`, `WITNESS-CARRIER.md` §6,
   `REPLAY-PROOF.md`, `REMAINING.md`, `BOUNDARY.md`, `RUNS.md`.
@@ -4197,14 +4274,24 @@ Machine's copy, arXiv directly):
 
 ## 8. Changelog
 
-* **v2.49** (23 December 2026) — §5.3: the note's 156 vectors and
+* **v2.50** (24 December 2026) — §5.1k: the vault's key rotating
+  through its change, run on a regtest node of the drafted rules:
+  16 payouts under one key (277–333 vB), the succession in the last
+  two, the stateless half moving the rest once; a restore that reads
+  the chain's lower bound and moves the coins instead of continuing
+  the counter, a withheld payout refused afterwards; three refusals.
+  Row 4 of §6.1. §5.1h's not-done line shortened. The notes section
+  of v2.48 renumbered §5.5 (it clashed with §5.3).
+  `experiments/shrincs-reveal/regtest_vault.py`,
+  `data/regtest-vault.json`.
+* **v2.49** (23 December 2026) — §5.5: the note's 156 vectors and
   its ten long ones also run through the SHRINCSnet node's own
   verifier at `7c25529`: all agree; the node keeps 0.2.0's 64-bit
   index and depth up to 255, where BIP 363's `19e3902` cuts to 32,
   so the live test network and the BIP's current text differ on
   trees deeper than 32 (no key of this study is one).
   `experiments/shrincs-reveal/notes_vectors_node.cpp`.
-* **v2.48** (23 December 2026) — §5.3: two notes of 22 December from
+* **v2.48** (23 December 2026) — §5.5: two notes of 22 December from
   `anthropics/crypto-notes` (000011 on the P2MR/SHRINCS/P-521
   proposal, 000012 on post-quantum Zcash) read against this study:
   the input weights agree to the byte; the note's 156 SHRINCS vectors
@@ -4214,7 +4301,8 @@ Machine's copy, arXiv directly):
   cover condition, data in a stateless signature; 000012's sizes,
   its logged design and re-proof barrier set beside §4.0f, its
   diversified KEM beside §4.1b, its relay hazard beside §4.0e. §6.1
-  rows 7, 13 and 14 point there. The §5.1i heading now says "test
+  rows 7, 13 and 14 point there. (Numbered §5.3 until v2.50, which
+  clashed with "§5.3 Answer".) The §5.1i heading now says "test
   network".
 * **v2.47** (23 December 2026) — §5.1j: P-521 keys in a `0xc0` leaf
   under bip-p521-tapscript, run on SHRINCSnet (a public test network

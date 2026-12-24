@@ -100,6 +100,24 @@ and it signs one fixed spend. Both are derived in the script, not in
 a wallet. Run on 18 December 2026 on the branch at `4c336d6` with no
 local change.
 
+## The vault's key rotating through its change (`regtest_vault.py`)
+
+```sh
+python3 -I regtest_vault.py /path/to/shrincs-bip /path/to/build/bin /empty/datadir [--depth 15]   # about ten minutes
+```
+
+Backs `docs/POST-QUANTUM.md` §5.1k. One vault script a key (a single
+leaf `<key> OP_CHECKSHRINCS`, an unbalanced tree of 16 leaves). Phase
+A: sixteen payouts, the last two returning their change to the next
+key's script, then the stateless half moving what is left and a late
+deposit to the retired script. Phase B: a payout signed and withheld,
+a restore that reads the chain's count of spends, the stateless move
+of every coin, and the withheld payout refused afterwards. It also
+has the node validate two payouts signed under one counter (both
+pass: the reuse consensus cannot see) and refuse three bad spends.
+Run on 24 December 2026 on `4c336d6` with `9a04e76` signing; the
+results are `data/regtest-vault.json`.
+
 ## Two versions of the reference (`xref.py`)
 
     python3 -I xref.py <old checkout> <new checkout> [--stateless]
@@ -120,7 +138,7 @@ Runs the 156 SHRINCS 0.2.0 vectors of `anthropics/crypto-notes`
 a checkout's `impl/shrincs.py`. On 23 December 2026: `9a04e76` agrees
 on all 156; BIP 363's `19e3902` rejects 17 valid vectors with trees
 of depth 33–65, which its 32-bit depth and index no longer admit
-(`docs/POST-QUANTUM.md` §5.3).
+(`docs/POST-QUANTUM.md` §5.5).
 
 ## The same vectors through the node's verifier (`notes_vectors_node.cpp`)
 
@@ -132,7 +150,7 @@ of depth 33–65, which its 32-bit depth and index no longer admit
 A harness around `shrincs::Verify` of the SHRINCSnet node
 (`hashcover` at `7c25529`). On 23 December 2026 it agreed with all
 156 vectors and the ten long ones: the node keeps SHRINCS 0.2.0's
-64-bit index and depth up to 255 (`docs/POST-QUANTUM.md` §5.3,
+64-bit index and depth up to 255 (`docs/POST-QUANTUM.md` §5.5,
 v2.49).
 
 ## A key with one half disabled (`disabled_half.py`)
