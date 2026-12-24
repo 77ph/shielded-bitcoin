@@ -1,0 +1,45 @@
+{
+ "reference": "SHRINCS-shrincs-bip-9a04e76",
+ "scheme_name_in_request": "shrincs",
+ "key": {
+  "public_bytes": 48,
+  "secret_bytes": 82,
+  "keygen_s": 4.172,
+  "structure": "0008"
+ },
+ "key_commitment_input": {
+  "sha256": "721cef43755b54565c087030ed83cfdd5e0528f2eb95dbb7716ff79efa80518a",
+  "limb_lo": 294836868305906431125795136871250992242,
+  "limb_hi": 183856655468527369988162368849425466718,
+  "note": "C(scheme, P) = Poseidon(T_FEEAUTH, lo, hi) in sb-core; Poseidon is not recomputed here"
+ },
+ "draw": {
+  "message_bytes": 32,
+  "signature_bytes": 5777,
+  "indicator_byte": 255,
+  "stateless": true,
+  "sign_s": 26.01,
+  "verify_s": 0.023
+ },
+ "request": {
+  "bytes": 13117,
+  "fits_vault_cap_32k": true,
+  "fits_relayer_cap_16k": true
+ },
+ "reclaim": {
+  "signature_bytes": 5777,
+  "sign_s": 26.29,
+  "verifies": true,
+  "same_signature_as_draw": false
+ },
+ "refused": {
+  "draw_signature_over_reclaim_message": true,
+  "damaged_signature": true,
+  "another_keys_signature": true
+ },
+ "stateful_half_for_comparison": {
+  "signature_bytes": 548,
+  "verifies": true,
+  "note": "a state a wallet would keep per deposit; the design takes the stateless half"
+ }
+}

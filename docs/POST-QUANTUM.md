@@ -3620,6 +3620,41 @@ remains one key held by the operator, as §5.1h says. A regtest, not
 a public network; the same spends on SHRINCSnet would differ only in
 fees.
 
+### 5.1l The fee vault's authorisation signed with the stateless half (v2.53) [measured: the reference, no node]
+
+§5.1h's answer for the authorisation key was the stateless scheme: the
+signature travels in an HTTP request, never on chain, so its size costs
+nothing metered, and one key a deposit signs any number of draws with no
+counter anywhere. Since v2.53 `sb` names the key's scheme and signs a
+32-byte tagged hash, the same message for every scheme (§5.1h,
+`FEE-VAULT.md` v0.2). `experiments/shrincs-reveal/feeauth_stateless.py`
+builds that message as `sb-common` does, for a draw and for a reclaim,
+and signs both with the reference's stateless half under one key; the
+figures are in `data/feeauth-stateless.json` (the reference at 9a04e76,
+one core of the shared server under a load of 10).
+
+| | |
+|---|---|
+| public key / secret key | 48 B / 82 B; key generation 4.2 s |
+| the draw's signature | 5 777 B, indicator byte 255 (stateless); signed in 26.0 s, verified in 23 ms |
+| the reclaim's signature, same key | 5 777 B, another signature; verifies; signed in 26.3 s |
+| the request as the wallet would send it | 13 117 B: under the vault's 32 KiB and under the relayer's 16 KiB too |
+| refused | the draw's signature over the reclaim's message; a damaged signature; another key's signature |
+| the stateful half, for comparison | 548 B at counter 0: a state the wallet would keep per deposit, which the design does not take |
+
+What this shows: the slot's message and sizes admit the scheme as it
+is. The request is a third of the vault's cap, so the cap is headroom,
+not the deciding line; the two caps differ for the relayer's sake, not
+this scheme's. The key hash `H` that `C(scheme, P)` feeds to Poseidon
+is computed here for the 48-byte key (`sb-core` splits it into two
+limbs; the Poseidon step is not recomputed in Python, `sb-core`'s unit
+test covers the dispatch). What it does not show: the scheme in `sb`.
+The second scheme is a post-quantum backend in the product, which waits
+for the owner's word and the auditor's re-audit; and 26 s a signature
+on one core is the reference's price (§5.1e: 19–21 s unloaded), which a
+wallet would pay at every draw and an optimised signer would not. The
+verifier's 23 ms is the vault's side and is already cheap.
+
 ### 5.2 What "a post-quantum Bitcoin with Zcash's properties" means here
 
 Nothing in (i)–(iii) has a shielded layer; the Zcash-like properties
