@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.53)
+# The post-quantum thread: a study before any code (draft v2.54)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -2104,6 +2104,59 @@ server's.
 * *Not done:* a review by the library's authors or by a person; the
   step's time against the children's configuration (waiting for a
   quiet server: a time taken at a load of 25 says nothing).
+
+### 4.0n Two aggregators on one state: the blocks' order, a wasted bundle, the fee note spent (v2.54) [measured]
+
+§4.0e left two things unshown about the aggregator's pay: the ordering
+between aggregators, and the spending of the fee note. `pool race`
+(`experiments/plonky2-zk-shrink`, `data/race-8.txt`) plays them out
+with the batches' proofs real and the follower's acceptance native
+(`check` and `apply_input`; the step proofs that would follow are
+§4.0d's and are not made here). Eight transfers a batch, the shared
+server, three cores at low priority.
+
+Two sets of sixteen notes are minted at heights 1 and 2. Two
+aggregators, A and B, then build on the same state, A over the first
+set, B over the second: the users' proofs 34 s a batch, the
+aggregation under the aggregator's key 39–40 s, envelopes of 129–130 KB.
+The blocks hand the follower A at height 3 and B at height 4:
+
+* **B stands although it was built before A landed.** Its anchor is
+  the root after the mints, a past root the step accepts; its
+  nullifiers are not A's. Both aggregators are paid, each its own fee
+  note of 8 000. Ordering between aggregators with disjoint transfers
+  is whatever the blocks say, and nothing is lost to it.
+* **What the order does move is positions.** B assumed its outputs'
+  places in the tree from the state it built on; A landing first put
+  33 leaves before them (A's sixteen mints, sixteen outputs and fee
+  note). B's wallet must read its notes' positions from the chain, as
+  the follower of §4.0d does; the run checks each of B's outputs at
+  its moved position before spending them.
+* **A bundle of transfers already landed is refused whole.** C takes
+  A's eight transfers, the users' proofs that anyone may bundle, and
+  aggregates them under its own key in 37.5 s; the follower refuses
+  the envelope at the first nullifier already in the set. Nothing of
+  it is applied, its fee note never exists, the 37.5 s paid nothing.
+  This is the shape of note 000012's relay hazard (§5.5): an
+  aggregator's work can be made worthless by another's landing first,
+  and a node cannot tell before the check. Here the check is 11 ms on
+  a 130 KB envelope, so the waste is the aggregator's, not the
+  follower's.
+* **The fee note is spent as any note.** A's fee note (value 8 000,
+  key A, `rho` derived from the batch's digest) is the first input of
+  a transfer in A's next batch, beside a zero-value note of A's mints;
+  the other seven transfers spend B's outputs at their moved positions.
+  The follower accepts the batch at height 5 and the fee note's
+  nullifier is in the set. The fee note's value was public; the
+  outputs it becomes are hidden as any transfer's (§4.0f).
+
+What this does not show: a policy for who aggregates. The blocks' order
+decides, the losing bundle's work is lost, and a wallet that gave its
+transfer to two aggregators sees it land once. Whether the second
+aggregator could be paid something, or the user's transfer could name
+its aggregator so that only one may bundle it, is design beyond the
+step; the step as it stands makes the race safe for the ledger and
+costly for the loser.
 
 ### 4.1 What C adds, as analysis
 
@@ -4233,7 +4286,7 @@ version of the study that moves a row says so in the changelog.
 | 9 | What replaces note encryption and addresses on 255-bit curves? | analysed as sizes, and priced in the batch: 1 643 vB a transfer at 32 with ML-KEM-768, a floor of 705; **designed and run for one transfer**: a viewing key, a hiding commitment, the note through ML-KEM-768 with the value's mask tied to the commitment in the relation, a payer's disclosure; the relation runs in the batch and the cycle with no growth of a table; **the ciphertexts through blocks, a wallet finding its notes with a viewing key**: 4 615–4 705 vB a transfer at 8; addresses do not diversify | §4.1, §4.1a, §4.1b |
 | 10 | The swap's hash-locked legs and the fee vault's authorisation keys under another signature scheme | analysed: the HTLC's refund key is the reveal's case, its claim key signs one fixed spend; the authorisation is off chain and takes the stateless scheme; **the HTLC run on the regtest node**: claim 259 vB, refund 243 vB; **the authorisation's scheme is a named slot in `sb`** (v2.53: `scheme` in a draw, a reclaim and the account, the key committed through a hash, the cap 32 KiB; BIP 340 the one scheme) and the slot's message is signed with the reference's stateless half in §5.1l | §5.1h, §5.1l |
 | 11 | The commit's key path rests on secp256k1 | noted; an output type without a key path removes it | §5.1d |
-| 13 | Who aggregates, how it is paid, and what a batch's anchor is | **a first answer runs**: the fees as one note to a key the batch's proof binds; ordering between aggregators and the note's spending not shown; note 000012 names the relay hazard (§5.5) | §4.0e, §5.5 |
+| 13 | Who aggregates, how it is paid, and what a batch's anchor is | **a first answer runs**: the fees as one note to a key the batch's proof binds; **two aggregators on one state run** (v2.54): a batch built before another landed stands on its past anchor, both are paid; a bundle of transfers already landed is refused whole and its proving paid nothing (the relay hazard note 000012 names, §5.5); the fee note is spent as any note; a policy for who aggregates is not designed | §4.0e, §4.0n, §5.5 |
 | 14 | Is "zero knowledge only in the inner proof" sound as a composition? | written out (and set beside note 000012's logged design and re-proof barrier in §5.5): a post-processing argument that holds in an oracle model where proofs can speak about the oracle, and by the usual instantiation heuristic outside it; the transfer proof's own zero knowledge is the library's claim | §4.0f |
 | 15 | The hash-only transfer relation: review, note encryption, addresses | an experiment's relation, unreviewed; note delivery and addresses added to it in §4.1b, also unreviewed | §4.0a, §4.1b |
 | 16 | The same batch in a maintained system (Plonky3 recursion) and at a stated full soundness | first measurement: Plonky3's recursion library builds and aggregates; its last proof is 1.3 × Plonky2's in bytes and far heavier to make; **the transfer relation is ported**, hidden and verified in a layer, and damaged proofs are refused without a panic; **a batch of eight with its statements bound is 222 KB in 286 s** (Plonky2: 130 KB, about 105 s); **the root alone at a blow-up of 64–256 is 170–153 KB** for a last level of 4–14 minutes, so the blow-up does not close the gap; **folded by 8 the root is 164–145.5 KB**, about 29 KB of it the statement's width, which a hash of the statements at every node removes: **119.1 KB in about 290 s, 106.7 KB in about 590 s, under Plonky2's 130 KB in bytes and 2.8–5.6 × over it in time**, by a local patch to the library that nobody has reviewed; **with the aggregator's key bound, 121–125 KB for 8 to 32 transfers: the same object as Plonky2's 130 KB envelope**; **the step is built as a leaf of the library's state-transition tree** (no cyclic recursion there): 214 KB and about a minute for a batch of eight at a blow-up of 16, two steps merged into one proof; **with mints, burns, the log and its sums, a chain of three steps from an empty state merges left to right into one proof of 224 KB** (28 s a step, 42 s a merge for a batch of eight); **a cycle built by leaving the left child's key on wires (a local patch): one verifier key for any length from the second node on, 232 KB and about 90 s a step**; the patch and the argument are unreviewed | §4.0g–§4.0m |
@@ -4337,6 +4390,13 @@ Machine's copy, arXiv directly):
 
 ## 8. Changelog
 
+* **v2.54** (25 December 2026) — new §4.0n: two aggregators build
+  on one state; the follower takes the second although it was built
+  before the first landed (a past anchor, other nullifiers), its
+  outputs' positions moved by the first; a third that re-bundled the
+  first's transfers is refused whole, its aggregation paid nothing; the
+  fee note is spent as an ordinary input. `pool race` in
+  `experiments/plonky2-zk-shrink`. Row 13 of §6.1 updated.
 * **v2.53** (24 December 2026) — §5.1h: the fee vault's authorisation
   names its signature scheme in `sb` (`FEE-VAULT.md` v0.2): `scheme` in
   a draw, a reclaim and the wallet's account record, `bip340` when
