@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.51)
+# The post-quantum thread: a study before any code (draft v2.52)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -3342,11 +3342,13 @@ the signatures small and makes the counter's loss survivable:
   intends. A payout that spends k vault coins signs k times, so
   the vault consolidates as it pays.
 
-*Not done:* the authorisation in code; the ledger's rule with a
-chain of scripts in `sb`; the signer in `sb` (it must refuse at the
-tree's end, §5.1k); the HTLC's keys in the wallet (the run derives
-them in the script). *The vault's rotation is run in §5.1k
-(v2.50).*
+*Not done:* the authorisation in code; the signer in `sb` (it must
+refuse at the tree's end, §5.1k); the HTLC's keys in the wallet (the
+run derives them in the script). *The vault's rotation is run in
+§5.1k (v2.50); the ledger's rule with a chain of scripts is in `sb`
+since v2.52 (`BOUNDARY.md`, "Supply": a succession mark in a vault
+spend adds the change's script to the chain; `sb payouts --succeed`
+makes one).*
 
 *The BIP's text, 18 December 2026 (v2.40).* Pull request 2413 in
 `bitcoin/bips` was merged: BIP 360's pseudocode now sorts a
@@ -3592,8 +3594,10 @@ signing.
 **What this shows and does not.** The rotation and the recovery run
 end to end on a node of the drafted rules, with the sizes above; the
 ledger rule they need (`BOUNDARY.md`'s "outputs on the vault script"
-becoming "outputs on a script of the vault's chain") is still not in
-`sb`, and the authorisation key of §5.1h is not in code. The vault
+becoming "outputs on a script of the vault's chain") is in `sb` since
+v2.52, with today's signatures (the mark output it defines is what
+this run's successions would carry), and the authorisation key of
+§5.1h is not in code. The vault
 remains one key held by the operator, as §5.1h says. A regtest, not
 a public network; the same spends on SHRINCSnet would differ only in
 fees.
@@ -4168,7 +4172,7 @@ version of the study that moves a row says so in the changelog.
 | 1 | Does the witness carrier fit Bitcoin's next output type? | yes for both families, on the drafts; **a node built from one draft mined the reveal** (regtest), and since 13 December the draft's own relay rule passes it between nodes | §5.1d, §5.1f |
 | 2 | What does a signature cost the carrier and the boundary? | computed; the reveal's SHRINCS rows measured against the reference; **the P-521 and hybrid rows measured on SHRINCSnet (a public test network running the draft)** under a draft of 22 December that fixes the encoding: the inputs within half a vbyte of the estimates, the reveals 12 vB above for the output script's size | §5.1d, §5.1e, §5.1j |
 | 3 | How does a reveal key keep its state? | it keeps none: one key, one message, by derivation; run in the experiment, not in the wallet | §5.1e |
-| 4 | How does the vault's key keep its state, one key signing every payout? | analysed and **run on a regtest node**: a key of 16 leaves signs 16 payouts (277–333 vB against 141 today) and hands the vault on through the change; the stateless half moves the coins once after a restore, and a withheld payout cannot follow; the ledger's rule for the chain of scripts not in `sb` | §5.1d, §5.1h, §5.1k |
+| 4 | How does the vault's key keep its state, one key signing every payout? | analysed and **run on a regtest node**: a key of 16 leaves signs 16 payouts (277–333 vB against 141 today) and hands the vault on through the change; the stateless half moves the coins once after a restore, and a withheld payout cannot follow; the ledger's rule for the chain of scripts **in `sb`** (v2.52: the succession mark, `sb payouts --succeed`) | §5.1d, §5.1h, §5.1k |
 | 5 | Does variant B have a carrier? | **yes under P2MR with OP_CHECKSHRINCS**: a 123.5 KB batch envelope relayed and mined on regtest; no under a script limit of 10 000 bytes, where a reveal over several inputs is not designed | §5.1g, §5.1d |
 | 6 | Is there a hash-based zero-knowledge proof within the footprint gate? | not one per transfer (69 KB at best); **yes for a batch of two or more under one recursive proof**, 2.4–15 KB per transfer measured | §4.0, §4.0a |
 | 7 | What does one replay step cost in a hash-based system? | **a pool runs end to end, through blocks** (sizes read against note 000012's hash-based ledgers in §5.5): a maker writes envelopes, a node carries them under P2MR and SHRINCS, a follower with no secret builds the steps from what the blocks give back and ends in the maker's state; 4–10 s a step, a 125 KB client proof; with burns, the sums minted and burned, heights and the aggregator's fee note inside the step; the vault's rule over the log is not run | §4.0b–§4.0e |
@@ -4280,6 +4284,15 @@ Machine's copy, arXiv directly):
 
 ## 8. Changelog
 
+* **v2.52** (24 December 2026) — the ledger's rule with a chain of
+  vault scripts is in `sb` (`BOUNDARY.md`, "Supply"): a vault spend
+  carrying one succession mark (`OP_RETURN sb/vault/next <script>`)
+  and paying that script once adds it to the chain as the current
+  script; deposits to retired scripts still count; `sb mint` pays the
+  current one; `sb payouts --succeed` makes the succession to a fresh
+  address of the operator wallet; `sb status` prints the chain. Row 4
+  of §6.1 and §5.1h's not-done line updated. Code, with today's
+  signatures: the rule a bounded-signature key needs, before the key.
 * **v2.51** (24 December 2026) — §5.1k: the observation on the
   reference signer past its tree becomes a stated requirement for
   the signer in `sb`: refuse at a counter equal to the tree's size,
