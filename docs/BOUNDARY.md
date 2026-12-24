@@ -131,7 +131,11 @@ payment to an unknown script stays unaccounted). Every script of the
 chain funds the vault and is spent from it: a deposit to a retired one
 still counts, and a mint may pay any of them, though `sb mint` pays the
 current one. The chain shrinks with a rollback of the spend that grew
-it. `sb payouts --succeed` makes the succession to a fresh receive
+it. The mark is read in a transaction that is not a carrier; the
+indexer's API serves a block's successions beside its carriers, with
+the same proof of position, so that a proof client (a light replay,
+whose ledger is partial and backs nothing) follows the chain of scripts
+and accepts the same mints as a full one. `sb payouts --succeed` makes the succession to a fresh receive
 address of the operator wallet, in the first payout's change or, with
 nothing pending, by moving every coin; `sb status` prints the chain once
 it has two scripts. This is the rule a key with a bounded number of
