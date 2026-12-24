@@ -704,6 +704,72 @@ fn full_cycle_on_fake_node() {
     cli.ok(&["sync"]);
     let status = cli.ok(&["status"]);
     assert!(status.contains(": backed"), "{status}");
+    // the vault hands itself on to a fresh address of the operator wallet
+    // (docs/BOUNDARY.md, "Supply"): with nothing pending every coin moves
+    // under the succession mark; after the sync the chain has two scripts,
+    // a deposit pays the new one, and a withdrawal to it is refused as
+    // change
+    let planned = cli.ok(&[
+        "payouts",
+        "--name",
+        "operator",
+        "--no-broadcast",
+        "--succeed",
+    ]);
+    assert!(
+        planned.contains("succession: the vault's next script is"),
+        "{planned}"
+    );
+    let handed = cli.ok(&[
+        "payouts",
+        "--name",
+        "operator",
+        "--fee-rate",
+        "1",
+        "--succeed",
+    ]);
+    assert!(handed.contains("handed on in"), "{handed}");
+    let next_addr = planned
+        .lines()
+        .find_map(|l| l.strip_prefix("succession: the vault's next script is "))
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .to_string();
+    shared.mine(1);
+    cli.ok(&["sync"]);
+    let status = cli.ok(&["status"]);
+    assert!(status.contains("vault scripts: 2 in the chain"), "{status}");
+    assert!(status.contains(": backed"), "{status}");
+    let m = cli.ok(&[
+        "mint",
+        "--name",
+        "alice",
+        "--amount",
+        "1000",
+        "--fee-rate",
+        "1",
+    ]);
+    assert!(m.contains("broadcast"), "{m}");
+    shared.mine(1);
+    assert!(
+        shared
+            .utxos(&script_of(&next_addr))
+            .into_iter()
+            .any(|(_, v, _)| v == 1000),
+        "the deposit pays the chain's current script"
+    );
+    cli.fails(
+        &[
+            "withdraw", "--name", "alice", "--amount", "1000", "--to", &next_addr,
+        ],
+        "the vault itself",
+    );
+    shared.mine(2);
+    cli.ok(&["sync"]);
+    let status = cli.ok(&["status"]);
+    assert!(status.contains(": backed"), "{status}");
 
     // verified sync: `sb serve` over the fake node, a fresh data directory
     // replays from its API with and without a header source and reaches the
