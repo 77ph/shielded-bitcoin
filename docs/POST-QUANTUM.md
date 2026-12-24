@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.50)
+# The post-quantum thread: a study before any code (draft v2.51)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -3343,8 +3343,9 @@ the signatures small and makes the counter's loss survivable:
   the vault consolidates as it pays.
 
 *Not done:* the authorisation in code; the ledger's rule with a
-chain of scripts in `sb`; the HTLC's keys in the wallet (the run
-derives them in the script). *The vault's rotation is run in §5.1k
+chain of scripts in `sb`; the signer in `sb` (it must refuse at the
+tree's end, §5.1k); the HTLC's keys in the wallet (the run derives
+them in the script). *The vault's rotation is run in §5.1k
 (v2.50).*
 
 *The BIP's text, 18 December 2026 (v2.40).* Pull request 2413 in
@@ -3560,7 +3561,12 @@ the reference: asked to sign at counter 16, past the tree, it does
 not refuse; it returns a stateless signature (5 777 bytes, valid).
 A signer that keeps its counter in a wider integer than its tree
 will therefore not notice exhaustion by an error, only by the size
-of what it signed.
+of what it signed. *Requirement for the signer in `sb`, carried
+from this run (v2.51):* at a counter equal to the tree's size the
+signer refuses with an error; it never falls through to the
+stateless half, which is reached only by the explicit recovery
+path. Its test asks to sign at exactly that counter and expects the
+error, not a signature.
 
 **The counter's loss (phase B).** K2 made six payouts from S2 and
 signed a seventh at counter 6 that was withheld, as a payment made
@@ -4274,6 +4280,13 @@ Machine's copy, arXiv directly):
 
 ## 8. Changelog
 
+* **v2.51** (24 December 2026) — §5.1k: the observation on the
+  reference signer past its tree becomes a stated requirement for
+  the signer in `sb`: refuse at a counter equal to the tree's size,
+  never fall through to the stateless half, with a test that asks for
+  exactly that counter and expects the error (the auditor's
+  carry-forward from the review of v2.50). §5.1h's not-done line
+  names the signer.
 * **v2.50** (24 December 2026) — §5.1k: the vault's key rotating
   through its change, run on a regtest node of the drafted rules:
   16 payouts under one key (277–333 vB), the succession in the last
