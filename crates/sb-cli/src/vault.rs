@@ -950,7 +950,7 @@ impl Vault {
                 return Err(e);
             }
         };
-        let key_hex = hex::encode(key);
+        let key_hex = key.name();
         let entry = Reclaim {
             txid: carrier.txid().to_string(),
             h_body: h_body_hex.clone(),
