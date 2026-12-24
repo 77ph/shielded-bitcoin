@@ -273,13 +273,30 @@ impl VaultLedger {
     /// Record one transaction of block `height`. `pending` is what the
     /// operator owes before it, in acceptance order (unused unless the
     /// transaction spends the vault): each output paying a pending burn's
-    /// script exactly its value releases that burn, once.
+    /// script exactly its value releases that burn, once. A succession
+    /// mark is read.
     pub fn scan_tx(
         &mut self,
         height: u32,
         tx: &Transaction,
         first: &ScriptBuf,
+        pending: Vec<PendingBurn>,
+    ) {
+        self.scan_tx_in(height, tx, first, pending, true)
+    }
+
+    /// [`scan_tx`](Self::scan_tx) with the succession mark read only when
+    /// `succession` is set: replay clears it for a carrier transaction, so
+    /// that a light replay, which is served the successions beside the
+    /// carriers and cannot tell a carrier's mark from a stranger's, reads
+    /// the same chain as a full one.
+    pub fn scan_tx_in(
+        &mut self,
+        height: u32,
+        tx: &Transaction,
+        first: &ScriptBuf,
         mut pending: Vec<PendingBurn>,
+        succession: bool,
     ) {
         let (spends, pays) = self.touches(tx, first);
         if !spends && !pays {
@@ -287,7 +304,7 @@ impl VaultLedger {
         }
         let mut chain = self.chain(first);
         // a succession is signed by the vault's own key: only a spend names one
-        let next = if spends {
+        let next = if spends && succession {
             Self::successor(tx, &chain)
         } else {
             None
@@ -355,6 +372,26 @@ impl VaultLedger {
                 next_script: next.map(|n| n.to_bytes()),
             });
         }
+    }
+
+    /// A light replay's record of a succession the indexer served beside
+    /// the carriers: the chain grows by the script the mark names, with
+    /// nothing else known of the spend (the ledger is partial and backs
+    /// nothing). A transaction without a well-formed mark records nothing.
+    pub fn note_succession(&mut self, height: u32, tx: &Transaction, first: &ScriptBuf) {
+        let chain = self.chain(first);
+        let Some(next) = Self::successor(tx, &chain) else {
+            return;
+        };
+        self.spends.push(VaultSpend {
+            height,
+            txid: tx.compute_txid().to_byte_array(),
+            taken: 0,
+            returned: 0,
+            released: Vec::new(),
+            unaccounted: 0,
+            next_script: Some(next.to_bytes()),
+        });
     }
 
     /// Undo every block above `height`.
@@ -707,6 +744,21 @@ mod tests {
         l.rollback_to(4);
         assert_eq!(l.chain(&v), vec![v.clone(), s2.clone()]);
         assert_eq!((l.unspent(), l.unspent_count()), (10_200, 2));
+        // a light replay follows the chain from the served succession alone,
+        // backing nothing; a carrier's mark is not read by either replay
+        let mut light = VaultLedger {
+            partial: true,
+            ..VaultLedger::default()
+        };
+        light.note_succession(1, &stray, &v);
+        light.note_succession(2, &r, &v);
+        assert_eq!(light.chain(&v), vec![v.clone(), s2.clone()]);
+        assert_eq!((light.unspent(), light.spends.len()), (0, 1));
+        let mut c = VaultLedger::default();
+        c.scan_tx(1, &f1, &v, vec![]);
+        c.scan_tx_in(2, &r, &v, vec![burn(1, &dest, 700)], false);
+        assert_eq!(c.chain(&v), vec![v.clone()]);
+        assert_eq!(c.spends.last().unwrap().unaccounted, 9_200);
         // the file keeps the chain, and a file from before the chain loads
         let json = serde_json::to_string(&l).unwrap();
         assert_eq!(serde_json::from_str::<VaultLedger>(&json).unwrap(), l);

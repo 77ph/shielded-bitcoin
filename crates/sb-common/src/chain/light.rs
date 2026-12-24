@@ -92,11 +92,27 @@ impl BlockView {
         block: &Block,
         root_after: Option<String>,
     ) -> Self {
+        Self::from_block_with(mode, prefix, height, block, root_after, &[])
+    }
+
+    /// The view with `also` proven and served beside the carriers: the
+    /// transactions that are not carriers but that a client's replay needs
+    /// all the same — the vault's successions (`docs/BOUNDARY.md`,
+    /// "Supply"), which a light replay cannot find on its own.
+    pub fn from_block_with(
+        mode: CarrierMode,
+        prefix: &[u8],
+        height: u32,
+        block: &Block,
+        root_after: Option<String>,
+        also: &[Txid],
+    ) -> Self {
         let txids: Vec<Txid> = block.txdata.iter().map(|t| t.compute_txid()).collect();
         let mut matches: Vec<bool> = block
             .txdata
             .iter()
-            .map(|t| is_carrier(mode, prefix, t))
+            .enumerate()
+            .map(|(i, t)| is_carrier(mode, prefix, t) || also.contains(&txids[i]))
             .collect();
         let carriers = block
             .txdata
@@ -542,6 +558,41 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_transaction_served_beside_the_carriers_is_proven_too() {
+        let block = block_with(6, &[1, 4]);
+        // position 3 (+1 for the coinbase) is no carrier; served as `also`
+        // it travels with its proof and comes back in place
+        let extra = block.txdata[3].compute_txid();
+        let view = BlockView::from_block_with(
+            CarrierMode::OpReturn,
+            &CANDIDATE_PREFIX,
+            1,
+            &block,
+            None,
+            &[extra],
+        );
+        assert_eq!(view.carriers.len(), 3);
+        let rebuilt = view
+            .into_block(&block.block_hash(), CarrierMode::OpReturn)
+            .unwrap();
+        assert_eq!(rebuilt.txdata[3], block.txdata[3]);
+        assert!(rebuilt.txdata[6].output.is_empty());
+        // a txid not in the block changes nothing
+        let same = BlockView::from_block_with(
+            CarrierMode::OpReturn,
+            &CANDIDATE_PREFIX,
+            1,
+            &block,
+            None,
+            &[Txid::all_zeros()],
+        );
+        assert_eq!(
+            same,
+            BlockView::from_block(CarrierMode::OpReturn, &CANDIDATE_PREFIX, 1, &block, None)
+        );
     }
 
     #[test]

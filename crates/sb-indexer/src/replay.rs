@@ -371,7 +371,7 @@ impl Indexer {
         let mut report = BlockReport::default();
         for (tx_index, tx) in block.txdata.iter().enumerate() {
             let Some(candidate) = self.deployment.carrier.extract(tx, &CANDIDATE_PREFIX) else {
-                self.scan_vault(id.height, tx);
+                self.scan_vault(id.height, tx, false);
                 continue;
             };
             let txid = tx.compute_txid().to_byte_array();
@@ -405,7 +405,7 @@ impl Indexer {
             }
             // after the carrier: a burn in this very transaction is owed from
             // the next one on, never released by its own carrier
-            self.scan_vault(id.height, tx);
+            self.scan_vault(id.height, tx, true);
         }
         let root = self.state.tree.root();
         self.state.roots.insert(id.height, root);
@@ -418,12 +418,20 @@ impl Indexer {
     /// "Supply"): outputs on the vault's scripts and spends of them, classified
     /// against the burns owed. Only from full blocks: a partial block (a
     /// light source) marks the ledger partial, and it backs nothing after.
-    fn scan_vault(&mut self, height: u32, tx: &Transaction) {
+    ///
+    /// A succession mark is read in a transaction that is not a carrier
+    /// (`carrier` false), in both kinds of replay: a light one sees the
+    /// successions the indexer served beside the carriers and follows the
+    /// chain of scripts from them, backing nothing still.
+    fn scan_vault(&mut self, height: u32, tx: &Transaction, carrier: bool) {
         let Some(vault) = &self.vault_script else {
             return;
         };
         if !self.full_blocks {
             self.state.vault.partial = true;
+            if !carrier {
+                self.state.vault.note_succession(height, tx, vault);
+            }
             return;
         }
         let (spends, pays) = self.state.vault.touches(tx, vault);
@@ -435,7 +443,9 @@ impl Indexer {
         } else {
             Vec::new()
         };
-        self.state.vault.scan_tx(height, tx, vault, pending);
+        self.state
+            .vault
+            .scan_tx_in(height, tx, vault, pending, !carrier);
     }
 
     fn accept(
