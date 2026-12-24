@@ -74,6 +74,23 @@ rseed  = C(P)
 T_FEEAUTH = tag("sb/v1/feeauth")
 ```
 
+The key is one of a **named signature scheme**; this implementation
+knows one, `bip340`, and the lines above are its. A key of any other
+scheme, whatever its length, is committed through a hash so that `C`
+stays two field elements:
+
+```
+C(scheme, P) = PH(T_FEEAUTH, LE_int(H[0..16]), LE_int(H[16..32]))
+H            = SHA-256("sb/v1/feeauth/key" ‖ LE16(len(scheme)) ‖ scheme ‖ P)
+```
+
+Collision resistance of the hash stands in for the injectivity of the
+two limbs; the scheme's name under the hash keeps the same bytes under
+two schemes apart. The scheme is the slot a post-quantum signature
+would fill (`POST-QUANTUM.md` §5.1h: the authorisation is off chain, so
+a large signature costs nothing that is metered); the slot is in the
+code, the second scheme is not.
+
 * `rseed` is a Poseidon output over secret input, so the note is
   distributed like any other note: `rho`, `sk_eph`, `pk_eph` and the
   ciphertext are derived from it as always (§5 of the profile), and a chain
@@ -120,14 +137,22 @@ A draw asks the vault to publish one envelope for at most `max_fee`
 satoshis of the client's credit:
 
 ```
-draw = { envelope, memo?, P, max_fee, sig }
+draw = { envelope, memo?, scheme?, P, max_fee, sig }
 m    = tagged_hash("sb/v1/feeauth/draw",
          LE16(len(name)) ‖ name            deployment name
        ‖ h_body                            32 bytes, canonical Fr encoding
        ‖ LE64(max_fee)
        ‖ LE16(len(memo)) ‖ memo)           empty if none
-sig  = BIP 340 signature of m under P
+sig  = signature of m under P in the named scheme (BIP 340's when
+       `scheme` is absent or `bip340`)
 ```
+
+The vault checks the key's length against the scheme's and verifies the
+signature with the scheme's verifier; a scheme it does not know is
+refused by name (`unknown signature scheme`) before anything else is
+looked at, so a wallet and a vault of different ages fail loudly. The
+message `m` is 32 bytes for every scheme: what a scheme signs is the
+tagged hash, not the request.
 
 `tagged_hash` is BIP 340's (`SHA-256(SHA-256(tag) ‖ SHA-256(tag) ‖ msg)`).
 The signature binds:
@@ -293,9 +318,9 @@ its fee wallet, as for any `sb` wallet.
 | | Request | Response |
 |---|---|---|
 | `GET /info` | | `{deployment, network, tip, fee_rate, margin, carrier, deposit_address, min_depth, fee_estimate: {transfer, withdraw}}` |
-| `GET /credit/<P hex>` | | `{deposited, unsettled, released, reclaimed, credit, settled: bool}`: `deposited` counts only settled deposits, `unsettled` the rest; public knowledge to whoever knows `P`, which only the client and the vault do |
-| `POST /draw` | `{envelope: hex, memo?: hex, key: P hex, max_fee, sig: hex}` | `{txid, fee, credit}` or `{error}` (400) |
-| `POST /reclaim` | `{key: P hex, address, deposited, max_fee, sig: hex}` | `{txid, amount, fee}` or `{error}` (400) |
+| `GET /credit/<key>` | | `{deposited, unsettled, released, reclaimed, credit, settled: bool}`: `deposited` counts only settled deposits, `unsettled` the rest; public knowledge to whoever knows `P`, which only the client and the vault do. `<key>` is `P` in hex under `bip340`, `<scheme>:<P hex>` under any other scheme; the ledger names accounts the same way |
+| `POST /draw` | `{envelope: hex, memo?: hex, scheme?: name, key: P hex, max_fee, sig: hex}` | `{txid, fee, credit}` or `{error}` (400) |
+| `POST /reclaim` | `{scheme?: name, key: P hex, address, deposited, max_fee, sig: hex}` | `{txid, amount, fee}` or `{error}` (400) |
 
 `fee_estimate` is the fee for a one-input carrier of each kind at the
 vault's rate plus the margin; the actual fee may be higher when the pool's
@@ -303,7 +328,9 @@ coin selection needs more inputs, which is why a draw carries `max_fee`.
 Submissions per client address per minute are limited as for the relayer
 (`--max-checks-per-minute`); `/info` is answered from memory, `/credit`
 after a replay to the tip (at most once per sync interval, as every
-draw); request bodies are capped.
+draw); request bodies are capped at 32 KiB (the relayer's cap is 16 KiB):
+an envelope and a signature of a few thousand bytes in hex fit, so the
+cap is not what decides which schemes the slot admits.
 
 ## 8. Wallet side
 
@@ -433,3 +460,11 @@ credit of 0.
   and reclaim authorizations, the release rule R1–R5 and R-R, ledger
   invariants I1–I4, API, wallet flow, the scaffold-versus-covenant table,
   leakage.
+* **v0.2** (24 December 2026) — the authorisation names its signature
+  scheme: `scheme` in a draw, a reclaim and the wallet's account record
+  (`bip340` when absent), the key's length and verifier chosen by the
+  scheme, an unknown scheme refused by name; `C(scheme, P)` through a
+  hash for any scheme but BIP 340 (§2); `/credit/<scheme>:<P>` and the
+  ledger's account names likewise; the vault's request cap 32 KiB (§7).
+  One scheme is implemented; the slot is what `POST-QUANTUM.md` §5.1h
+  asks for before a second.

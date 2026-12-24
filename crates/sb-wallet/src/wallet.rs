@@ -173,7 +173,11 @@ pub struct FeeAccountRecord {
     pub address: String,
     /// Index of the authorization key in the wallet's derivation.
     pub index: u64,
-    /// The x-only public key `P`, hex.
+    /// The key's signature scheme (`FEE-VAULT.md` §3); records written
+    /// before the field existed are BIP 340's.
+    #[serde(default = "bip340")]
+    pub scheme: String,
+    /// The public key `P`, hex: the x-only key under BIP 340.
     pub key: String,
     /// `h_body` of the deposit transfer, hex.
     pub h_body: String,
@@ -181,6 +185,10 @@ pub struct FeeAccountRecord {
     /// Carrier txid once published.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub txid: Option<String>,
+}
+
+fn bip340() -> String {
+    "bip340".to_string()
 }
 
 /// An operator payout made (or refused) for a withdraw request.

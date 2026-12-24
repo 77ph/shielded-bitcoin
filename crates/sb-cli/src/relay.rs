@@ -511,7 +511,7 @@ impl RelayLedger {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::http::{read_request, respond};
+    use crate::http::{MAX_BODY, read_request, respond};
     use std::net::TcpListener;
 
     /// The pending nullifiers and the payment times survive a restart
@@ -569,7 +569,7 @@ mod tests {
                 (200, json!({"nope": 1})),
             ] {
                 let (conn, _) = listener.accept().unwrap();
-                let _ = read_request(&conn);
+                let _ = read_request(&conn, MAX_BODY);
                 respond(conn, reply.0, &reply.1);
             }
         });
