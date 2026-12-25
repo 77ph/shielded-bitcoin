@@ -1,0 +1,20 @@
+[package]
+name = "sb-shrincs"
+description = "Shielded Bitcoin: SHRINCS keys under the drafted rules (P2MR with OP_CHECKSHRINCS) for the vault and the swap's HTLC: derivation, a signer that refuses an exhausted counter, the leaf, the sighash, the witness"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+shrincs.workspace = true
+bitcoin.workspace = true
+sha2.workspace = true
+hkdf.workspace = true
+zeroize.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+serde.workspace = true
+serde_json.workspace = true
+hex.workspace = true

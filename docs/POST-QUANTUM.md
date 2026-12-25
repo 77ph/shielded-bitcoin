@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.55)
+# The post-quantum thread: a study before any code (draft v2.56)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -3658,7 +3658,15 @@ from this run (v2.51):* at a counter equal to the tree's size the
 signer refuses with an error; it never falls through to the
 stateless half, which is reached only by the explicit recovery
 path. Its test asks to sign at exactly that counter and expects the
-error, not a signature.
+error, not a signature. *Done (v2.56):* `crates/sb-shrincs` in `sb`'s
+workspace: the scheme is the published `shrincs` crate (0.2.0,
+pinned; it follows the text of 7 December, which for trees no deeper
+than 32 writes the same bytes as the current one, so the crate's
+allowed depths stop there), checked byte for byte against the
+reference at `f1af5a7` for the three shapes `sb` will use; around it
+the signer with the refusal above, the leaf, the P2MR output, the
+branch's sighash (key version 3) and the witness, all against
+vectors from `reveal_check.py`. No wallet uses it yet.
 
 **The counter's loss (phase B).** K2 made six payouts from S2 and
 signed a seventh at counter 6 that was withheld, as a payment made
@@ -4409,6 +4417,12 @@ Machine's copy, arXiv directly):
 
 ## 8. Changelog
 
+* **v2.56** (25 December 2026) — `crates/sb-shrincs`: SHRINCS in `sb`'s
+  workspace on the published crate, pinned, with the signer's counter
+  contract of §5.1k (an error at the tree's end, the stateless half on
+  request alone), the branch's leaf, output, sighash and witness, and
+  known answers from the reference and the prototype. Code only; no
+  wallet uses it yet (rows 4 and 10 of §6.1 continue in the wallets).
 * **v2.55** (25 December 2026) — §5.1d's CHECKSIGMUX bullet: the
   draft's state on 25 December (no implementation; the open pull
   request forbidding copies of large elements, which costs our scripts

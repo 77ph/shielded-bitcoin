@@ -9,6 +9,8 @@ members = [
     "crates/sb-wallet",
     "crates/sb-ceremony",
     "crates/sb-cli",
+    # SHRINCS under the drafted rules (docs/POST-QUANTUM.md §5.1h, §5.1k): the vault's and the HTLC's keys
+    "crates/sb-shrincs",
     # variant A (docs/VARIANT-A.md §6): Halo 2 over Pasta
     "variants/a-halo2/crates/sba-primitives",
     "variants/a-halo2/crates/sba-core",
@@ -40,6 +42,7 @@ sb-circuit = { path = "crates/sb-circuit" }
 sb-indexer = { path = "crates/sb-indexer" }
 sb-wallet = { path = "crates/sb-wallet" }
 sb-ceremony = { path = "crates/sb-ceremony" }
+sb-shrincs = { path = "crates/sb-shrincs" }
 sba-primitives = { path = "variants/a-halo2/crates/sba-primitives" }
 sba-core = { path = "variants/a-halo2/crates/sba-core" }
 sba-circuit = { path = "variants/a-halo2/crates/sba-circuit" }
@@ -76,6 +79,9 @@ ark-crypto-primitives = { version = "0.5", default-features = false, features = 
 bitcoin = { version = "0.32", features = ["serde", "rand-std"] }
 
 # crypto
+# SHRINCS (BIP 363 draft) as `crates/sb-shrincs` uses it; pinned: the crate follows the draft's text
+# of 7 December 2026, which agrees with the current text for the tree depths sb-shrincs allows
+shrincs = "=0.2.0"
 sha2 = "0.10"
 blake2 = "0.10"
 hkdf = "0.12"
