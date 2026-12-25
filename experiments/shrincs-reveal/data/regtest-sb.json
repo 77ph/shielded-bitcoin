@@ -1,0 +1,63 @@
+{
+ "node": "/Satoshi:32.99.0/",
+ "vault_address": "bcrt1zmek2je7r849gzap4pvrwn9ww06sm4kdc0a970ecgej87apz4nn3qv0kxgy",
+ "vault_leaf_0": {
+  "input": "2e0e1b7180accd8973bc41601cba0c335e4fe132433724cdfeef65117108dde5:1",
+  "vsize": 234,
+  "mempool": true,
+  "reason": "",
+  "txid": "97326fb81cf5899a214bd9944a12939207ad736375ce6745b3ef09a85bb0e8f4"
+ },
+ "vault_leaf_14": {
+  "input": "bbe4bdb38aca8c837074d5d3b09dd0b7f6c779f8787e50ab673eafbe43bc5709:1",
+  "vsize": 290,
+  "mempool": true,
+  "reason": "",
+  "txid": "85ed59a4bf9f9c4ca7da760189acf505238f660d071fde493283c55a20990f80"
+ },
+ "vault_leaf_15": {
+  "input": "843f00c487228b4e65aeaf109616433b53ef9542c6cad5adbab29beba95be46f:1",
+  "vsize": 290,
+  "mempool": true,
+  "reason": "",
+  "txid": "1c99b41fada460557acb3d8495525a88bec99229dd5a8f0cc0ca78ec8482d1a4"
+ },
+ "vault_stateless": {
+  "input": "731052678af6e2fbae2a4e340344da489f5a3cc5e028691cfd3f767c87e73706:0",
+  "vsize": 1541,
+  "mempool": true,
+  "reason": "",
+  "txid": "cb58f7ff10bf935fa066366b3956e0dd2b4473b2fb6d2131d3c34b72f1fd884b"
+ },
+ "vault_signature_on_other_coin": {
+  "mempool": false,
+  "reason": "mempool-script-verify-flag-failed (Invalid SHRINCS signature)"
+ },
+ "htlc_address": "bcrt1zha0dlhkcxj3q52xjuutqa7xxx39zluq5pqz87sye0nd59vj5v6ysjxf7gm",
+ "htlc_claim": {
+  "input": "ba2db6e334e9d7c96d6ff7aaaa777721e010e6d2ca3b29441afe3028abaa3569:1",
+  "vsize": 259,
+  "mempool": true,
+  "reason": "",
+  "txid": "bcc445b563d93727ff0d910bb2158ca037e22d37c344d5e7049b55a4e979edf2"
+ },
+ "htlc_refund_early": {
+  "mempool": false,
+  "reason": "non-final"
+ },
+ "htlc_refund_at_height": {
+  "input": "e688eca1c8fce241dc8c8d761d77721e1f1f62594393269a367e0f699ebd99b1:1",
+  "vsize": 243,
+  "mempool": true,
+  "reason": "",
+  "txid": "b55da958a4e267b885b8d50c10b745c8279f09c26807a8ce8dc7c673415cee18"
+ },
+ "htlc_claim_stateless": {
+  "input": "6757df7d826ab22141c10326982dfadfd9940a407661e1b952b511d40898ed62:0",
+  "vsize": 1566,
+  "mempool": true,
+  "reason": "",
+  "txid": "505dd73b427d55e710e227ff7f920dcc0706e74232e3c66bf8db30a43b6dafa5"
+ },
+ "height": 143
+}

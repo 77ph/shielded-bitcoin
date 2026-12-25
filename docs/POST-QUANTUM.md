@@ -3700,6 +3700,22 @@ preimage off the P2MR witness as off the P2WSH one. End to end over the
 mock chain (`crates/sb-cli/tests/swap_pq_e2e.rs`): a completed swap and
 a refunded one; the leaves' bytes asserted against `regtest_htlc.py`'s.
 
+*On the node (v2.58):* the mock chain validates no script, and the
+first server run of the HTLC test caught nothing when the witness
+helper put the preimage under the signature instead of over it (the
+unit test did). So the product's own code paths were offered to a
+regtest node of the drafted rules
+(`experiments/shrincs-reveal/regtest_sb.py` driving the example
+`crates/sb-common/examples/shrincs_regtest.rs`, which builds the
+transactions through `funding::build_tx_spending` and
+`HtlcPq::spend`; result in `experiments/shrincs-reveal/data/regtest-sb.json`,
+25 December 2026). Accepted into the mempool and mined: vault payouts
+with leaves 0, 14 and 15 (234, 290, 290 vB) and the stateless half
+(1 541 vB); the HTLC claim with leaf 0 (259 vB), the refund at its
+height (243 vB) and a claim through the stateless half (1 566 vB).
+Refused: a leaf's signature moved onto another coin ("Invalid SHRINCS
+signature") and the refund before its height ("non-final").
+
 **The counter's loss (phase B).** K2 made six payouts from S2 and
 signed a seventh at counter 6 that was withheld, as a payment made
 and not confirmed before a restore. Both that payout and a second
@@ -4453,7 +4469,10 @@ Machine's copy, arXiv directly):
   of §6.1): the swap section's `htlc_scheme`, the P2MR HTLC of two
   SHRINCS leaves with a key per swap and party, the agreement's scheme
   check, leaf reservation before signing; SWAP §9, §12. End to end over
-  the mock chain.
+  the mock chain, and the product's vault payouts and HTLC spends
+  accepted by a regtest node of the drafted rules (`regtest_sb.py`),
+  after that run's first finding: the witness helper's order of the
+  preimage and the signature, fixed.
 * **v2.57** (26 December 2026) — the vault's key signer in `sb` (row 4
   of §6.1): the boundary's `vault_scheme`, SHRINCS vault keys of the
   operator wallet, payouts that reserve a leaf before signing, the

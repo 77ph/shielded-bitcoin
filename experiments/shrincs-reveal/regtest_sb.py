@@ -44,7 +44,7 @@ def main():
     def fund(address, btc):
         txid = cli("sendtoaddress", address, btc)
         cli("generatetoaddress", 1, mine_to)
-        tx = cli("getrawtransaction", txid, True)
+        tx = cli("getrawtransaction", txid, "true")
         vout = next(o["n"] for o in tx["vout"] if o["scriptPubKey"]["address"] == address)
         return "%s:%d" % (txid, vout), round(tx["vout"][vout]["value"] * 1e8)
 
