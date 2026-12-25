@@ -237,7 +237,7 @@ fn a_shrincs_htlc_swap_completes_and_a_second_one_refunds() {
         // an offer from a deployment of the other scheme is refused
         let mut other = v.clone();
         other["htlc_scheme"] = serde_json::Value::Null;
-        std::fs::write(&p("other.json"), serde_json::to_string(&other).unwrap()).unwrap();
+        std::fs::write(p("other.json"), serde_json::to_string(&other).unwrap()).unwrap();
         cli.fails(
             &[
                 "swap",
@@ -538,13 +538,27 @@ fn a_shrincs_htlc_swap_completes_and_a_second_one_refunds() {
         "1",
     ]);
     assert!(refunded.contains("HTLC refunded"), "{refunded}");
+    // "HTLC refunded in <txid> (<sat> sat to <address>)": the refund, less
+    // the P2MR witness's fee (a 548-byte signature, the leaf and the
+    // control block, under 300 vB at 1 sat/vB), at the wallet's current
+    // receive address
+    let inside = refunded
+        .split_once('(')
+        .and_then(|(_, r)| r.split_once(')'))
+        .map(|(x, _)| x)
+        .unwrap_or_default();
+    let (sats, to) = inside
+        .split_once(" sat to ")
+        .unwrap_or_else(|| panic!("{refunded}"));
+    let sats: u64 = sats.trim().parse().unwrap();
+    assert!((7_700..7_900).contains(&sats), "{refunded}");
     shared.mine(103);
     assert!(
         shared
-            .utxos(&script_of(&lp_funding))
+            .utxos(&script_of(to.trim()))
             .iter()
-            .any(|(_, v, _)| (7_700..7_900).contains(v)),
-        "the refund, less the P2MR witness's fee"
+            .any(|(_, v, _)| *v == sats),
+        "{refunded}"
     );
     // alice refunds the note once her anchor reaches t_refund
     while tip(&shared) < t + 16 + 3 {

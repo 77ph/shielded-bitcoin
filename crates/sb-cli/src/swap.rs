@@ -332,6 +332,7 @@ fn own_btc_pk(ctx: &Ctx, w: &sb_wallet::Wallet, hash: &str, role: &str) -> Resul
 /// key the leaf is reserved in the swap record and the wallet saved before
 /// the signature is made (`docs/POST-QUANTUM.md` §5.1k); the third and
 /// later signatures are the stateless half.
+#[allow(clippy::too_many_arguments)]
 fn spend_htlc(
     ctx: &Ctx,
     w: &mut sb_wallet::Wallet,
