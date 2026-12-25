@@ -2139,9 +2139,10 @@ The blocks hand the follower A at height 3 and B at height 4:
   it is applied, its fee note never exists, the 37.5 s paid nothing.
   This is the shape of note 000012's relay hazard (§5.5): an
   aggregator's work can be made worthless by another's landing first,
-  and a node cannot tell before the check. Here the check is 11 ms on
-  a 130 KB envelope, so the waste is the aggregator's, not the
-  follower's.
+  and a node cannot tell before the check. Here the refusal costs at
+  most the 11 ms an accepted 130 KB envelope takes (the duplicate
+  nullifier stops the check early), so the waste is the aggregator's,
+  not the follower's.
 * **The fee note is spent as any note.** A's fee note (value 8 000,
   key A, `rho` derived from the batch's digest) is the first input of
   a transfer in A's next batch, beside a zero-value note of A's mints;
