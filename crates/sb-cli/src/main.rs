@@ -842,6 +842,7 @@ impl Ctx {
     /// change goes to that script under the succession mark instead, and
     /// the ledger adds it to the chain. Signed, not broadcast; also returns
     /// what leaves the vault, the outputs and the fee.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn vault_payment(
         &self,
         wallet: &mut Wallet,
@@ -1006,14 +1007,13 @@ impl Ctx {
                         let counter = next_counter;
                         next_counter += 1;
                         funding::Spender::Shrincs {
-                            key: *key,
+                            key,
                             counter: Some(counter),
                         }
                     }
-                    funding::Spender::Shrincs { key, counter: None } => funding::Spender::Shrincs {
-                        key: *key,
-                        counter: None,
-                    },
+                    funding::Spender::Shrincs { key, counter: None } => {
+                        funding::Spender::Shrincs { key, counter: None }
+                    }
                     funding::Spender::Funding { chain, index } => funding::Spender::Funding {
                         chain: *chain,
                         index: *index,
