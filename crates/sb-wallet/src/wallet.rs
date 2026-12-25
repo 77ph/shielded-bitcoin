@@ -1128,6 +1128,7 @@ mod private_branches {
             next_address_index: 0,
             funding_receive: 0,
             funding_change: 0,
+            vault_pq: None,
         };
         assert!(matches!(
             Wallet::from_body(body, None),
