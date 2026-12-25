@@ -143,13 +143,17 @@ pub struct Plan {
 /// then largest first (the fewest inputs, so the fewest addresses tied
 /// together by one transaction), until the coins cover the outputs, the
 /// fee and a dust-sized change; every coin if they never do (the caller
-/// tells). Public so that a signer with leaves to reserve can plan before
+/// tells) and every coin when there is nothing to pay (a sweep). Public so that a signer with leaves to reserve can plan before
 /// it reserves exactly the leaves the payment will use.
 pub fn plan_inputs(coins: &[Spendable], outputs: &[TxOut], fee_rate: u64) -> Result<Plan> {
     let target: u64 = outputs
         .iter()
         .try_fold(0u64, |a, o| a.checked_add(o.value.to_sat()))
         .context("the outputs' values overflow")?;
+    // nothing to pay (no outputs, or a zero-value mark alone) is a sweep:
+    // every coin goes to the change, as a vault's succession moves all of
+    // it to the next script
+    let sweep = target == 0;
     let out_bytes: u64 = outputs
         .iter()
         .map(|o| 9 + o.script_pubkey.len() as u64)
@@ -182,7 +186,7 @@ pub fn plan_inputs(coins: &[Spendable], outputs: &[TxOut], fee_rate: u64) -> Res
             .checked_add(plan.fee)
             .and_then(|v| v.checked_add(DUST_LIMIT))
             .context("the amount overflows")?;
-        if plan.total >= need {
+        if !sweep && plan.total >= need {
             break;
         }
     }
@@ -1069,5 +1073,43 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(err.contains("past the key's 16 leaves"), "{err}");
+    }
+
+    #[test]
+    fn nothing_to_pay_is_a_sweep_of_every_coin() {
+        let coins: Vec<Spendable> = (1..=3u8)
+            .map(|n| Spendable {
+                utxo: utxo(n, 10_000 * n as u64, n != 2),
+                spender: Spender::Funding {
+                    chain: Chain::Receive,
+                    index: 0,
+                },
+            })
+            .collect();
+        // a zero-value mark alone: every coin, confirmed first, largest first
+        let mark = TxOut {
+            value: Amount::ZERO,
+            script_pubkey: ScriptBuf::new_op_return([7u8; 4]),
+        };
+        let plan = plan_inputs(&coins, std::slice::from_ref(&mark), 1).unwrap();
+        assert_eq!(plan.inputs, vec![2, 0, 1]);
+        assert_eq!(plan.total, 60_000);
+        assert_eq!(
+            plan.fee,
+            11 + 3 * 68 + (9 + mark.script_pubkey.len() as u64) + 31
+        );
+        // no outputs at all: the same
+        assert_eq!(plan_inputs(&coins, &[], 1).unwrap().inputs, vec![2, 0, 1]);
+        // something to pay: the first coin that covers it
+        let pay = TxOut {
+            value: Amount::from_sat(1_000),
+            script_pubkey: ScriptBuf::new_op_return([7u8; 4]),
+        };
+        assert_eq!(
+            plan_inputs(&coins, std::slice::from_ref(&pay), 1)
+                .unwrap()
+                .inputs,
+            vec![2]
+        );
     }
 }
