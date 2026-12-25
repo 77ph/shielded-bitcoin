@@ -78,6 +78,20 @@ pub struct SwapDeployment {
     #[serde(with = "hexbytes")]
     pub vk_sha256: [u8; 32],
     pub setup: Setup,
+    /// The Bitcoin HTLC's signature scheme: absent, today's P2WSH with
+    /// secp256k1 keys; `"shrincs"`, two leaves of a P2MR output keyed by
+    /// SHRINCS keys under the drafted rules (`docs/SWAP.md` §9). Both
+    /// parties read it from the same deployment.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub htlc_scheme: Option<String>,
+}
+
+impl SwapDeployment {
+    pub const HTLC_SCHEME_SHRINCS: &'static str = "shrincs";
+
+    pub fn htlc_is_shrincs(&self) -> bool {
+        self.htlc_scheme.as_deref() == Some(Self::HTLC_SCHEME_SHRINCS)
+    }
 }
 
 fn default_anchor_depth() -> u32 {

@@ -135,6 +135,15 @@ pub struct SwapRecord {
     pub htlc_outpoint: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spend_txid: Option<String>,
+    /// Signatures made so far with this swap's SHRINCS HTLC key (a
+    /// deployment whose HTLC scheme is `shrincs`): the next counter to
+    /// sign with, reserved before the signature, never moved back.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub htlc_sigs: u64,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
