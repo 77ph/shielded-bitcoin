@@ -306,11 +306,11 @@ impl HtlcPq {
         };
         debug_assert_eq!(sig.len(), sig_len);
         let control = sb_shrincs::script::control_block(&[sibling]);
-        let below: Vec<&[u8]> = match &secret {
+        let above: Vec<&[u8]> = match &secret {
             Some(s) => vec![&s[..]],
             None => vec![],
         };
-        tx.input[0].witness = sb_shrincs::script::witness(&below, &sig, &leaf, &control);
+        tx.input[0].witness = sb_shrincs::script::witness(&above, &sig, &leaf, &control);
         Ok(tx)
     }
 
