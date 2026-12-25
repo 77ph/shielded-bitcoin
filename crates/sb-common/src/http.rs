@@ -12,7 +12,7 @@ use anyhow::{Context, Result, bail};
 use serde_json::Value;
 
 /// Largest request body accepted (an envelope is 700 bytes = 1400 hex).
-const MAX_BODY: usize = 16 * 1024;
+pub const MAX_BODY: usize = 16 * 1024;
 /// Longest request or header line, and how many headers a request may carry.
 const MAX_LINE: usize = 8 * 1024;
 const MAX_HEADERS: usize = 64;
@@ -29,7 +29,7 @@ const MAX_IN_FLIGHT: usize = 256;
 /// Request line, path and body of one HTTP/1.1 request, read within
 /// [`READ_DEADLINE`] in all: a client that trickles bytes, or sends
 /// headers without end, is cut off rather than holding the server.
-pub fn read_request(conn: &TcpStream) -> Result<(String, String, Vec<u8>)> {
+pub fn read_request(conn: &TcpStream, max_body: usize) -> Result<(String, String, Vec<u8>)> {
     let deadline = Instant::now() + READ_DEADLINE;
     let mut reader = BufReader::new(conn.try_clone()?);
     let mut line = String::new();
@@ -57,7 +57,7 @@ pub fn read_request(conn: &TcpStream) -> Result<(String, String, Vec<u8>)> {
             content_length = v.trim().parse().context("content-length")?;
         }
     }
-    if content_length > MAX_BODY {
+    if content_length > max_body {
         bail!("body too large");
     }
     let mut body = vec![0u8; content_length];
@@ -178,6 +178,23 @@ pub type Incoming = (TcpStream, IpAddr, Result<(String, String, Vec<u8>)>);
 pub fn serve<H, S>(
     listener: TcpListener,
     max_requests: Option<u32>,
+    stop: S,
+    handle: H,
+) -> Result<()>
+where
+    H: FnMut(&str, &str, &[u8], IpAddr) -> (u16, Value),
+    S: FnMut() -> bool,
+{
+    serve_with_body_cap(listener, max_requests, MAX_BODY, stop, handle)
+}
+
+/// [`serve`] with its own cap on a request body, for a service whose
+/// requests are larger than an envelope (the fee vault's, which carry a
+/// signature whose scheme the request names).
+pub fn serve_with_body_cap<H, S>(
+    listener: TcpListener,
+    max_requests: Option<u32>,
+    max_body: usize,
     mut stop: S,
     mut handle: H,
 ) -> Result<()>
@@ -204,7 +221,7 @@ where
             let tx = tx.clone();
             let counter = counter.clone();
             std::thread::spawn(move || {
-                let req = read_request(&conn);
+                let req = read_request(&conn, max_body);
                 if tx.send((conn, peer.ip(), req)).is_err() {
                     counter.fetch_sub(1, Ordering::SeqCst);
                 }
@@ -334,7 +351,7 @@ mod tests {
             for _ in 0..4 {
                 let (conn, _) = listener.accept().unwrap();
                 let _ = conn.set_read_timeout(Some(Duration::from_secs(5)));
-                let (status, body) = match read_request(&conn) {
+                let (status, body) = match read_request(&conn, MAX_BODY) {
                     Ok((m, p, b)) => (200, json!({"m": m, "p": p, "n": b.len()})),
                     Err(e) => (400, json!({"error": e.to_string()})),
                 };

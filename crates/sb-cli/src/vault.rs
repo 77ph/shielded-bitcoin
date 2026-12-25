@@ -10,7 +10,7 @@
 //! * When unavailable: the carrier stays in the client's outbox and any
 //!   other fee model publishes it; credit waits.
 //!
-//! Wire (FEE-VAULT.md §7): `GET /info`, `GET /credit/<P>`, `POST /draw`,
+//! Wire (FEE-VAULT.md §7): `GET /info`, `GET /credit/<key>`, `POST /draw`,
 //! `POST /reclaim`, one JSON object each.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -28,14 +28,14 @@ use serde_json::{Value, json};
 
 use sb_core::address::PaymentAddress;
 use sb_core::envelope::{BURN_ENVELOPE_LEN, ENVELOPE_LEN, Envelope, parse_envelope};
-use sb_core::feeauth::key_commitment;
+use sb_core::feeauth::{key_commitment, key_commitment_under};
 use sb_indexer::Deployment;
 use sb_primitives::Fr;
 use sb_primitives::encoding::{fr_from_bytes, fr_to_bytes};
 use sb_wallet::wallet::FeeAccountRecord;
 use sb_wallet::{Wallet, anchor_for};
 
-use crate::feeauth::{draw_message, reclaim_message, verify};
+use crate::feeauth::{SCHEME_BIP340, draw_message, key_len, reclaim_message, verify_under};
 use crate::funding::{Chain, Coin, FundingState, Utxo};
 use crate::http::{get_json, post_json};
 use crate::relay::Relayer;
@@ -163,20 +163,35 @@ pub fn backing(wallet: &Wallet, ledger: &Ledger) -> Backing {
 
 // ------------------------------------------------------------------ wire
 
+/// Largest request body the vault reads: an envelope of 700 bytes and a
+/// signature in hex, with room for a scheme whose signature is a few
+/// thousand bytes (a hash-based one of 5 777, `POST-QUANTUM.md` §5.1h)
+/// beside the relayer's 16 KiB.
+pub const MAX_BODY: usize = 32 * 1024;
+
+fn default_scheme() -> String {
+    SCHEME_BIP340.to_string()
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct DrawRequest {
     pub envelope: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memo: Option<String>,
+    /// The key's signature scheme (§3); `bip340` when absent.
+    #[serde(default = "default_scheme")]
+    pub scheme: String,
     /// `P`, hex.
     pub key: String,
     pub max_fee: u64,
-    /// BIP 340 signature, hex.
+    /// The scheme's signature, hex.
     pub sig: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ReclaimRequest {
+    #[serde(default = "default_scheme")]
+    pub scheme: String,
     pub key: String,
     /// Encoded shielded address to pay.
     pub address: String,
@@ -208,11 +223,81 @@ fn h_body_of(envelope: &[u8], const_salt: &[u8; 32]) -> Result<Fr> {
     }
 }
 
-fn key_from_hex(s: &str) -> Result<[u8; 32]> {
-    hex::decode(s)
-        .ok()
-        .and_then(|b| b.try_into().ok())
-        .ok_or_else(|| anyhow!("bad key: 32 hex bytes expected"))
+/// A client's key as the vault names it: its scheme and its bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyId {
+    pub scheme: String,
+    pub key: Vec<u8>,
+}
+
+impl KeyId {
+    /// From a request's `scheme` and `key` (hex); the length is the
+    /// scheme's, and a scheme this code does not know is refused by name.
+    pub fn parse(scheme: &str, key_hex: &str) -> Result<Self> {
+        let n = key_len(scheme)?;
+        let key = hex::decode(key_hex)
+            .ok()
+            .filter(|k| k.len() == n)
+            .ok_or_else(|| anyhow!("bad key: {n} hex bytes expected under {scheme}"))?;
+        Ok(KeyId {
+            scheme: scheme.to_string(),
+            key,
+        })
+    }
+
+    /// The ledger's and the API's name of the key: the hex alone under
+    /// BIP 340, as every ledger written so far has it, `scheme:hex` under
+    /// any other scheme.
+    pub fn name(&self) -> String {
+        let hex = hex::encode(&self.key);
+        if self.scheme == SCHEME_BIP340 {
+            hex
+        } else {
+            format!("{}:{hex}", self.scheme)
+        }
+    }
+
+    pub fn from_name(name: &str) -> Result<Self> {
+        match name.split_once(':') {
+            Some((scheme, hex)) => Self::parse(scheme, hex),
+            None => Self::parse(SCHEME_BIP340, name),
+        }
+    }
+
+    /// `C(P)` of §2 under the key's scheme.
+    pub fn commitment(&self) -> Fr {
+        key_commitment_under(&self.scheme, &self.key)
+    }
+}
+
+/// The name under which a wallet's account asks for its credit.
+fn credit_name(a: &FeeAccountRecord) -> String {
+    if a.scheme == SCHEME_BIP340 {
+        a.key.clone()
+    } else {
+        format!("{}:{}", a.scheme, a.key)
+    }
+}
+
+/// The signing key of a wallet's account: this wallet signs under BIP 340
+/// only, and the account's key must be the one its index derives.
+fn account_key(wallet: &Wallet, acct: &FeeAccountRecord) -> Result<crate::feeauth::AuthKey> {
+    if acct.scheme != SCHEME_BIP340 {
+        bail!(
+            "account {} is under the signature scheme {}; this wallet signs under {SCHEME_BIP340} only",
+            acct.index,
+            acct.scheme
+        );
+    }
+    let key = crate::feeauth::derive(&wallet.keys, acct.index)?;
+    if hex::encode(key.public()) != acct.key {
+        bail!(
+            "account {} does not match this wallet's key {}",
+            acct.key,
+            acct.index
+        );
+    }
+    Ok(key)
 }
 
 fn hex_fr(f: &Fr) -> String {
@@ -470,8 +555,8 @@ impl Vault {
 
     /// Deposits under `key`: settled (at least `k_min` below `tip`) and
     /// not yet.
-    fn deposited(&self, key: &[u8; 32], tip: u32) -> (u64, u64) {
-        let c = hex_fr(&key_commitment(key));
+    fn deposited(&self, key: &KeyId, tip: u32) -> (u64, u64) {
+        let c = hex_fr(&key.commitment());
         let (mut settled, mut unsettled) = (0u64, 0u64);
         for n in self.r.wallet.notes.iter().filter(|n| n.rseed == c) {
             if n.height.saturating_add(self.k_min) <= tip {
@@ -483,12 +568,12 @@ impl Vault {
         (settled, unsettled)
     }
 
-    pub fn credit_of(&self, key: &[u8; 32], tip: u32) -> Credit {
+    pub fn credit_of(&self, key: &KeyId, tip: u32) -> Credit {
         let (deposited, unsettled) = self.deposited(key, tip);
         let a = self
             .ledger
             .accounts
-            .get(&hex::encode(key))
+            .get(&key.name())
             .cloned()
             .unwrap_or_default();
         Credit {
@@ -500,7 +585,7 @@ impl Vault {
         }
     }
 
-    fn require_deposit(&self, key: &[u8; 32], tip: u32) -> Result<Credit> {
+    fn require_deposit(&self, key: &KeyId, tip: u32) -> Result<Credit> {
         let cr = self.credit_of(key, tip);
         if cr.deposited == 0 {
             if cr.unsettled > 0 {
@@ -518,7 +603,7 @@ impl Vault {
     /// I1 over the whole ledger against the chain as the wallet sees it.
     fn check_i1(&self) -> Result<()> {
         for (key, a) in &self.ledger.accounts {
-            let k = key_from_hex(key)?;
+            let k = KeyId::from_name(key)?;
             let (s, u) = self.deposited(&k, u32::MAX);
             if a.released + a.reclaimed > s + u {
                 bail!(
@@ -707,14 +792,15 @@ impl Vault {
             .map(hex::decode)
             .transpose()
             .context("bad memo hex")?;
-        let key = key_from_hex(&req.key)?;
+        let key = KeyId::parse(&req.scheme, &req.key)?;
         let sig = hex::decode(&req.sig).context("bad signature hex")?;
         let tip = self.refresh()?;
         // R1: the authorization, before anything expensive
         let h_body = h_body_of(&envelope, &self.const_salt)?;
         let name = self.name().to_string();
-        verify(
-            &key,
+        verify_under(
+            &key.scheme,
+            &key.key,
             &draw_message(&name, &h_body, req.max_fee, memo.as_deref()),
             &sig,
         )?;
@@ -722,7 +808,7 @@ impl Vault {
         let cr = self.require_deposit(&key, tip)?;
         // R3
         let check = self.r.check(&envelope, memo.as_deref())?;
-        let key_hex = hex::encode(key);
+        let key_hex = key.name();
         let h_body_hex = hex_fr(&h_body);
         let already = self
             .ledger
@@ -785,7 +871,7 @@ impl Vault {
     /// R-R of §5: return the whole credit of a key, less the fee of the
     /// transfer that returns it.
     pub fn reclaim(&mut self, req: &ReclaimRequest) -> Result<(Txid, u64, u64)> {
-        let key = key_from_hex(&req.key)?;
+        let key = KeyId::parse(&req.scheme, &req.key)?;
         let sig = hex::decode(&req.sig).context("bad signature hex")?;
         let (net, to) =
             PaymentAddress::decode(&req.address).map_err(|e| anyhow!("bad address: {e}"))?;
@@ -794,8 +880,9 @@ impl Vault {
         }
         let tip = self.refresh()?;
         let name = self.name().to_string();
-        verify(
-            &key,
+        verify_under(
+            &key.scheme,
+            &key.key,
             &reclaim_message(&name, &req.address, req.deposited, req.max_fee),
             &sig,
         )?;
@@ -863,7 +950,7 @@ impl Vault {
                 return Err(e);
             }
         };
-        let key_hex = hex::encode(key);
+        let key_hex = key.name();
         let entry = Reclaim {
             txid: carrier.txid().to_string(),
             h_body: h_body_hex.clone(),
@@ -927,9 +1014,13 @@ impl Vault {
             }
             s
         };
-        crate::http::serve(listener, max_requests, stop, |method, path, body, ip| {
-            self.handle(method, path, body, ip)
-        })
+        crate::http::serve_with_body_cap(
+            listener,
+            max_requests,
+            MAX_BODY,
+            stop,
+            |method, path, body, ip| self.handle(method, path, body, ip),
+        )
     }
 
     fn handle(&mut self, method: &str, path: &str, body: &[u8], ip: IpAddr) -> (u16, Value) {
@@ -943,7 +1034,7 @@ impl Vault {
                         json!({"error": "too many requests from this address; try later"}),
                     );
                 }
-                let key = match key_from_hex(&p["/credit/".len()..]) {
+                let key = match KeyId::from_name(&p["/credit/".len()..]) {
                     Ok(k) => k,
                     Err(e) => return (400, json!({"error": e.to_string()})),
                 };
@@ -1014,8 +1105,8 @@ pub fn vault_info(url: &str) -> Result<Value> {
     get_json(&format!("{}/info", base(url)), SERVICE)
 }
 
-pub fn vault_credit(url: &str, key_hex: &str) -> Result<Value> {
-    get_json(&format!("{}/credit/{key_hex}", base(url)), SERVICE)
+pub fn vault_credit(url: &str, name: &str) -> Result<Value> {
+    get_json(&format!("{}/credit/{name}", base(url)), SERVICE)
 }
 
 fn u64_field(v: &Value, name: &str) -> Result<u64> {
@@ -1070,7 +1161,7 @@ fn accounts_at<'a>(
             }
         })
         .map(|a| {
-            let credit = vault_credit(url, &a.key)
+            let credit = vault_credit(url, &credit_name(a))
                 .ok()
                 .and_then(|v| v["credit"].as_u64());
             (a, credit)
@@ -1136,18 +1227,12 @@ pub(crate) fn draw_from_wallet(
         }
     };
     let h_body = h_body_of(envelope, &deployment.const_salt)?;
-    let key = crate::feeauth::derive(&wallet.keys, acct.index)?;
-    if hex::encode(key.public()) != acct.key {
-        bail!(
-            "account {} does not match this wallet's key {}",
-            acct.key,
-            acct.index
-        );
-    }
+    let key = account_key(wallet, acct)?;
     let sig = key.sign(&draw_message(&deployment.name, &h_body, max_fee, memo));
     let req = DrawRequest {
         envelope: hex::encode(envelope),
         memo: memo.map(hex::encode),
+        scheme: acct.scheme.clone(),
         key: acct.key.clone(),
         max_fee,
         sig: hex::encode(sig),
@@ -1401,6 +1486,7 @@ pub fn run(ctx: &Ctx, cmd: FeeVaultCmd) -> Result<()> {
                 vault: base(&vault),
                 address: addr.clone(),
                 index,
+                scheme: SCHEME_BIP340.to_string(),
                 key: hex::encode(public),
                 h_body: h_body_hex.clone(),
                 value: amount,
@@ -1445,7 +1531,7 @@ pub fn run(ctx: &Ctx, cmd: FeeVaultCmd) -> Result<()> {
                     Some((u, addr)) if *addr == a.address => u.clone(),
                     _ => a.vault.clone(),
                 };
-                let state = match vault_credit(&url, &a.key) {
+                let state = match vault_credit(&url, &credit_name(a)) {
                     Ok(v) => format!(
                         "deposited {} (unsettled {}), released {}, reclaimed {}, credit {}",
                         v["deposited"], v["unsettled"], v["released"], v["reclaimed"], v["credit"]
@@ -1496,7 +1582,7 @@ pub fn run(ctx: &Ctx, cmd: FeeVaultCmd) -> Result<()> {
                     .map(|(a, _)| (*a).clone())
                     .ok_or_else(|| anyhow!("no deposit with credit at {vault}"))?,
             };
-            let credit = vault_credit(&vault, &acct.key)?;
+            let credit = vault_credit(&vault, &credit_name(&acct))?;
             let deposited = u64_field(&credit, "deposited")?;
             let address = match to {
                 Some(s) => s,
@@ -1506,7 +1592,7 @@ pub fn run(ctx: &Ctx, cmd: FeeVaultCmd) -> Result<()> {
                     a.encode(ctx.deployment.network)
                 }
             };
-            let key = crate::feeauth::derive(&w.keys, acct.index)?;
+            let key = account_key(&w, &acct)?;
             let sig = key.sign(&reclaim_message(
                 &ctx.deployment.name,
                 &address,
@@ -1514,6 +1600,7 @@ pub fn run(ctx: &Ctx, cmd: FeeVaultCmd) -> Result<()> {
                 max_fee,
             ));
             let req = ReclaimRequest {
+                scheme: acct.scheme.clone(),
                 key: acct.key.clone(),
                 address: address.clone(),
                 deposited,

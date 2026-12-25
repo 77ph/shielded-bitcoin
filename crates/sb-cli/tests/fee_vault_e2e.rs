@@ -443,6 +443,55 @@ fn fee_vault_end_to_end() {
         body["error"].as_str().unwrap().contains("malformed"),
         "{body}"
     );
+    // the scheme is named: one the vault does not know is refused by
+    // name, before the signature is looked at; a BIP 340 key of the wrong
+    // length is refused by length; `/credit` names a key the same way
+    let (code, body) = post(
+        &format!("{url}/draw"),
+        &json!({"envelope": dep_hex.trim(), "scheme": "shrincs", "key": hex::encode([3u8; 48]), "max_fee": 5000, "sig": hex::encode(sig)}),
+    );
+    assert_eq!(code, 400, "{body}");
+    let e = body["error"].as_str().unwrap();
+    assert!(
+        e.contains("unknown signature scheme \"shrincs\"") && e.contains("bip340"),
+        "{body}"
+    );
+    let (code, body) = post(
+        &format!("{url}/draw"),
+        &json!({"envelope": dep_hex.trim(), "scheme": "bip340", "key": hex::encode(&stranger_pk[..31]), "max_fee": 5000, "sig": hex::encode(sig)}),
+    );
+    assert_eq!(code, 400, "{body}");
+    assert!(
+        body["error"]
+            .as_str()
+            .unwrap()
+            .contains("32 hex bytes expected"),
+        "{body}"
+    );
+    let unknown =
+        match ureq::get(&format!("{url}/credit/shrincs:{}", hex::encode([3u8; 48]))).call() {
+            Err(ureq::Error::Status(400, r)) => r.into_json::<Value>().unwrap(),
+            other => panic!("a credit under an unknown scheme answered {other:?}"),
+        };
+    assert!(
+        unknown["error"]
+            .as_str()
+            .unwrap()
+            .contains("unknown signature scheme"),
+        "{unknown}"
+    );
+    // the vault reads a body the relayer would refuse: a signature of
+    // 6 000 bytes (a hash-based scheme's size) in hex, judged on its
+    // content, not its length
+    let (code, body) = post(
+        &format!("{url}/draw"),
+        &json!({"envelope": dep_hex.trim(), "key": hex::encode(stranger_pk), "max_fee": 5000, "sig": "00".repeat(6000)}),
+    );
+    assert_eq!(code, 400, "{body}");
+    assert!(
+        body["error"].as_str().unwrap().contains("bad signature"),
+        "{body}"
+    );
     // R4: a ceiling below the fee
     cli.fails(
         &[

@@ -118,6 +118,22 @@ pass: the reuse consensus cannot see) and refuse three bad spends.
 Run on 24 December 2026 on `4c336d6` with `9a04e76` signing; the
 results are `data/regtest-vault.json`.
 
+## The fee vault's authorisation under the stateless half (`feeauth_stateless.py`)
+
+    python3 -I feeauth_stateless.py <shrincs-bip checkout> [data/feeauth-stateless.json]
+
+`sb` names an authorisation key's signature scheme since `FEE-VAULT.md`
+v0.2 and signs a 32-byte tagged hash, the same message for every scheme.
+The script builds a draw's and a reclaim's message as `sb` does, signs
+both with the reference's stateless half under one key (no counter: one
+key, any number of draws), verifies, refuses what must be refused (the
+draw's signature over the reclaim's message, a damaged signature,
+another key's), and measures the request against the vault's 32 KiB cap
+and the relayer's 16 KiB. It also computes the key hash that
+`C(scheme, P)` feeds to Poseidon. No node, no `sb`: it shows the slot's
+message and sizes admit the scheme (`POST-QUANTUM.md` §5.1l); the
+scheme itself is not in `sb`.
+
 ## Two versions of the reference (`xref.py`)
 
     python3 -I xref.py <old checkout> <new checkout> [--stateless]

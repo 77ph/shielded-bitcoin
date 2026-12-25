@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.52)
+# The post-quantum thread: a study before any code (draft v2.53)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -3304,6 +3304,23 @@ If a PIPE verifier later checks the authorisation on chain, the
 signature becomes witness bytes and this answer has to be made
 again.
 
+*The three changes are in `sb` since v2.53 as a slot, with BIP 340 the
+one scheme in it* (`FEE-VAULT.md` §2–§3, v0.2): a draw, a reclaim and
+the wallet's account record name the key's **scheme** (`bip340` when
+absent, so the deployments running today are unchanged); the key's
+length and the verifier are the scheme's, and a scheme the vault does
+not know is refused by name before anything else is looked at;
+`C(scheme, P)` commits to a key of any other scheme through the two
+limbs of `SHA-256("sb/v1/feeauth/key" ‖ scheme ‖ P)`, the scheme's
+name under the hash; the vault's request cap is 32 KiB, so a 5 777-byte
+signature in hex fits beside the envelope. The message a scheme signs
+is the 32-byte tagged hash, the same for every scheme; §5.1l signs it
+with the reference's stateless half. What is not in `sb` is the second
+scheme itself: a post-quantum verifier in the product is a backend, and
+this study's rule is that a backend waits for the owner's word and the
+auditor's re-audit; the reference signs statelessly in 19–21 s, which a
+wallet would feel at every draw.
+
 **The vault's key** (`BOUNDARY.md`: one script for the deployment's
 life, one signature an input of every payout). §5.1d gave the
 prices of keeping one key: an unbalanced key is spent after 256
@@ -3342,9 +3359,10 @@ the signatures small and makes the counter's loss survivable:
   intends. A payout that spends k vault coins signs k times, so
   the vault consolidates as it pays.
 
-*Not done:* the authorisation in code; the signer in `sb` (it must
-refuse at the tree's end, §5.1k); the HTLC's keys in the wallet (the
-run derives them in the script). *The vault's rotation is run in
+*Not done:* the authorisation's second scheme (its slot is in `sb`
+since v2.53, above; §5.1l signs the slot's message with the reference);
+the signer in `sb` (it must refuse at the tree's end, §5.1k); the HTLC's
+keys in the wallet (the run derives them in the script). *The vault's rotation is run in
 §5.1k (v2.50); the ledger's rule with a chain of scripts is in `sb`
 since v2.52 (`BOUNDARY.md`, "Supply": a succession mark in a vault
 spend adds the change's script to the chain; `sb payouts --succeed`
@@ -3601,6 +3619,41 @@ this run's successions would carry), and the authorisation key of
 remains one key held by the operator, as §5.1h says. A regtest, not
 a public network; the same spends on SHRINCSnet would differ only in
 fees.
+
+### 5.1l The fee vault's authorisation signed with the stateless half (v2.53) [measured: the reference, no node]
+
+§5.1h's answer for the authorisation key was the stateless scheme: the
+signature travels in an HTTP request, never on chain, so its size costs
+nothing metered, and one key a deposit signs any number of draws with no
+counter anywhere. Since v2.53 `sb` names the key's scheme and signs a
+32-byte tagged hash, the same message for every scheme (§5.1h,
+`FEE-VAULT.md` v0.2). `experiments/shrincs-reveal/feeauth_stateless.py`
+builds that message as `sb-common` does, for a draw and for a reclaim,
+and signs both with the reference's stateless half under one key; the
+figures are in `data/feeauth-stateless.json` (the reference at 9a04e76,
+one core of the shared server under a load of 10).
+
+| | |
+|---|---|
+| public key / secret key | 48 B / 82 B; key generation 4.2 s |
+| the draw's signature | 5 777 B, indicator byte 255 (stateless); signed in 26.0 s, verified in 23 ms |
+| the reclaim's signature, same key | 5 777 B, another signature; verifies; signed in 26.3 s |
+| the request as the wallet would send it | 13 117 B: under the vault's 32 KiB and under the relayer's 16 KiB too |
+| refused | the draw's signature over the reclaim's message; a damaged signature; another key's signature |
+| the stateful half, for comparison | 548 B at counter 0: a state the wallet would keep per deposit, which the design does not take |
+
+What this shows: the slot's message and sizes admit the scheme as it
+is. The request is a third of the vault's cap, so the cap is headroom,
+not the deciding line; the two caps differ for the relayer's sake, not
+this scheme's. The key hash `H` that `C(scheme, P)` feeds to Poseidon
+is computed here for the 48-byte key (`sb-core` splits it into two
+limbs; the Poseidon step is not recomputed in Python, `sb-core`'s unit
+test covers the dispatch). What it does not show: the scheme in `sb`.
+The second scheme is a post-quantum backend in the product, which waits
+for the owner's word and the auditor's re-audit; and 26 s a signature
+on one core is the reference's price (§5.1e: 19–21 s unloaded), which a
+wallet would pay at every draw and an optimised signer would not. The
+verifier's 23 ms is the vault's side and is already cheap.
 
 ### 5.2 What "a post-quantum Bitcoin with Zcash's properties" means here
 
@@ -4178,7 +4231,7 @@ version of the study that moves a row says so in the changelog.
 | 7 | What does one replay step cost in a hash-based system? | **a pool runs end to end, through blocks** (sizes read against note 000012's hash-based ledgers in §5.5): a maker writes envelopes, a node carries them under P2MR and SHRINCS, a follower with no secret builds the steps from what the blocks give back and ends in the maker's state; 4–10 s a step, a 125 KB client proof; with burns, the sums minted and burned, heights and the aggregator's fee note inside the step; the vault's rule over the log is not run | §4.0b–§4.0e |
 | 8 | Can today's notes be claimed after a change of proof system? | analysed: yes in both families, the swap's locked notes excepted | §1.2 |
 | 9 | What replaces note encryption and addresses on 255-bit curves? | analysed as sizes, and priced in the batch: 1 643 vB a transfer at 32 with ML-KEM-768, a floor of 705; **designed and run for one transfer**: a viewing key, a hiding commitment, the note through ML-KEM-768 with the value's mask tied to the commitment in the relation, a payer's disclosure; the relation runs in the batch and the cycle with no growth of a table; **the ciphertexts through blocks, a wallet finding its notes with a viewing key**: 4 615–4 705 vB a transfer at 8; addresses do not diversify | §4.1, §4.1a, §4.1b |
-| 10 | The swap's hash-locked legs and the fee vault's authorisation keys under another signature scheme | analysed: the HTLC's refund key is the reveal's case, its claim key signs one fixed spend; the authorisation is off chain and takes the stateless scheme; **the HTLC run on the regtest node**: claim 259 vB, refund 243 vB | §5.1h |
+| 10 | The swap's hash-locked legs and the fee vault's authorisation keys under another signature scheme | analysed: the HTLC's refund key is the reveal's case, its claim key signs one fixed spend; the authorisation is off chain and takes the stateless scheme; **the HTLC run on the regtest node**: claim 259 vB, refund 243 vB; **the authorisation's scheme is a named slot in `sb`** (v2.53: `scheme` in a draw, a reclaim and the account, the key committed through a hash, the cap 32 KiB; BIP 340 the one scheme) and the slot's message is signed with the reference's stateless half in §5.1l | §5.1h, §5.1l |
 | 11 | The commit's key path rests on secp256k1 | noted; an output type without a key path removes it | §5.1d |
 | 13 | Who aggregates, how it is paid, and what a batch's anchor is | **a first answer runs**: the fees as one note to a key the batch's proof binds; ordering between aggregators and the note's spending not shown; note 000012 names the relay hazard (§5.5) | §4.0e, §5.5 |
 | 14 | Is "zero knowledge only in the inner proof" sound as a composition? | written out (and set beside note 000012's logged design and re-proof barrier in §5.5): a post-processing argument that holds in an oracle model where proofs can speak about the oracle, and by the usual instantiation heuristic outside it; the transfer proof's own zero knowledge is the library's claim | §4.0f |
@@ -4284,6 +4337,16 @@ Machine's copy, arXiv directly):
 
 ## 8. Changelog
 
+* **v2.53** (24 December 2026) — §5.1h: the fee vault's authorisation
+  names its signature scheme in `sb` (`FEE-VAULT.md` v0.2): `scheme` in
+  a draw, a reclaim and the wallet's account record, `bip340` when
+  absent; the key's length and verifier by scheme, an unknown scheme
+  refused by name; `C(scheme, P)` through a hash for any other scheme;
+  the vault's request cap 32 KiB. One scheme implemented: the slot, not
+  the post-quantum scheme (a backend; the owner's call). New §5.1l: the
+  slot's 32-byte message signed and verified with the reference's
+  stateless half, two messages under one key, the request against both
+  caps. Row 10 of §6.1 updated.
 * **v2.52** (24 December 2026) — the ledger's rule with a chain of
   vault scripts is in `sb` (`BOUNDARY.md`, "Supply"): a vault spend
   carrying one succession mark (`OP_RETURN sb/vault/next <script>`)

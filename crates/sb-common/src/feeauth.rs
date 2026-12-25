@@ -1,6 +1,6 @@
 //! Fee-vault authorizations (`docs/FEE-VAULT.md` §2–§3): the client's
-//! BIP 340 key, the draw and reclaim messages and their signatures, over
-//! bytes only. The commitment that ties a key to a deposit note and the
+//! key under a named signature scheme (BIP 340 today), the draw and
+//! reclaim messages and their signatures, over bytes only. The commitment that ties a key to a deposit note and the
 //! derivation of the key's secret from the wallet seed are the profile's
 //! (`sb_core::feeauth`, `sb_core::keys`).
 
@@ -83,6 +83,45 @@ impl AuthKey {
 }
 
 /// Verify a BIP 340 signature under the x-only key `key`.
+/// The signature scheme of today's authorisation keys: BIP 340 over
+/// secp256k1, a 32-byte x-only key, a 64-byte signature.
+pub const SCHEME_BIP340: &str = "bip340";
+/// Every scheme this code verifies. A request names its scheme
+/// (`FEE-VAULT.md` §3); one not listed here is refused by name, so a
+/// vault and a wallet of different ages disagree loudly, not silently.
+/// A name is `[a-z0-9]+`: it travels in a URL path (`/credit/<name>`)
+/// and before a colon in the ledger's `scheme:hex`, so no `:`, no `/`,
+/// nothing a path or a split would read otherwise.
+pub const SCHEMES: &[&str] = &[SCHEME_BIP340];
+
+/// Length of a public key under `scheme`.
+pub fn key_len(scheme: &str) -> Result<usize> {
+    match scheme {
+        SCHEME_BIP340 => Ok(32),
+        _ => bail_unknown(scheme),
+    }
+}
+
+fn bail_unknown<T>(scheme: &str) -> Result<T> {
+    Err(anyhow!(
+        "unknown signature scheme {scheme:?}; this code knows {}",
+        SCHEMES.join(", ")
+    ))
+}
+
+/// Verify `sig` over `msg` under `key` of `scheme`.
+pub fn verify_under(scheme: &str, key: &[u8], msg: &[u8; 32], sig: &[u8]) -> Result<()> {
+    match scheme {
+        SCHEME_BIP340 => {
+            let key: &[u8; 32] = key
+                .try_into()
+                .map_err(|_| anyhow!("bad key: 32 bytes expected under {scheme}"))?;
+            verify(key, msg, sig)
+        }
+        _ => bail_unknown(scheme),
+    }
+}
+
 pub fn verify(key: &[u8; 32], msg: &[u8; 32], sig: &[u8]) -> Result<()> {
     let pk = XOnlyPublicKey::from_slice(key).context("bad key")?;
     let sig = Signature::from_slice(sig).context("bad signature encoding")?;
@@ -120,5 +159,34 @@ mod tests {
         assert!(verify(&k0.public(), &r, &sig).is_err());
         assert!(verify(&k0.public(), &m, &sig[..63]).is_err());
         assert!(verify(&[0u8; 32], &m, &sig).is_err());
+    }
+
+    #[test]
+    fn a_scheme_name_is_lowercase_letters_and_digits_only() {
+        for s in SCHEMES {
+            assert!(
+                !s.is_empty()
+                    && s.bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()),
+                "scheme name {s:?} would not survive a URL path or the ledger's scheme:hex"
+            );
+        }
+    }
+
+    #[test]
+    fn the_scheme_is_named_and_an_unknown_one_is_refused_by_name() {
+        let k = AuthKey::from_secret(&[9u8; 32], 0).unwrap();
+        let m = draw_message("e2e", &[1u8; 32], 10, None);
+        let sig = k.sign(&m);
+        assert_eq!(key_len(SCHEME_BIP340).unwrap(), 32);
+        verify_under(SCHEME_BIP340, &k.public(), &m, &sig).unwrap();
+        let short = verify_under(SCHEME_BIP340, &k.public()[..31], &m, &sig).unwrap_err();
+        assert!(short.to_string().contains("32 bytes expected"), "{short}");
+        for scheme in ["shrincs", "", "BIP340"] {
+            let e = verify_under(scheme, &k.public(), &m, &sig).unwrap_err();
+            assert!(e.to_string().contains("unknown signature scheme"), "{e}");
+            assert!(e.to_string().contains("bip340"), "{e}");
+            assert!(key_len(scheme).is_err());
+        }
     }
 }

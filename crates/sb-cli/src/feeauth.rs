@@ -7,7 +7,7 @@ use sb_core::keys::WalletKeys;
 use sb_primitives::Fr;
 use sb_primitives::encoding::fr_to_bytes;
 
-pub use sb_common::feeauth::{AuthKey, reclaim_message, verify};
+pub use sb_common::feeauth::{AuthKey, SCHEME_BIP340, key_len, reclaim_message, verify_under};
 
 /// The draw message (`docs/FEE-VAULT.md` §3) over this profile's `h_body`.
 pub fn draw_message(deployment: &str, h_body: &Fr, max_fee: u64, memo: Option<&[u8]>) -> [u8; 32] {
@@ -22,6 +22,7 @@ pub fn derive(keys: &WalletKeys, index: u64) -> Result<AuthKey> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sb_common::feeauth::verify;
     use sb_core::keys::Seed;
 
     #[test]
