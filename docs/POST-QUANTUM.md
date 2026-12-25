@@ -3666,7 +3666,16 @@ allowed depths stop there), checked byte for byte against the
 reference at `f1af5a7` for the three shapes `sb` will use; around it
 the signer with the refusal above, the leaf, the P2MR output, the
 branch's sighash (key version 3) and the witness, all against
-vectors from `reveal_check.py`. *And in the wallet (v2.57):* a profile
+vectors from `reveal_check.py`. *Derivation (v2.57, from the auditor's reading of the signing-device
+pitfalls):* a wallet key's 48-byte seed is HKDF over the name *and* the
+tree's shape, so that one name under two prunings is two keys with no
+one-time key in common; the library's leaf keys depend on the seed and
+the leaf's place alone, so the binding has to be ours. The vault signer
+is one wallet, the operator's: the public key in the output is the key
+it computed whole, and both halves sign deterministically (no
+randomizer to leak the seed); a split signing device is not in this
+model and would need the two-device comparison the notes describe.
+*And in the wallet (v2.57):* a profile
 whose boundary says `vault_scheme: shrincs` keys the vault with the
 operator wallet's SHRINCS keys (`sb vault-key`, `BOUNDARY.md` "The
 vault's scheme"); `sb payouts` reserves each leaf in the wallet file

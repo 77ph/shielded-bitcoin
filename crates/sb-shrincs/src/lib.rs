@@ -139,17 +139,36 @@ impl Key {
     }
 
     /// A key derived from a wallet's 32-byte seed: HKDF-SHA256 with `info`
-    /// expanded to the 48-byte seed. The wallets name their keys
-    /// `sb/v1/vault/shrincs/<n>` (the vault's `n`-th key) and
-    /// `sb/v1/htlc/shrincs/<hash>/<role>` (a swap's).
+    /// and the tree's description expanded to the 48-byte seed. The wallets
+    /// name their keys `sb/v1/vault/shrincs/<n>` (the vault's `n`-th key)
+    /// and `sb/v1/htlc/shrincs/<hash>/<role>` (a swap's).
+    ///
+    /// The structure is part of the derivation, not a convention beside
+    /// it: the library's one-time keys depend on the 48-byte seed and the
+    /// leaf's place alone, so two wallets that derived one seed under two
+    /// prunings would hold the same one-time keys under different roots
+    /// and could sign two values with one of them (a forgery at about
+    /// 2^29 hashes instead of 2^127). Here a different depth is a
+    /// different seed.
     pub fn derive(seed: &[u8; 32], info: &str, structure: Structure) -> Result<Self, Error> {
         let mut raw = [0u8; SEED_SIZE];
         Hkdf::<Sha256>::new(None, seed)
-            .expand(info.as_bytes(), &mut raw)
+            .expand(&Self::derivation_info(info, structure), &mut raw)
             .expect("48 bytes is within HKDF's bound");
         let key = Self::from_seed(&raw, structure);
         raw.zeroize();
         key
+    }
+
+    /// HKDF's info: `info` ‖ 0x00 ‖ the library's two-byte description of
+    /// the tree (its kind and depth, as the secret key carries it).
+    pub fn derivation_info(info: &str, structure: Structure) -> Vec<u8> {
+        let mut v = Vec::with_capacity(info.len() + 3);
+        v.extend_from_slice(info.as_bytes());
+        v.push(0);
+        // the library's encoding of an unbalanced tree: shape 0, depth
+        v.extend_from_slice(&[0x00, structure.depth()]);
+        v
     }
 
     /// The 48-byte public key that goes in the leaf.
@@ -300,6 +319,24 @@ mod tests {
         let again = Key::derive(&[7u8; 32], "sb/v1/vault/shrincs/0", Structure::vault()).unwrap();
         assert_eq!(a.public(), again.public());
         assert_eq!(a.secret, again.secret);
+        // the tree's shape is in the seed: one name under two depths is two
+        // keys with no one-time key in common (the first leaf's signature
+        // of a message differs beyond its index and path), and the info
+        // string cannot imitate the shape's bytes
+        let deep = Key::derive(&[7u8; 32], "sb/v1/vault/shrincs/0", Structure::htlc()).unwrap();
+        assert_ne!(a.public(), deep.public());
+        assert_ne!(a.secret[..48], deep.secret[..48]);
+        let spoof = Key::derive(
+            &[7u8; 32],
+            "sb/v1/vault/shrincs/0\u{0}\u{0}\u{1}",
+            Structure::vault(),
+        )
+        .unwrap();
+        assert_ne!(spoof.public(), deep.public());
+        assert_eq!(
+            Key::derivation_info("x", Structure::vault()),
+            [b'x', 0, 0, 15]
+        );
     }
 
     #[test]
