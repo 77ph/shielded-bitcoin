@@ -216,6 +216,8 @@ fn a_shrincs_vault_pays_succeeds_and_recovers() {
     );
     shared.fund(&script_hex(&vault0), 50_000);
     shared.mine(3);
+    // anchor depth 3: the mint's note is under the anchor two blocks on
+    shared.mine(4);
     cli.ok(&["sync"]);
     assert!(cli.ok(&["status"]).contains(": backed"));
 
