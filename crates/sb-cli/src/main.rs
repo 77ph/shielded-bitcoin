@@ -1790,7 +1790,7 @@ fn main() -> Result<()> {
                 "funding script:   {}",
                 hex::encode(funding.script_pubkey().as_bytes())
             );
-            if swap::htlc_is_shrincs(ctx) {
+            if swap::htlc_is_shrincs(&ctx) {
                 println!("swap keys:        SHRINCS, one per swap and party (docs/SWAP.md §9)");
             } else {
                 println!(
