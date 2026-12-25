@@ -16,6 +16,14 @@
 //! claim:  OP_SHA256 <H> OP_EQUALVERIFY <P_X> OP_CHECKSHRINCS
 //! refund: <T_htlc> OP_CHECKLOCKTIMEVERIFY OP_DROP <P_Y> OP_CHECKSHRINCS
 //! ```
+//!
+//! What binds what: `OP_CHECKSHRINCS` verifies the signature over the
+//! script-path sighash, which commits to the transaction, every prevout
+//! and the leaf; the preimage is held to `H` by the hash-lock
+//! (`OP_SHA256 <H> OP_EQUALVERIFY`) and the node's clean-stack rule, not
+//! by the signature. The control block's lowest bit must be set under
+//! the rules (a node refuses `0xc0`), so a third party cannot change the
+//! witness's identifier by flipping it.
 
 use anyhow::{Context, Result, anyhow, bail};
 use bitcoin::absolute::LockTime;

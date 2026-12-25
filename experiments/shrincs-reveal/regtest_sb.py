@@ -88,6 +88,15 @@ def main():
         forged = (raw[:4] + b"\x00\x01" + raw[4:-4] + wit + raw[-4:]).hex()
         ok, why = accept(forged)
         out["vault_signature_on_other_coin"] = {"mempool": ok, "reason": why}
+        # the control block's lowest bit cleared (0xc1 -> 0xc0): refused by the rules,
+        # so the bit is no malleability of the witness
+        assert good[-12:-8] == "01c1", good[-16:]
+        ok, why = accept(good[:-10] + "c0" + good[-8:])
+        out["vault_control_bit_cleared"] = {"mempool": ok, "reason": why}
+        ok, why = accept(good)
+        c = {"mempool": ok, "reason": why}
+        if ok: c["txid"] = cli("sendrawtransaction", good); cli("generatetoaddress", 1, mine_to)
+        out["vault_leaf_1"] = c
 
         # the HTLC: claim with leaf 0, refund with leaf 0 after the height, refund early refused
         T = cli("getblockcount", wallet=False) + 20

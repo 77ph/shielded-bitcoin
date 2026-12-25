@@ -3714,7 +3714,15 @@ with leaves 0, 14 and 15 (234, 290, 290 vB) and the stateless half
 (1 541 vB); the HTLC claim with leaf 0 (259 vB), the refund at its
 height (243 vB) and a claim through the stateless half (1 566 vB).
 Refused: a leaf's signature moved onto another coin ("Invalid SHRINCS
-signature") and the refund before its height ("non-final").
+signature"), the refund before its height ("non-final"), and a vault
+spend whose control block's lowest bit is cleared (0xc0 for 0xc1: "the
+lowest bit of the first byte of a P2MR control block must be set"), so
+the bit, which the sighash does not cover, is no malleability of the
+witness under the rules. The auditor's read of the two branches (26
+December) added two hardenings: the chain reader takes a spend's
+signature from the witness's first element, the same position in every
+shape the branch makes, and the wallet save's directory fsync error is
+propagated rather than swallowed.
 
 **The counter's loss (phase B).** K2 made six payouts from S2 and
 signed a seventh at counter 6 that was withheld, as a payment made
