@@ -50,6 +50,7 @@ fn world() -> World {
         boundary: Some(DevBoundary {
             vault_script_hex: "51".into(),
             operator_address: None,
+            vault_scheme: None,
         }),
         swap: Some(SwapDeployment {
             vk_sha256: vk_sha256(swap_params.vk()),

@@ -40,6 +40,23 @@ pub struct DevBoundary {
     /// The operator's shielded address; withdrawals are transfers to it.
     #[serde(default)]
     pub operator_address: Option<String>,
+    /// How the vault's scripts are keyed: absent, a P2WPKH address of the
+    /// operator wallet's fee wallet (today's rules); `"shrincs"`, the
+    /// single-leaf P2MR outputs of the wallet's SHRINCS keys under the
+    /// drafted rules (`docs/BOUNDARY.md` "Supply", `docs/POST-QUANTUM.md`
+    /// §5.1k), which only a node of those rules accepts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vault_scheme: Option<String>,
+}
+
+impl DevBoundary {
+    /// The name of the vault's scheme under the drafted rules.
+    pub const SCHEME_SHRINCS: &'static str = "shrincs";
+
+    /// Is the vault keyed by SHRINCS keys?
+    pub fn vault_is_shrincs(&self) -> bool {
+        self.vault_scheme.as_deref() == Some(Self::SCHEME_SHRINCS)
+    }
 }
 
 /// The swap extension of a deployment (`docs/SWAP.md` §12): its own
@@ -513,6 +530,7 @@ mod tests {
         vault.boundary = Some(DevBoundary {
             vault_script_hex: "51".into(),
             operator_address: None,
+            vault_scheme: None,
         });
         assert_ne!(vault.id(), id);
         assert!(vault.describe().contains("vault script 51") && d.describe().contains(&id));
@@ -589,6 +607,7 @@ mod tests {
             d.boundary = Some(DevBoundary {
                 vault_script_hex: bad.into(),
                 operator_address: None,
+                vault_scheme: None,
             });
             let r = Deployment::from_json(&d.to_json());
             assert!(

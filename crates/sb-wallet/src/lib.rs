@@ -13,5 +13,6 @@ pub use builder::{
 pub use payout::{PaidPayout, PendingPayout};
 pub use scan::{ReceivedNote, SentNote, scan_incoming, scan_outgoing};
 pub use wallet::{
-    K_WALLET, NoteRecord, PayoutRecord, SentRecord, SwapRecord, Wallet, WalletError, anchor_for,
+    K_WALLET, NoteRecord, PayoutRecord, SentRecord, SwapRecord, VaultPqState, Wallet, WalletError,
+    anchor_for,
 };

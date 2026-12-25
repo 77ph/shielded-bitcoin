@@ -35,6 +35,7 @@ fn witness_and_op_return_deployments_see_only_their_own_carriers() {
         boundary: Some(DevBoundary {
             vault_script_hex: "51".into(),
             operator_address: None,
+            vault_scheme: None,
         }),
         swap: None,
         carrier: CarrierMode::Witness,

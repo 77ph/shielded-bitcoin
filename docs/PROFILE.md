@@ -406,6 +406,9 @@ OP_RETURN carrier of §10 (the default) or the witness carrier of
 `WITNESS-CARRIER.md`. The optional `boundary`, `swap` and `batch` sections
 belong to the deployment layer (`BOUNDARY.md`, `SWAP.md` §12,
 `REPLAY-PROOF.md` §4.2); `deployments/signet-dev-2.json` is a real example.
+The boundary's optional `vault_scheme` (`"shrincs"`) says the vault's
+scripts are SHRINCS keys under the drafted rules rather than P2WPKH
+addresses (`BOUNDARY.md`, "The vault's scheme"); absent, today's.
 
 `const_salt = SHA-256("sb/v1/const_salt/" ‖ name)`, so
 different deployments produce different `h_body` and leaves for the same

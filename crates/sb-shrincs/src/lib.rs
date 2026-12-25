@@ -191,6 +191,27 @@ pub fn verify(pk: &[u8; PUBLIC_KEY_SIZE], msg: &[u8], sig: &[u8]) -> bool {
     shrincs::verify(msg, sig, CTX, pk)
 }
 
+/// The byte length of the stateful signature `counter` makes under
+/// `structure` (the leaf's depth decides it: 531 bytes, the index's width
+/// and 16 bytes a level), or `None` past the last leaf.
+pub fn stateful_signature_len(structure: Structure, counter: u64) -> Option<usize> {
+    if counter >= structure.leaves() {
+        return None;
+    }
+    let depth = usize::from(structure.depth()).min(counter as usize + 1);
+    Some(531 + depth.div_ceil(8) + 16 * depth)
+}
+
+/// The virtual size a script-path input with a signature of `sig_len`
+/// bytes adds to a transaction under the branch: the input's 41 bytes and
+/// the witness (`[sig, 50-byte leaf, 1-byte control]` with its lengths) at
+/// a quarter. §5.1k measured 277 vB for a one-input, two-output payout at
+/// 548 bytes; this gives 193 for the input, and 11 + 31 + 43 for the rest.
+pub fn input_vbytes(sig_len: usize) -> u64 {
+    let witness = 1 + 3 + sig_len + 1 + 50 + 1 + 1;
+    41 + (witness as u64).div_ceil(4)
+}
+
 /// The depth of the leaf a stateful signature used, read from its first
 /// byte (the leaf's height); `None` for the stateless half. What a restored
 /// signer reads off the chain to bound its counter (§5.1k phase B).
@@ -273,6 +294,30 @@ mod tests {
         let again = Key::derive(&[7u8; 32], "sb/v1/vault/shrincs/0", Structure::vault()).unwrap();
         assert_eq!(a.public(), again.public());
         assert_eq!(a.secret, again.secret);
+    }
+
+    #[test]
+    fn sizes_follow_the_counter_as_measured() {
+        let s = Structure::vault();
+        // §5.1k's table: 548, 660 at counter 7, 677 at 8, 773 at 14 and 15
+        assert_eq!(stateful_signature_len(s, 0), Some(548));
+        assert_eq!(stateful_signature_len(s, 7), Some(660));
+        assert_eq!(stateful_signature_len(s, 8), Some(677));
+        assert_eq!(stateful_signature_len(s, 14), Some(773));
+        assert_eq!(stateful_signature_len(s, 15), Some(773));
+        assert_eq!(stateful_signature_len(s, 16), None);
+        let k = key();
+        for c in [0u64, 7, 8, 15] {
+            assert_eq!(
+                k.sign_stateful(b"m", c).unwrap().len(),
+                stateful_signature_len(s, c).unwrap()
+            );
+        }
+        assert_eq!(input_vbytes(548), 193);
+        assert_eq!(
+            input_vbytes(STATELESS_SIGNATURE_SIZE),
+            41 + 5834_u64.div_ceil(4)
+        );
     }
 
     #[test]

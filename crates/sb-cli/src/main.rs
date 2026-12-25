@@ -122,6 +122,11 @@ enum Cmd {
         /// Operator's shielded address; enables withdrawals.
         #[arg(long)]
         operator_address: Option<String>,
+        /// How the vault is keyed: `shrincs` for the single-leaf P2MR outputs of the operator
+        /// wallet's SHRINCS keys under the drafted rules (`sb vault-key` prints the first; only
+        /// a node of those rules accepts them); absent for a P2WPKH address of its fee wallet.
+        #[arg(long, requires = "vault_script")]
+        vault_scheme: Option<String>,
         /// Setup seed (hex, 32 bytes); defaults to all zeros.
         #[arg(long, conflicts_with = "ceremony_vk")]
         setup_seed: Option<String>,
@@ -344,6 +349,21 @@ enum Cmd {
         /// vault's current script (docs/BOUNDARY.md, "Supply").
         #[arg(long)]
         succeed: bool,
+        /// A vault under the drafted rules whose key's state is lost or used up: move every
+        /// coin to the next key's script through the key's stateless half, once; nothing
+        /// pending is paid (docs/POST-QUANTUM.md §5.1k, the recovery path).
+        #[arg(long, requires = "succeed")]
+        recover: bool,
+    },
+    /// Operator of a vault under the drafted rules: the single-leaf P2MR script of this
+    /// wallet's SHRINCS vault key (the first for `profile-new --vault-script`, the next for a
+    /// look at where a succession will go), with its 48-byte public key.
+    VaultKey {
+        #[arg(long, default_value = "operator")]
+        name: String,
+        /// Which key: defaults to the wallet's current one (0 before any succession).
+        #[arg(long)]
+        index: Option<u32>,
     },
     /// Pay transparent coins from the wallet's funding address (e.g. to fund another wallet's fees).
     FundSend {
@@ -735,6 +755,27 @@ impl Ctx {
         }
     }
 
+    /// Is this deployment's vault keyed by SHRINCS keys under the drafted
+    /// rules (`docs/BOUNDARY.md` "Supply", the vault's scheme)?
+    fn vault_is_shrincs(&self) -> bool {
+        self.deployment
+            .boundary
+            .as_ref()
+            .is_some_and(|b| b.vault_is_shrincs())
+    }
+
+    /// The wallet's `index`-th SHRINCS vault key, `sb/v1/vault/shrincs/<index>`
+    /// from its seed, of the vault's shape (16 leaves).
+    pub(crate) fn vault_pq_key(&self, wallet: &Wallet, index: u32) -> Result<sb_shrincs::Key> {
+        let seed = zeroize::Zeroizing::new(hex::decode(&*wallet.seed_hex())?);
+        let seed = <[u8; 32]>::try_from(&seed[..]).map_err(|_| anyhow!("seed length"))?;
+        Ok(sb_shrincs::Key::derive(
+            &seed,
+            &format!("sb/v1/vault/shrincs/{index}"),
+            sb_shrincs::Structure::vault(),
+        )?)
+    }
+
     /// The funding address to show: the first receive index not used yet.
     fn funding_address(&self, wallet: &Wallet) -> Result<bitcoin::Address> {
         self.funding(wallet)?
@@ -803,29 +844,75 @@ impl Ctx {
     /// what leaves the vault, the outputs and the fee.
     pub(crate) fn vault_payment(
         &self,
-        wallet: &Wallet,
+        wallet: &mut Wallet,
+        name: &str,
         first: &bitcoin::ScriptBuf,
         ledger: &sb_indexer::vault::VaultLedger,
         mut outputs: Vec<bitcoin::TxOut>,
         fee_rate: u64,
         next: Option<bitcoin::ScriptBuf>,
+        recover: bool,
     ) -> Result<Option<(bitcoin::Transaction, u64)>> {
         let publisher = self.publisher()?;
         let funding = self.funding(wallet)?;
         let st = Self::funding_state(wallet);
         let chain = ledger.chain(first);
-        let (coins, _) = funding.coins(publisher.as_ref(), st)?;
-        let coins: Vec<funding::Coin> = coins
-            .into_iter()
-            .filter(|c| {
-                funding
+        let pq = self.vault_is_shrincs();
+        if recover && !pq {
+            bail!("--recover is for a vault under the drafted rules (the profile's vault scheme)");
+        }
+        // the coins on the chain's scripts, each with what spends it
+        let pq_keys: Vec<(u32, sb_shrincs::Key)> = if pq {
+            let upto = wallet.vault_pq.as_ref().map_or(0, |s| s.key_index) + funding::GAP;
+            (0..=upto)
+                .map(|i| Ok((i, self.vault_pq_key(wallet, i)?)))
+                .collect::<Result<_>>()?
+        } else {
+            Vec::new()
+        };
+        let current = chain.last().expect("the chain has its first").clone();
+        let mut coins: Vec<funding::Spendable> = Vec::new();
+        if pq {
+            let leaves = sb_shrincs::Structure::vault().leaves();
+            for (_, k) in &pq_keys {
+                let spk = sb_shrincs::script::single_leaf_output(k.public());
+                if !chain.contains(&spk) {
+                    continue;
+                }
+                let root = sb_shrincs::script::p2mr_root(&spk).expect("a P2MR output");
+                let addr = sb_shrincs::script::p2mr_address(&root, self.btc_network());
+                // the current key signs with a leaf (planned at the largest
+                // size, so the plan errs towards a higher fee); a retired
+                // key, whose state this wallet no longer keeps, and a key in
+                // recovery sign with the stateless half
+                let counter = (spk == current && !recover).then_some(leaves - 1);
+                for utxo in publisher.utxos(&addr)? {
+                    coins.push(funding::Spendable {
+                        utxo,
+                        spender: funding::Spender::Shrincs { key: k, counter },
+                    });
+                }
+            }
+        } else {
+            let (all, _) = funding.coins(publisher.as_ref(), st)?;
+            for c in all {
+                if funding
                     .key(c.chain, c.index)
                     .is_ok_and(|k| chain.contains(&k.address.script_pubkey()))
-            })
-            .collect();
+                {
+                    coins.push(funding::Spendable {
+                        utxo: c.utxo,
+                        spender: funding::Spender::Funding {
+                            chain: c.chain,
+                            index: c.index,
+                        },
+                    });
+                }
+            }
+        }
         if coins.is_empty() {
             bail!(
-                "this wallet holds no coins on the vault's scripts; the vault must be one of the operator wallet's funding addresses"
+                "this wallet holds no coins on the vault's scripts; the vault must be one of the operator wallet's funding addresses (or, under the drafted rules, one of its SHRINCS vault keys)"
             );
         }
         let change = match &next {
@@ -844,14 +931,115 @@ impl Ctx {
         // the ledger's coins alone: one the replay does not hold (paid before
         // the activation height, or change not replayed yet) is outside `U`,
         // and a payment from it would not show as this burn's release
-        let coins: Vec<funding::Coin> = coins
+        let coins: Vec<funding::Spendable> = coins
             .into_iter()
             .filter(|c| ledger.holds(&c.utxo.outpoint))
             .collect();
         if coins.is_empty() {
             return Ok(None);
         }
-        let (tx, _) = funding.build_tx_to(&coins, st, outputs, fee_rate, change.clone())?;
+        // plan first, then reserve exactly the leaves the payment uses, in
+        // the wallet file before anything is signed (docs/POST-QUANTUM.md
+        // §5.1k: a reserved leaf is never reused, signed or not)
+        let plan = funding::plan_inputs(&coins, &outputs, fee_rate)?;
+        let mut chosen: Vec<funding::Spendable> = Vec::new();
+        if pq {
+            let leaves = sb_shrincs::Structure::vault().leaves();
+            let mut state = wallet.vault_pq.clone().unwrap_or_default();
+            let Some((current_index, _)) = pq_keys
+                .iter()
+                .find(|(_, k)| sb_shrincs::script::single_leaf_output(k.public()) == current)
+            else {
+                bail!(
+                    "the vault's current script is none of this wallet's first {} SHRINCS vault keys",
+                    pq_keys.len()
+                );
+            };
+            let shown = ledger.stateful_uses(&current);
+            let stateful = plan
+                .inputs
+                .iter()
+                .filter(|&&i| {
+                    matches!(
+                        coins[i].spender,
+                        funding::Spender::Shrincs {
+                            counter: Some(_),
+                            ..
+                        }
+                    )
+                })
+                .count() as u64;
+            if stateful > 0 {
+                if *current_index != state.key_index {
+                    bail!(
+                        "the chain's current vault script is this wallet's key {current_index}, its state names key {}: the counter cannot be trusted; `payouts --succeed --recover` moves the coins on through the stateless half",
+                        state.key_index
+                    );
+                }
+                if state.counter < shown {
+                    bail!(
+                        "the chain shows {shown} stateful signature(s) under the vault's current key and this wallet's counter is {}: the state is behind the chain; `payouts --succeed --recover` moves the coins on through the stateless half",
+                        state.counter
+                    );
+                }
+                if state.counter + stateful > leaves {
+                    bail!(
+                        "the vault's key has {} of its {leaves} leaves left and this payment needs {stateful}; `payouts --succeed` hands the vault to the next key, or `--succeed --recover` through the stateless half",
+                        leaves - state.counter
+                    );
+                }
+            }
+            let first_counter = state.counter;
+            if stateful > 0 {
+                state.counter += stateful;
+                wallet.vault_pq = Some(state);
+                wallet.save(&self.wallet_path(name))?;
+            }
+            let mut next_counter = first_counter;
+            for &i in &plan.inputs {
+                let c = &coins[i];
+                let spender = match &c.spender {
+                    funding::Spender::Shrincs {
+                        key,
+                        counter: Some(_),
+                    } => {
+                        let counter = next_counter;
+                        next_counter += 1;
+                        funding::Spender::Shrincs {
+                            key: *key,
+                            counter: Some(counter),
+                        }
+                    }
+                    funding::Spender::Shrincs { key, counter: None } => funding::Spender::Shrincs {
+                        key: *key,
+                        counter: None,
+                    },
+                    funding::Spender::Funding { chain, index } => funding::Spender::Funding {
+                        chain: *chain,
+                        index: *index,
+                    },
+                };
+                chosen.push(funding::Spendable {
+                    utxo: c.utxo.clone(),
+                    spender,
+                });
+            }
+        } else {
+            for &i in &plan.inputs {
+                let c = &coins[i];
+                let funding::Spender::Funding { chain, index } = &c.spender else {
+                    unreachable!("today's vault spends with funding keys")
+                };
+                chosen.push(funding::Spendable {
+                    utxo: c.utxo.clone(),
+                    spender: funding::Spender::Funding {
+                        chain: *chain,
+                        index: *index,
+                    },
+                });
+            }
+        }
+        let (tx, _) = funding.build_tx_spending(&chosen, st, outputs, fee_rate, change.clone())?;
         if next.is_some()
             && tx
                 .output
@@ -1309,6 +1497,7 @@ fn main() -> Result<()> {
         activation,
         vault_script,
         operator_address,
+        vault_scheme,
         setup_seed,
         ceremony_vk,
         ceremony_pk,
@@ -1321,6 +1510,14 @@ fn main() -> Result<()> {
         batch_insecure,
     } = &cli.cmd
     {
+        if let Some(s) = vault_scheme
+            && s != DevBoundary::SCHEME_SHRINCS
+        {
+            bail!(
+                "unknown vault scheme {s}; this build has: {} (or none, a P2WPKH address)",
+                DevBoundary::SCHEME_SHRINCS
+            );
+        }
         if let Some(f) = family
             && f != "paper"
         {
@@ -1429,6 +1626,7 @@ fn main() -> Result<()> {
             boundary: vault_script.as_ref().map(|v| DevBoundary {
                 vault_script_hex: v.clone(),
                 operator_address: operator_address.clone(),
+                vault_scheme: vault_scheme.clone(),
             }),
             swap,
             carrier: match carrier {
@@ -1664,6 +1862,31 @@ fn main() -> Result<()> {
                 tx.compute_txid(),
                 tx.vsize()
             );
+        }
+        Cmd::VaultKey { name, index } => {
+            let w = ctx.wallet(&name)?;
+            let index = index.unwrap_or(w.vault_pq.as_ref().map_or(0, |s| s.key_index));
+            let key = ctx.vault_pq_key(&w, index)?;
+            let spk = sb_shrincs::script::single_leaf_output(key.public());
+            println!(
+                "vault key {index} (sb/v1/vault/shrincs/{index}): a SHRINCS key of {} leaves",
+                key.structure().leaves()
+            );
+            println!("public key:  {}", hex::encode(key.public()));
+            println!("script:      {}", hex::encode(spk.as_bytes()));
+            println!(
+                "address:     {}",
+                sb_shrincs::script::p2mr_address(
+                    &sb_shrincs::script::p2mr_root(&spk).expect("a P2MR output"),
+                    ctx.btc_network()
+                )
+            );
+            if let Some(s) = &w.vault_pq {
+                println!(
+                    "state:       key {} is current, {} of its leaves reserved",
+                    s.key_index, s.counter
+                );
+            }
         }
         Cmd::ElectrumFingerprint { server } => {
             let (host, port) = server
@@ -2011,6 +2234,7 @@ fn main() -> Result<()> {
             fee_rate,
             no_broadcast,
             succeed,
+            recover,
         } => {
             let boundary = ctx
                 .deployment
@@ -2061,8 +2285,26 @@ fn main() -> Result<()> {
             }
             let mut available = backing.vault.saturating_sub(in_flight);
             // the succession: the chain's next script is this wallet's next
-            // receive address, taken by the first payment that confirms it
-            let mut next = if succeed {
+            // receive address (or, under the drafted rules, its next SHRINCS
+            // vault key's script), taken by the first payment that confirms it
+            let pq = ctx.vault_is_shrincs();
+            let mut pq_next: Option<u32> = None;
+            let mut next = if succeed && pq {
+                let i = w.vault_pq.as_ref().map_or(0, |s| s.key_index) + 1;
+                let k = ctx.vault_pq_key(&w, i)?;
+                let spk = sb_shrincs::script::single_leaf_output(k.public());
+                println!(
+                    "succession: the vault's next script is {} (this wallet's SHRINCS vault key {i}){}",
+                    funding::destination_label(&spk, ctx.btc_network()),
+                    if recover {
+                        "; recovery: every coin through the stateless half, nothing pending paid"
+                    } else {
+                        ""
+                    }
+                );
+                pq_next = Some(i);
+                Some(spk)
+            } else if succeed {
                 let fw = ctx.funding(&w)?;
                 // the first receive index without coins, as the scan finds it
                 let (_, st) = fw.coins(publisher.as_ref(), Ctx::funding_state(&w))?;
@@ -2077,6 +2319,8 @@ fn main() -> Result<()> {
             } else {
                 None
             };
+            // a recovery pays nothing: the coins move, the burns wait for the next key
+            let pending = if recover { Vec::new() } else { pending };
             for p in pending {
                 let spk = bitcoin::ScriptBuf::from_bytes(p.script_pubkey.clone());
                 let dest = funding::destination_label(&spk, ctx.btc_network());
@@ -2101,12 +2345,14 @@ fn main() -> Result<()> {
                     script_pubkey: spk,
                 };
                 let Some((tx, outflow)) = ctx.vault_payment(
-                    &w,
+                    &mut w,
+                    &name,
                     &vault,
                     &idx.state.vault,
                     vec![out],
                     fee_rate,
                     next.clone(),
+                    recover,
                 )?
                 else {
                     println!(
@@ -2124,8 +2370,18 @@ fn main() -> Result<()> {
                 }
                 let txid = tx.compute_txid();
                 if next.take().is_some() {
-                    // the address is used: its counter first, as in `pay`
-                    w.funding_receive += 1;
+                    // the address is used: its counter first, as in `pay`;
+                    // under the drafted rules the next key becomes current
+                    // with no leaf used yet
+                    match pq_next {
+                        Some(i) => {
+                            w.vault_pq = Some(sb_wallet::VaultPqState {
+                                key_index: i,
+                                counter: 0,
+                            })
+                        }
+                        None => w.funding_receive += 1,
+                    }
                     println!("  the change hands the vault on in {txid}");
                 }
                 // the ledger first, then the broadcast
@@ -2150,8 +2406,16 @@ fn main() -> Result<()> {
                 if let Some(why) = backing.halt() {
                     bail!("payouts halted: {why}");
                 }
-                let Some((tx, outflow)) =
-                    ctx.vault_payment(&w, &vault, &idx.state.vault, vec![], fee_rate, Some(n))?
+                let Some((tx, outflow)) = ctx.vault_payment(
+                    &mut w,
+                    &name,
+                    &vault,
+                    &idx.state.vault,
+                    vec![],
+                    fee_rate,
+                    Some(n),
+                    recover,
+                )?
                 else {
                     bail!(
                         "succession deferred: this wallet's coins on the vault's scripts are not in the replayed vault ledger; sync first"
@@ -2163,7 +2427,15 @@ fn main() -> Result<()> {
                     );
                 }
                 let txid = tx.compute_txid();
-                w.funding_receive += 1;
+                match pq_next {
+                    Some(i) => {
+                        w.vault_pq = Some(sb_wallet::VaultPqState {
+                            key_index: i,
+                            counter: 0,
+                        })
+                    }
+                    None => w.funding_receive += 1,
+                }
                 w.save(&ctx.wallet_path(&name))?;
                 publisher.broadcast(&tx)?;
                 println!("handed on in {txid} ({outflow} sat to the miner)");

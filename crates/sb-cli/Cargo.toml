@@ -17,6 +17,7 @@ sb-circuit.workspace = true
 zeroize.workspace = true
 sb-indexer.workspace = true
 sb-common.workspace = true
+sb-shrincs.workspace = true
 sba-cli.workspace = true
 sb-wallet.workspace = true
 sb-ceremony.workspace = true
