@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.54)
+# The post-quantum thread: a study before any code (draft v2.55)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -2762,6 +2762,24 @@ of it.
   the witness size, each scheme stating its own cost. Everything else
   is BIP 342's. Flag `0x02` is drafted for BIP 340; none for SHRINCS
   or P-521 yet.
+  *Since 25 December (v2.55):* the repository's head is `ae38afd`
+  (14 December, an author's e-mail; the text unchanged). Still no
+  implementation, so this draft's carrier cannot be run; the measured
+  rows of §5.1e–§5.1k are all under the other draft. Two open items
+  touch this study. A pull request (28, version 0.1.0, open since
+  14 December) forbids copying a stack element over 520 bytes
+  (`OP_DUP`, `OP_PICK`, `OP_OVER` and the like fail), so that every
+  large element is paid for in the witness and read once; this is the
+  second alternative of topic 3128 below, chosen. Our scripts under
+  this leaf (§5.1d's question 1, §5.1h's vault) push one key and one
+  signature and copy nothing, so the rule costs them nothing. An
+  issue (30, 23 December) runs the reserved-flag concern this bullet
+  states: a key from another script type pasted as is (a bare 32-byte
+  x-only key, a 33- or 65-byte SEC key) starts with a flag the draft
+  reserves, and under "an unassigned flag succeeds" any non-empty
+  signature spends it. The study's position is unchanged: a leaf
+  whose unknown flag succeeds is a key path for anyone until every
+  flag a wallet can emit by mistake is assigned or fails.
 * *P2ST* (topic 3552, a draft by one author, 11 December, offered as a
   replacement of BIP 360). A Merkle root of scripts with no leaf
   version, no annex and no control block (a bare Merkle path); scripts
@@ -4391,6 +4409,11 @@ Machine's copy, arXiv directly):
 
 ## 8. Changelog
 
+* **v2.55** (25 December 2026) — §5.1d's CHECKSIGMUX bullet: the
+  draft's state on 25 December (no implementation; the open pull
+  request forbidding copies of large elements, which costs our scripts
+  nothing; the open issue on reserved flags, which runs this study's
+  own caveat). Text only.
 * **v2.54** (25 December 2026) — new §4.0n: two aggregators build
   on one state; the follower takes the second although it was built
   before the first landed (a past anchor, other nullifiers), its
