@@ -955,7 +955,7 @@ impl Ctx {
                     pq_keys.len()
                 );
             };
-            let shown = ledger.stateful_uses(&current);
+            let shown = ledger.stateful_bound(&current, sb_shrincs::Structure::vault());
             let stateful = plan
                 .inputs
                 .iter()
@@ -978,7 +978,7 @@ impl Ctx {
                 }
                 if state.counter < shown {
                     bail!(
-                        "the chain shows {shown} stateful signature(s) under the vault's current key and this wallet's counter is {}: the state is behind the chain; `payouts --succeed --recover` moves the coins on through the stateless half",
+                        "the chain's stateful signatures under the vault's current key put its next counter at {shown} at least and this wallet's counter is {}: the state is behind the chain; `payouts --succeed --recover` moves the coins on through the stateless half",
                         state.counter
                     );
                 }

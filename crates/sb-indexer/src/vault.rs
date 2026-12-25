@@ -242,11 +242,31 @@ impl VaultLedger {
     /// A light replay (`partial`) misses spends and so undercounts; the
     /// bound stays a bound.
     pub fn stateful_uses(&self, script: &Script) -> u64 {
+        self.leaf_uses_of(script).count() as u64
+    }
+
+    fn leaf_uses_of<'a>(&'a self, script: &'a Script) -> impl Iterator<Item = &'a LeafUse> + 'a {
         self.spends
             .iter()
             .flat_map(|s| s.leaf_uses.iter())
-            .filter(|u| u.script.as_slice() == script.as_bytes())
-            .count() as u64
+            .filter(move |u| u.script.as_slice() == script.as_bytes())
+    }
+
+    /// The least counter a wallet may sign with next under `script`, from
+    /// the chain alone: one past the highest counter any stateful
+    /// signature there can have used (a leaf's depth names its counter, the
+    /// deepest leaf one of two: the higher is taken), and at least the
+    /// number of such signatures. A wallet whose counter is below this
+    /// has a history the chain contradicts — a restored copy — and must
+    /// not sign statefully under the key again.
+    pub fn stateful_bound(&self, script: &Script, structure: sb_shrincs::Structure) -> u64 {
+        let by_depth = self
+            .leaf_uses_of(script)
+            .filter_map(|u| sb_shrincs::counters_of_depth(structure, u.depth))
+            .map(|(_, hi)| hi + 1)
+            .max()
+            .unwrap_or(0);
+        by_depth.max(self.stateful_uses(script))
     }
 
     fn unspent_index(&self, op: &OutPoint) -> Option<usize> {
@@ -879,8 +899,24 @@ mod tests {
             ]
         );
         assert_eq!(l.stateful_uses(&v), 2);
+        // the bound is one past the highest counter used (leaf depth 8 is
+        // counter 7), not the count of uses: a skipped leaf still counts
+        let shape = sb_shrincs::Structure::vault();
+        assert_eq!(l.stateful_bound(&v, shape), 8);
         let other = ScriptBuf::from_bytes(vec![0x51]);
         assert_eq!(l.stateful_uses(&other), 0);
+        assert_eq!(l.stateful_bound(&other, shape), 0);
+        // the deepest leaf is one of two counters: the higher is assumed,
+        // which leaves the key exhausted
+        let mut spend2 = pay(vec![(v.clone(), 58_000)], vec![(spend.compute_txid(), 0)]);
+        spend2.input[0].witness = sb_shrincs::script::witness(
+            &[],
+            &key.sign_stateful(b"m", 15).unwrap(),
+            &leaf,
+            &control,
+        );
+        l.scan_tx(3, &spend2, &v, vec![]);
+        assert_eq!(l.stateful_bound(&v, shape), 16);
         // today's vault: a P2WPKH script, no leaf use whatever the witness
         let w = vault();
         let mut t = VaultLedger::default();

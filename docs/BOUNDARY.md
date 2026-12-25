@@ -164,10 +164,14 @@ that a crash between the two loses a leaf and never reuses one; `sb
 payouts --succeed` hands the vault to the next key's script, after which
 the wallet's counter starts at zero for it. Two refusals keep the state
 honest: a payment that would need more leaves than the key has left
-(`--succeed` first), and a wallet whose counter is below the number of
-stateful signatures the chain shows under the current key (the ledger
-reads the leaf each spend used off its witness) — a restored or copied
-wallet, whose counter cannot be trusted. Both point to `sb payouts
+(`--succeed` first), and a wallet whose counter is below what the chain's
+stateful signatures under the current key imply (the ledger reads the
+leaf each spend used off its witness; the bound is one past the highest
+counter any of them can have used, and at least their number) — a
+restored or copied wallet, whose counter cannot be trusted. The wallet
+file is written to a temporary name, flushed to the device and renamed,
+the directory flushed after it, so that a reserved leaf survives any
+crash that follows its signature. Both point to `sb payouts
 --succeed --recover`: every coin moves to the next key's script through
 the key's stateless half, once, and nothing pending is paid until the
 next key does. Coins on a retired key's script (a late deposit) are spent

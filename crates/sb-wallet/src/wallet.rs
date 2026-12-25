@@ -497,6 +497,18 @@ impl Wallet {
         let tmp = path.with_extension("tmp");
         write_private(&tmp, text.as_bytes())?;
         std::fs::rename(tmp, path)?;
+        // the rename is durable once the directory is: a counter reserved
+        // here (a SHRINCS leaf) must survive a crash that follows the
+        // signature it covers
+        if let Some(dir) = path.parent()
+            && let Ok(d) = std::fs::File::open(if dir.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                dir
+            })
+        {
+            d.sync_all()?;
+        }
         Ok(())
     }
 
@@ -1070,7 +1082,10 @@ fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         use std::os::unix::fs::OpenOptionsExt;
         o.mode(0o600);
     }
-    o.open(path)?.write_all(bytes)
+    let mut f = o.open(path)?;
+    f.write_all(bytes)?;
+    // flushed to the device before the rename makes it the file
+    f.sync_all()
 }
 
 /// What the wallet has scanned, bound in order: a digest over every

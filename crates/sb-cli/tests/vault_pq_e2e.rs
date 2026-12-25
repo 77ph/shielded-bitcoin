@@ -298,6 +298,19 @@ fn a_shrincs_vault_pays_succeeds_and_recovers() {
         state.contains("key 1 is current, 0 of its leaves reserved"),
         "{state}"
     );
+    // the retired key cannot be driven back into its leaves: a wallet
+    // whose state still names key 0 is refused, whatever its counter
+    let mut w: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&wallet_path).unwrap()).unwrap();
+    assert_eq!(w["vault_pq"]["key_index"], 1);
+    w["vault_pq"] = serde_json::json!({ "key_index": 0, "counter": 0 });
+    std::fs::write(&wallet_path, serde_json::to_string_pretty(&w).unwrap()).unwrap();
+    cli.fails(
+        &["payouts", "--name", "operator", "--fee-rate", "1"],
+        "the counter cannot be trusted",
+    );
+    w["vault_pq"] = serde_json::json!({ "key_index": 1, "counter": 0 });
+    std::fs::write(&wallet_path, serde_json::to_string_pretty(&w).unwrap()).unwrap();
 
     // the pending withdrawal waited for the next key, which pays it with
     // its first leaf; a mint now pays the chain's current script
