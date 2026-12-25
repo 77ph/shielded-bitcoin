@@ -3670,11 +3670,14 @@ vectors from `reveal_check.py`. *Derivation (v2.57, from the auditor's reading o
 pitfalls):* a wallet key's 48-byte seed is HKDF over the name *and* the
 tree's shape, so that one name under two prunings is two keys with no
 one-time key in common; the library's leaf keys depend on the seed and
-the leaf's place alone, so the binding has to be ours. The vault signer
-is one wallet, the operator's: the public key in the output is the key
-it computed whole, and both halves sign deterministically (no
-randomizer to leak the seed); a split signing device is not in this
-model and would need the two-device comparison the notes describe.
+the leaf's place alone, so the binding has to be ours. The device model
+is **one wallet**: the operator wallet computes the whole key (no half
+of a root supplied from outside) and both halves sign deterministically
+(no randomizer to leak the seed). A split signing device or a hardware
+wallet is outside this model, and taking one on re-opens the device
+review the notes lay out — signing on two independent devices and
+comparing, and retiring a device after a few refusals, since refusals
+leak too. The disposition is conditional on the model, not a waiver.
 *And in the wallet (v2.57):* a profile
 whose boundary says `vault_scheme: shrincs` keys the vault with the
 operator wallet's SHRINCS keys (`sb vault-key`, `BOUNDARY.md` "The

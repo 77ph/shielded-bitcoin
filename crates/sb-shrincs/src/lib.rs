@@ -166,8 +166,10 @@ impl Key {
         let mut v = Vec::with_capacity(info.len() + 3);
         v.extend_from_slice(info.as_bytes());
         v.push(0);
-        // the library's encoding of an unbalanced tree: shape 0, depth
-        v.extend_from_slice(&[0x00, structure.depth()]);
+        // the library's own two-byte description of the tree ([shape,
+        // depth]; 0 is unbalanced), so that the binding follows it if a
+        // shape is ever added here
+        v.extend_from_slice(&structure.inner().to_bytes());
         v
     }
 
