@@ -500,13 +500,12 @@ impl Wallet {
         // the rename is durable once the directory is: a counter reserved
         // here (a SHRINCS leaf) must survive a crash that follows the
         // signature it covers
-        if let Some(dir) = path.parent()
-            && let Ok(d) = std::fs::File::open(if dir.as_os_str().is_empty() {
+        if let Some(dir) = path.parent() {
+            let d = std::fs::File::open(if dir.as_os_str().is_empty() {
                 Path::new(".")
             } else {
                 dir
-            })
-        {
+            })?;
             d.sync_all()?;
         }
         Ok(())
