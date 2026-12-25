@@ -373,7 +373,7 @@ pub fn find_preimage(
     chain: &dyn ChainSource,
     outpoint: OutPoint,
     from: u32,
-    hash: &[u8; 32],
+    secret_hash: &[u8; 32],
 ) -> Result<Option<(u32, [u8; 32])>> {
     {
         let tip = chain.tip()?.height;
@@ -395,7 +395,7 @@ pub fn find_preimage(
                     if w.len() == 4 && w[1].len() == 32 {
                         let mut s = [0u8; 32];
                         s.copy_from_slice(&w[1]);
-                        if bitcoin::hashes::sha256::Hash::hash(&s).to_byte_array() == *hash {
+                        if bitcoin::hashes::sha256::Hash::hash(&s).to_byte_array() == *secret_hash {
                             return Ok(Some((h, s)));
                         }
                     }
