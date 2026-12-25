@@ -472,6 +472,179 @@ fn make(a: &[String]) -> Result<()> {
     Ok(())
 }
 
+// Two aggregators on one state (docs/POST-QUANTUM.md §4.0n, row 13 of §6.1):
+// the batches' proofs are real, the follower's acceptance is `check` and
+// `apply_input` natively (the step proofs it would make follow §4.0d, and are
+// not made here). A plays out: both aggregators build on the state after the
+// mints; the blocks hand the follower A first, then B (built before A landed:
+// its anchor is a past root, its nullifiers are disjoint, so it stands); then
+// C, who bundled A's transfers again under its own key, is refused as a whole
+// and its proving was for nothing; then A spends its fee note.
+//
+//   pool race <transfers per step> <rate_bits> <queries> <pow_bits> <dir>
+fn race(a: &[String]) -> Result<()> {
+    let n: usize = a[2].parse()?;
+    let dir = &a[6];
+    let m = 2 * n;
+    let (leaf, t, layers) = circuits(n, a[3].parse()?, a[4].parse()?, a[5].parse()?);
+    let fin = &layers.last().unwrap().data;
+    let key = |s: usize, k: usize| h(&[f(7), f(s as u64), f(k as u64)]);
+    let agg_sk = [key(5000, 0), key(5000, 1), key(5000, 2)]; // A, B, C
+    let agg: Vec<H> = agg_sk.iter().map(public_key).collect();
+    let mut st = State::new();
+    let mut height = 0u64;
+    let mut report = Vec::new();
+
+    // the mints: value at the first two heights (two sets of notes to spend), zero after
+    let mint_rows = |s: usize, value: u64, count: u64| -> (Vec<Vec<F>>, Vec<Owned>) {
+        let (mut rows, mut owned) = (Vec::new(), Vec::new());
+        for k in 0..m {
+            let sk = key(1000 + s, k);
+            let rho = h(&[f(9), f(s as u64), f(k as u64)]);
+            let mut row = vec![f(value)];
+            row.extend_from_slice(&public_key(&sk).elements);
+            row.extend_from_slice(&rho.elements);
+            rows.push(row);
+            owned.push(Owned { sk, value, rho, index: count + k as u64 });
+        }
+        (rows, owned)
+    };
+    // a batch of n transfers over 2n notes, each paying 1 000, no burns; the proofs are the users', the aggregation the key's
+    let batch_over = |st: &State, s: usize, notes: &[Owned], agg_k: &H| -> Result<(Vec<Proof>, Vec<Vec<F>>, Batch, Vec<Owned>, f64)> {
+        let t0 = Instant::now();
+        let anchor = st.tree.root();
+        let (mut proofs, mut burns, mut outs_owned) = (Vec::new(), Vec::new(), Vec::new());
+        for i in 0..n {
+            let (x, y) = (&notes[2 * i], &notes[2 * i + 1]);
+            let ins = [
+                Spend { sk: x.sk, value: x.value, rho: x.rho, siblings: st.tree.path(x.index as u128), index: x.index },
+                Spend { sk: y.sk, value: y.value, rho: y.rho, siblings: st.tree.path(y.index as u128), index: y.index },
+            ];
+            let total = x.value + y.value;
+            let mut row = vec![f(0)];
+            row.extend(h(&[f(8), f(s as u64), f(i as u64)]).elements);
+            let fee = 1_000;
+            let (v0, v1) = ((total - fee) / 2, total - fee - (total - fee) / 2);
+            let (sk0, sk1) = (key(s, 2 * i), key(s, 2 * i + 1));
+            let outs = [(v0, public_key(&sk0)), (v1, public_key(&sk1))];
+            proofs.push(leaf.prove(witness_for(&t, anchor, &ins, &outs, fee, body_of(&row))?)?);
+            burns.push(row);
+            let (nf1, nf2) = (nullifier(&x.sk, &x.rho), nullifier(&y.sk, &y.rho));
+            for (j, (v, sk)) in [(v0, sk0), (v1, sk1)].into_iter().enumerate() {
+                outs_owned.push(Owned { sk, value: v, rho: output_rho(&nf1, &nf2, j as u64), index: st.count + (m + 2 * i + j) as u64 });
+            }
+        }
+        let users = t0.elapsed().as_secs_f64();
+        let sv: Vec<Vec<F>> = proofs.iter().map(|p| p.public_inputs.clone()).collect();
+        let t1 = Instant::now();
+        let mut p = prove_layer(&layers[0], &proofs, agg_k)?;
+        for l in &layers[1..] {
+            p = prove_layer(l, &[p], agg_k)?;
+        }
+        println!("a batch of {n} under aggregator {}: the users' proofs in {users:.1} s, the aggregation in {:.1} s", hex4(agg_k), t1.elapsed().as_secs_f64());
+        Ok((proofs, sv.clone(), Batch { sv, burns, agg: *agg_k, proof: p }, outs_owned, t1.elapsed().as_secs_f64()))
+    };
+    let aggregate = |proofs: &[Proof], sv: &[Vec<F>], burns: &[Vec<F>], agg_k: &H| -> Result<(Batch, f64)> {
+        let t1 = Instant::now();
+        let mut p = prove_layer(&layers[0], proofs, agg_k)?;
+        for l in &layers[1..] {
+            p = prove_layer(l, &[p], agg_k)?;
+        }
+        Ok((Batch { sv: sv.to_vec(), burns: burns.to_vec(), agg: *agg_k, proof: p }, t1.elapsed().as_secs_f64()))
+    };
+    // the follower's side: an envelope handed to it at the next height
+    let hand = |st: &mut State, name: &str, inp: &StepInput, height: &mut u64, report: &mut Vec<String>| -> Result<bool> {
+        let bytes = write_input(inp, fin)?;
+        std::fs::write(format!("{dir}/{name}.env"), &bytes)?;
+        *height += 1;
+        let t0 = Instant::now();
+        let r = admit(st, &bytes, *height, m, n, fin);
+        let ms = t0.elapsed().as_millis();
+        match r {
+            Ok(i) => {
+                apply_input(st, &i, *height, n);
+                let line = format!("{name} ({} bytes) at height {height}: accepted in {ms} ms; {} notes", bytes.len(), st.count);
+                println!("{line}");
+                report.push(line);
+                Ok(true)
+            }
+            Err(e) => {
+                *height -= 1;
+                let line = format!("{name} ({} bytes): refused, {e}", bytes.len());
+                println!("{line}");
+                report.push(line);
+                Ok(false)
+            }
+        }
+    };
+    let zero_mints = |s: usize, count: u64| mint_rows(s, 0, count);
+
+    // heights 1 and 2: two sets of notes, X and Y, no batch
+    let (rows_x, x) = mint_rows(1, 50_000, st.count);
+    assert!(hand(&mut st, "step-1-mints-x", &StepInput { mints: rows_x, batch: None }, &mut height, &mut report)?);
+    let (rows_y, y) = mint_rows(2, 50_000, st.count);
+    assert!(hand(&mut st, "step-2-mints-y", &StepInput { mints: rows_y, batch: None }, &mut height, &mut report)?);
+    let root_after_mints = st.tree.root();
+
+    // both aggregators build on this state
+    let (proofs_a, sv_a, batch_a, outs_a, _) = batch_over(&st, 3, &x, &agg[0])?;
+    let (_, _, batch_b, outs_b, _) = batch_over(&st, 4, &y, &agg[1])?;
+    let burns_a = batch_a.burns.clone();
+    let digest_a = digest_of(&sv_a, &agg[0]);
+    let fee_index_a = st.count + m as u64 + 2 * n as u64; // after A's mints and its 2n outputs
+
+    // the blocks: A first
+    let (mints_a, zero_a) = zero_mints(3, st.count);
+    assert!(hand(&mut st, "step-3-aggregator-a", &StepInput { mints: mints_a, batch: Some(batch_a) }, &mut height, &mut report)?);
+    let fees_a = n as u64 * 1_000;
+    assert_eq!(st.tree.node(0, fee_index_a as u128), fee_note(fees_a, &agg[0], &digest_a), "A's fee note where the step put it");
+    let _ = outs_a;
+    // then B, built before A landed: its anchor is a past root, its nullifiers are not A's
+    let (mints_b, _) = zero_mints(4, st.count);
+    let count_before_b = st.count;
+    let b_stood = hand(&mut st, "step-4-aggregator-b-built-before-a", &StepInput { mints: mints_b, batch: Some(batch_b) }, &mut height, &mut report)?;
+    assert!(b_stood);
+    assert!(st.roots.contains_key(&hk(&root_after_mints)));
+    // B assumed its outputs' positions from the state it built on; A landing first moved them. A wallet
+    // reads positions from the chain, as the follower does; here the maker does the same arithmetic.
+    let assumed = outs_b[0].index;
+    let mut outs_b = outs_b;
+    for (k, o) in outs_b.iter_mut().enumerate() {
+        o.index = count_before_b + m as u64 + k as u64;
+        assert_eq!(st.tree.node(0, o.index as u128), note_commitment(o.value, &public_key(&o.sk), &o.rho), "B's output found at its position after A");
+    }
+    let line = format!("B's outputs sit {} leaves after where B assumed them when it built: positions come from the chain, not from the builder", outs_b[0].index - assumed);
+    println!("{line}");
+    report.push(line);
+    // C bundled A's transfers again (the users' proofs are anyone's to bundle) under its own key
+    let (batch_c, t_c) = aggregate(&proofs_a, &sv_a, &burns_a, &agg[2])?;
+    println!("aggregator C re-bundled A's {n} transfers under its own key in {t_c:.1} s");
+    let (mints_c, _) = zero_mints(5, st.count);
+    let c_stood = hand(&mut st, "step-5-aggregator-c-the-same-transfers", &StepInput { mints: mints_c, batch: Some(batch_c) }, &mut height, &mut report)?;
+    assert!(!c_stood);
+    report.push(format!("C's aggregation of {t_c:.1} s paid nothing: the batch is refused as a whole, its fee note never exists"));
+
+    // A spends its fee note: the first transfer takes the fee note and a zero-value note of A's own mints,
+    // the others spend B's outputs
+    let fee_owned = Owned { sk: agg_sk[0], value: fees_a, rho: fee_rho(&digest_a), index: fee_index_a };
+    let z = &zero_a[0];
+    let mut notes: Vec<Owned> = vec![fee_owned, Owned { sk: z.sk, value: z.value, rho: z.rho, index: z.index }];
+    notes.extend(outs_b.into_iter().take(2 * n - 2));
+    let (_, _, batch_a2, _, _) = batch_over(&st, 6, &notes, &agg[0])?;
+    let (mints_a2, _) = zero_mints(6, st.count);
+    assert!(hand(&mut st, "step-6-aggregator-a-spends-its-fee-note", &StepInput { mints: mints_a2, batch: Some(batch_a2) }, &mut height, &mut report)?);
+    let nf = nullifier(&agg_sk[0], &fee_rho(&digest_a));
+    let nf_k = (nf.elements[0].to_canonical_u64() as u128) | ((nf.elements[1].to_canonical_u64() as u128) << 64);
+    assert!(st.nfs.levels[0].contains_key(&nf_k), "the fee note's nullifier is in the set");
+
+    println!("the follower's state: {}", st.line());
+    std::fs::write(format!("{dir}/race.txt"), report.join("\n") + "\n")?;
+    Ok(())
+}
+fn hex4(x: &H) -> String {
+    format!("{:016x}", x.elements[0].to_canonical_u64())
+}
+
 fn follow(a: &[String]) -> Result<()> {
     let n: usize = a[2].parse()?;
     let rate_bits: usize = a[3].parse()?;
@@ -824,6 +997,7 @@ fn main() -> Result<()> {
     match a.get(1).map(|s| s.as_str()) {
         Some("make") => make(&a),
         Some("follow") => follow(&a),
-        _ => Err(anyhow!("make or follow")),
+        Some("race") => race(&a),
+        _ => Err(anyhow!("make, follow or race")),
     }
 }

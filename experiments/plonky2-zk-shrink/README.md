@@ -32,6 +32,19 @@ cargo +nightly run --release --bin pool -- make 2 3 8 26 16 dir
 cargo +nightly run --release --bin pool -- follow 2 8 26 16 13 dir
 ```
 
+Two aggregators on one state (§4.0n, row 13 of §6.1): A and B build
+batches on the same state over disjoint notes; the follower takes A,
+then B (built before A landed: a past anchor, other nullifiers, so it
+stands); C, who bundled A's transfers again under its own key, is
+refused as a whole and was paid nothing for its proving; then A spends
+its fee note as an ordinary input. The batches' proofs are real, the
+follower's acceptance is the native check; the step proofs are not
+made (they follow from accepted inputs as in `follow`):
+
+```sh
+cargo +nightly run --release --bin pool -- race 8 8 26 16 dir
+```
+
 A batch as bytes (§5.1g), for a Bitcoin transaction to carry, and its
 checker, which needs no key file:
 
