@@ -70,6 +70,8 @@ pub enum Error {
     Exhausted { counter: u64, leaves: u64 },
     #[error("the library answered counter {0} with a stateless signature; refused")]
     NotStateful(u64),
+    #[error("the library answered a stateless request with a stateful signature; refused")]
+    NotStateless,
     #[error("shrincs: {0}")]
     Lib(#[from] shrincs::Error),
 }
@@ -181,7 +183,11 @@ impl Key {
     /// reference's `opt_rand=None`).
     pub fn sign_stateless(&self, msg: &[u8], rand: Option<&[u8; 16]>) -> Result<Vec<u8>, Error> {
         let sig = shrincs::sign(msg, CTX, &self.secret, None, rand)?;
-        debug_assert!(sig.is_stateless());
+        if !sig.is_stateless() {
+            // a stateful signature here would be a leaf spent outside the
+            // counter's bookkeeping: refused, release build included
+            return Err(Error::NotStateless);
+        }
         Ok(sig.as_bytes().to_vec())
     }
 }
