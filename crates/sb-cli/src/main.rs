@@ -1186,6 +1186,10 @@ impl Ctx {
                             .map(|r| r.change.as_str())
                             .unwrap_or("?")
                     );
+                    println!(
+                        "KEEP {} until the reveal is broadcast: the key is derived from a random value recorded there and nowhere else; without the file the funded commit cannot be spent",
+                        json_path.display()
+                    );
                 }
                 println!(
                     "fund that address with at least {value} sat from any wallet, then reveal from this one:"

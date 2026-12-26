@@ -284,6 +284,17 @@ this reveal's, and signs once. A second coin sent to a commit address
 is therefore not spent by the wallet's stateful path; the key's
 stateless half (5 777 bytes) could move it and is not wired up.
 
+**What the record costs.** An externally funded entry's key comes from
+a random value that exists in the entry's file and nowhere else: the
+file must survive until the reveal is broadcast (`sb` says so when it
+writes the template), or the funded commit cannot be spent by anyone,
+the wallet included. That is a stuck coin, not a stolen one. The
+self-funded entry's identifier is recomputable from the commit as
+mined; `--reveal` still reads it from the record, and recomputing it
+from the chain (the commit's txid given, its P2MR output zeroed) is
+the obvious next step, as is the stateless half as the backstop for
+the external case.
+
 **Publication (for §5).** The three fee models carry over:
 self-funding builds the commit twice over the same coins (first with a
 zero key, whose txid enters the salt; then with the derived key, which
