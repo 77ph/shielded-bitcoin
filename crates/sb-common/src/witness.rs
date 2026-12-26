@@ -538,6 +538,7 @@ pub fn build_pair_pq(
         commit_id: &commit_id,
     };
     let salt = carrier_salt(&fields);
+    let mut record = CarrierPqRecord::new(&fields, &salt);
     let key = fw.carrier_pq_key(&salt)?;
     let c = CommitmentPq::new(envelope, key.public(), network);
     let (commit, next2) = fw.build_tx(coins, state, output(c.script_pubkey()), fee_rate)?;
@@ -578,7 +579,6 @@ pub fn build_pair_pq(
         &change,
         fee_rate,
     )?;
-    let mut record = CarrierPqRecord::new(&fields, &salt);
     record.message = Some(hex::encode(msg));
     Ok(PublishedPq {
         commit,

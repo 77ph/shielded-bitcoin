@@ -1,4 +1,4 @@
-# Witness carrier profile (draft v0.3)
+# Witness carrier profile (draft v0.4)
 
 The alternative publication carrier the paper names in §22.1 and sizes in
 §A.4: the envelope bytes travel in transaction **witness** data, at one
@@ -16,6 +16,8 @@ This document only says where the bytes are and how they get there.
 
 Status: draft, implemented (`profile-new --carrier witness`, the
 publisher, the relayer, the indexer rule); §6 carries measured numbers.
+§9 is the same carrier under the drafted post-quantum rules
+(`--carrier witness-shrincs`), which only a node of those rules accepts.
 Reviewed firsthand by the project's security reviewer: findings and their
 status are in `docs/REVIEW-WITNESS-CARRIER.md`.
 
@@ -185,6 +187,13 @@ deployment assumption, not a consensus guarantee.
 
 ## 8. Changelog
 
+* **v0.4** (26 December 2026) — §9: the carrier under the drafted
+  post-quantum rules, `"carrier": "witness-shrincs"`: the same inert
+  branch behind a 48-byte SHRINCS key and `OP_CHECKSHRINCS` in a
+  single-leaf P2MR commit, the reveal signed once with a key derived
+  for the pair; the rule, the derivation, the record and its refusals,
+  the three fee models. The publisher of family B and its relayer;
+  family A reads it and does not publish it.
 * **v0.3** (11 December 2026) — §2: the note on a longer push in the
   inert branch corrected. Bitcoin refuses it whether or not the branch
   runs (`src/script/interpreter.cpp`, the size check precedes the
@@ -196,3 +205,104 @@ deployment assumption, not a consensus guarantee.
 * **v0.1** — initial draft: tapscript shape, NUMS internal key, exactly-one
   revealing input rule, two-transaction publication through the three fee
   models, measurements on the private signet.
+
+## 9. Under the drafted post-quantum rules (`witness-shrincs`)
+
+`docs/POST-QUANTUM.md` §5.1d–§5.1f ask how this carrier survives the
+loss of secp256k1 and answer with the drafted rules of the Hashcover
+branch (BIP 360's P2MR output and `OP_CHECKSHRINCS` in ordinary
+tapscript; a node built from them mined the reveal in §5.1f). A
+deployment selects `"carrier": "witness-shrincs"` (`profile-new
+--carrier witness-shrincs`); like the other two carriers it is a
+separate, non-interoperable deployment, and it is accepted by a node
+of those rules only. Everything in §1–§5 holds with these differences.
+
+**The tapscript (for §2).**
+
+```
+<SHRINCS key, 48 bytes> OP_CHECKSHRINCS OP_FALSE OP_IF <chunk 0> … <chunk k> OP_ENDIF
+```
+
+The chunks are §2's. The live instruction is `OP_CHECKSHRINCS` against
+the key, which the reveal satisfies with one stateful SHRINCS
+signature of the key's first leaf, 548 bytes, over BIP 341's
+script-path message with the branch's `key_version` `0x03` and no
+hash-type byte (`crates/sb-shrincs/src/sighash.rs`). The key is
+derived by the publisher's fee wallet for this one pair (below).
+
+**The commit output (for §3).** A P2MR output (`OP_2 <32 bytes>`,
+bech32m with witness version 2) whose program is the tapleaf hash of
+the single leaf above under leaf version `0xc0`. There is no internal
+key and so no key path to make unspendable: the output *is* the leaf's
+root, and the only spend is the script path that reveals the leaf. The
+control block is the one byte `0xc1` (the leaf version with the bit
+the rules require set; §5.1k's node refuses `0xc0`); a reveal with
+another script does not match the root and is invalid. The two
+consequences of §3 hold unchanged: nobody spends the output without
+publishing the committed envelope, and the bytes an indexer reads are
+the bytes committed.
+
+**The rule (for §4).** Step 1 reads the script of each input's
+script-path witness as before and asks for this section's shape (a
+48-byte push, `OP_CHECKSHRINCS`, `OP_FALSE OP_IF`, the chunks,
+`OP_ENDIF`, nothing after). Steps 2–4 are unchanged. The rule of §4
+and this one are disjoint: a deployment under either sees none of the
+other's reveals, as an OP_RETURN deployment sees neither
+(`crates/sb-common/src/carrier.rs`, `CarrierMode::WitnessShrincs`).
+
+**The key: one key, one message, no counter (§5.1e of the study).**
+The specification asks a stateful signer for a counter in storage
+that cannot be rolled back. The reveal key keeps none: it is derived
+for the pair from everything that fixes the reveal's signature message
+apart from the key itself, so that the key can meet only one message.
+The salt is a tagged hash (`sb/carrier/shrincs`) over the envelope,
+the reveal's extra outputs and memo, its change address and fee rate,
+and what stands for the commit: the commit's txid as built with a zero
+key in the leaf (its inputs, change and value, which the key does not
+move) when the publisher funds the pair itself, or a fresh 32-byte
+random value when any wallet may fund the commit. The key is
+`HKDF(fee-wallet seed, "sb/v1/carrier/shrincs/<salt>")` of the
+smallest tree the signer makes (two leaves), and the reveal is signed
+with leaf 0. The commit's txid follows from the salt's inputs and the
+key, so the reveal's message does too; another fee rate, another
+change, another funding or another envelope is another key, and the
+first key never meets a second message. Signing again from a restored
+copy of the wallet gives the same bytes. What the rule costs: a reveal
+is never re-signed at a higher fee; a fee is raised by a child
+transaction spending the change, or by a new pair under a new key.
+
+**The record.** The outbox entry of a pair under these rules carries
+what the key was derived for and what it did (`carrier_pq`: the
+commit identifier, the salt, the change address, the fee rate, the
+message once signed, the reveal's txid once broadcast). `sb publish
+<label> --reveal` rebuilds the reveal from the record, not from the
+command line (a fee rate given there is reported and ignored), checks
+that the record's fields still hash to its salt (a changed field is
+refused: "a reveal is never re-signed at other fields"), refuses when a
+reveal is already recorded as broadcast or a recorded message is not
+this reveal's, and signs once. A second coin sent to a commit address
+is therefore not spent by the wallet's stateful path; the key's
+stateless half (5 777 bytes) could move it and is not wired up.
+
+**Publication (for §5).** The three fee models carry over:
+self-funding builds the commit twice over the same coins (first with a
+zero key, whose txid enters the salt; then with the derived key, which
+changes only the 32-byte root) and checks the second build against the
+first; external funding records the key's salt with a random commit
+identifier and the reveal's change and fee rate when the template is
+written, and `--reveal` signs from the record; a relayer under this
+carrier publishes pairs the same way and, keeping no outbox, does not
+rebuild a refused reveal. Family A (`docs/VARIANT-A.md`) reads this
+carrier through the shared rule and does not publish it.
+
+**Sizes.** A 548-byte signature and a 50-byte head against 64 and 33:
+§5.1f's node mined the reveal of a 700-byte envelope at 412 vB and its
+commit at 165 vB, where §6 measures today's pair for the same envelope
+at 294 + 153 vB (OP_RETURN: 825–892 vB).
+`crates/sb-cli/tests/carrier_pq_e2e.rs` runs the publisher's three
+models over the fake node, which validates no script;
+`experiments/shrincs-reveal/regtest_sb.py` offers the publisher's own
+commit and reveal to a regtest node of the rules, with the refusals
+(a signature over another message, the control bit cleared, another
+pair's reveal on this pair's commit).
+

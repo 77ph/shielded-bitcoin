@@ -453,8 +453,11 @@ A candidate with two such outputs, extra pushes, or a non-minimal push is
 default carrier (`"carrier": "op-return"`); a deployment may instead select
 the witness carrier of `WITNESS-CARRIER.md` (`"carrier": "witness"`), under
 which the envelope is revealed in a tapscript witness and OP_RETURN outputs
-play no part — a different carrier is a different, non-interoperable
-deployment. Under the OP_RETURN carrier witness data is ignored.
+play no part, or that carrier under the drafted post-quantum rules
+(`"carrier": "witness-shrincs"`, `WITNESS-CARRIER.md` §9, accepted by a
+node of those rules only) — a different carrier is a different,
+non-interoperable deployment. Under the OP_RETURN carrier witness data is
+ignored.
 OP_RETURN outputs whose payload does not start with the magic are not part
 of the envelope and never affect acceptance (deployment extensions may use
 them, see `docs/BOUNDARY.md`).
