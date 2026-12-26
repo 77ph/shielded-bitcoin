@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.57)
+# The post-quantum thread: a study before any code (draft v2.58)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -3690,6 +3690,39 @@ recovery, the stateless half once. Run end to end over the mock chain
 refused, the recovery to the next key, the next key's first payout. Not
 yet run against a node of the rules from `sb` itself; the witness it
 makes is the one §5.1k's node accepted, by the crate's vectors.
+*And the swap's HTLC (v2.58, row 10 of §6.1):* a deployment whose swap
+section says `htlc_scheme: shrincs` makes the Bitcoin HTLC the P2MR
+output of §5.1i's two leaves, with a SHRINCS key per swap and party
+(`sb/v1/htlc/shrincs/<H>/<role>`, two leaves then the stateless half;
+`SWAP.md` §9 step 3, §12); the agreement carries the scheme, each spend
+reserves its leaf in the swap record before signing, and Y reads the
+preimage off the P2MR witness as off the P2WSH one. End to end over the
+mock chain (`crates/sb-cli/tests/swap_pq_e2e.rs`): a completed swap and
+a refunded one; the leaves' bytes asserted against `regtest_htlc.py`'s.
+
+*On the node (v2.58):* the mock chain validates no script, and the
+first server run of the HTLC test caught nothing when the witness
+helper put the preimage under the signature instead of over it (the
+unit test did). So the product's own code paths were offered to a
+regtest node of the drafted rules
+(`experiments/shrincs-reveal/regtest_sb.py` driving the example
+`crates/sb-common/examples/shrincs_regtest.rs`, which builds the
+transactions through `funding::build_tx_spending` and
+`HtlcPq::spend`; result in `experiments/shrincs-reveal/data/regtest-sb.json`,
+25 December 2026). Accepted into the mempool and mined: vault payouts
+with leaves 0, 14 and 15 (234, 290, 290 vB) and the stateless half
+(1 541 vB); the HTLC claim with leaf 0 (259 vB), the refund at its
+height (243 vB) and a claim through the stateless half (1 566 vB).
+Refused: a leaf's signature moved onto another coin ("Invalid SHRINCS
+signature"), the refund before its height ("non-final"), and a vault
+spend whose control block's lowest bit is cleared (0xc0 for 0xc1: "the
+lowest bit of the first byte of a P2MR control block must be set"), so
+the bit, which the sighash does not cover, is no malleability of the
+witness under the rules. The auditor's read of the two branches (26
+December) added two hardenings: the chain reader takes a spend's
+signature from the witness's first element, the same position in every
+shape the branch makes, and the wallet save's directory fsync error is
+propagated rather than swallowed.
 
 **The counter's loss (phase B).** K2 made six payouts from S2 and
 signed a seventh at counter 6 that was withheld, as a payment made
@@ -4440,6 +4473,14 @@ Machine's copy, arXiv directly):
 
 ## 8. Changelog
 
+* **v2.58** (26 December 2026) — the swap's HTLC keys in `sb` (row 10
+  of §6.1): the swap section's `htlc_scheme`, the P2MR HTLC of two
+  SHRINCS leaves with a key per swap and party, the agreement's scheme
+  check, leaf reservation before signing; SWAP §9, §12. End to end over
+  the mock chain, and the product's vault payouts and HTLC spends
+  accepted by a regtest node of the drafted rules (`regtest_sb.py`),
+  after that run's first finding: the witness helper's order of the
+  preimage and the signature, fixed.
 * **v2.57** (26 December 2026) — the vault's key signer in `sb` (row 4
   of §6.1): the boundary's `vault_scheme`, SHRINCS vault keys of the
   operator wallet, payouts that reserve a leaf before signing, the

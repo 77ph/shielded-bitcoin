@@ -127,6 +127,11 @@ enum Cmd {
         /// a node of those rules accepts them); absent for a P2WPKH address of its fee wallet.
         #[arg(long, requires = "vault_script")]
         vault_scheme: Option<String>,
+        /// How the swap's Bitcoin HTLC is keyed: `shrincs` for two leaves of a P2MR output under
+        /// the drafted rules, one SHRINCS key per swap and party (docs/SWAP.md §9); absent for
+        /// today's P2WSH with secp256k1 keys. Needs the swap extension.
+        #[arg(long)]
+        htlc_scheme: Option<String>,
         /// Setup seed (hex, 32 bytes); defaults to all zeros.
         #[arg(long, conflicts_with = "ceremony_vk")]
         setup_seed: Option<String>,
@@ -767,13 +772,23 @@ impl Ctx {
     /// The wallet's `index`-th SHRINCS vault key, `sb/v1/vault/shrincs/<index>`
     /// from its seed, of the vault's shape (16 leaves).
     pub(crate) fn vault_pq_key(&self, wallet: &Wallet, index: u32) -> Result<sb_shrincs::Key> {
-        let seed = zeroize::Zeroizing::new(hex::decode(&*wallet.seed_hex())?);
-        let seed = <[u8; 32]>::try_from(&seed[..]).map_err(|_| anyhow!("seed length"))?;
-        Ok(sb_shrincs::Key::derive(
-            &seed,
+        self.shrincs_key(
+            wallet,
             &format!("sb/v1/vault/shrincs/{index}"),
             sb_shrincs::Structure::vault(),
-        )?)
+        )
+    }
+
+    /// A SHRINCS key of the wallet: `info` from its seed, of `structure`.
+    pub(crate) fn shrincs_key(
+        &self,
+        wallet: &Wallet,
+        info: &str,
+        structure: sb_shrincs::Structure,
+    ) -> Result<sb_shrincs::Key> {
+        let seed = zeroize::Zeroizing::new(hex::decode(&*wallet.seed_hex())?);
+        let seed = <[u8; 32]>::try_from(&seed[..]).map_err(|_| anyhow!("seed length"))?;
+        Ok(sb_shrincs::Key::derive(&seed, info, structure)?)
     }
 
     /// The funding address to show: the first receive index not used yet.
@@ -1498,6 +1513,7 @@ fn main() -> Result<()> {
         vault_script,
         operator_address,
         vault_scheme,
+        htlc_scheme,
         setup_seed,
         ceremony_vk,
         ceremony_pk,
@@ -1517,6 +1533,17 @@ fn main() -> Result<()> {
                 "unknown vault scheme {s}; this build has: {} (or none, a P2WPKH address)",
                 DevBoundary::SCHEME_SHRINCS
             );
+        }
+        if let Some(s) = htlc_scheme {
+            if s != sb_indexer::deployment::SwapDeployment::HTLC_SCHEME_SHRINCS {
+                bail!(
+                    "unknown HTLC scheme {s}; this build has: {} (or none, P2WSH)",
+                    sb_indexer::deployment::SwapDeployment::HTLC_SCHEME_SHRINCS
+                );
+            }
+            if !*swap_insecure && swap_vk.is_none() {
+                bail!("--htlc-scheme needs the swap extension (--swap-insecure or --swap-vk)");
+            }
         }
         if let Some(f) = family
             && f != "paper"
@@ -1587,6 +1614,7 @@ fn main() -> Result<()> {
                 Some(sb_indexer::deployment::SwapDeployment {
                     vk_sha256: vk_sha256(params.vk()),
                     setup: Setup::InsecureSeed { seed },
+                    htlc_scheme: htlc_scheme.clone(),
                 })
             }
             (false, Some(vk_path)) => {
@@ -1607,6 +1635,7 @@ fn main() -> Result<()> {
                         vk_path: vk_path.clone(),
                         pk_path: swap_pk.clone(),
                     },
+                    htlc_scheme: htlc_scheme.clone(),
                 })
             }
             (false, None) => None,
@@ -1761,15 +1790,19 @@ fn main() -> Result<()> {
                 "funding script:   {}",
                 hex::encode(funding.script_pubkey().as_bytes())
             );
-            println!(
-                "swap pubkey:      {}",
-                hex::encode(
-                    ctx.funding(&w)?
-                        .key(funding::Chain::Receive, 0)?
-                        .pubkey()
-                        .to_bytes()
-                )
-            );
+            if swap::htlc_is_shrincs(&ctx) {
+                println!("swap keys:        SHRINCS, one per swap and party (docs/SWAP.md §9)");
+            } else {
+                println!(
+                    "swap pubkey:      {}",
+                    hex::encode(
+                        ctx.funding(&w)?
+                            .key(funding::Chain::Receive, 0)?
+                            .pubkey()
+                            .to_bytes()
+                    )
+                );
+            }
         }
         Cmd::Sync => {
             if let Some(url) = ctx.proof_url() {

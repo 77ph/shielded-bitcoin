@@ -15,7 +15,7 @@ use sb_core::lock::{LockOpening, Secret};
 use sb_wallet::{SwapRecord, anchor_for};
 
 use crate::funding::Chain;
-use crate::htlc::{Htlc, parse_outpoint};
+use crate::htlc::{AnyHtlc, Htlc, HtlcPq, parse_outpoint};
 use crate::{Ctx, OutboxEntry, PublishMode};
 
 /// Reaction margin `R` of `docs/SWAP.md` §10.
@@ -42,6 +42,12 @@ pub struct Agreement {
     /// Y's Bitcoin refund key (filled by `accept`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub btc_pk_y: Option<String>,
+    /// The HTLC's signature scheme, as the deployment names it: absent,
+    /// P2WSH with secp256k1 keys; `shrincs`, the P2MR HTLC of two
+    /// SHRINCS leaves (`docs/SWAP.md` §9). Both parties' deployments must
+    /// say the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub htlc_scheme: Option<String>,
 }
 
 #[derive(Subcommand)]
@@ -235,21 +241,134 @@ fn opening(ctx: &Ctx, r: &SwapRecord) -> Result<LockOpening> {
     })
 }
 
-fn htlc_of(r: &SwapRecord) -> Result<Htlc> {
+/// The deployment's HTLC scheme (`None`: P2WSH with secp256k1 keys).
+pub fn htlc_scheme(ctx: &Ctx) -> Option<&str> {
+    ctx.deployment
+        .swap
+        .as_ref()
+        .and_then(|s| s.htlc_scheme.as_deref())
+}
+
+pub fn htlc_is_shrincs(ctx: &Ctx) -> bool {
+    ctx.deployment
+        .swap
+        .as_ref()
+        .is_some_and(|s| s.htlc_is_shrincs())
+}
+
+/// Leaves of a swap's SHRINCS HTLC key: the spend and one fee bump; past
+/// them the key's stateless half signs.
+const HTLC_KEY_LEAVES: u64 = 2;
+
+fn parse_pq_key(hex_pk: &str) -> Result<[u8; sb_shrincs::PUBLIC_KEY_SIZE]> {
+    hex::decode(hex_pk)
+        .ok()
+        .and_then(|b| <[u8; sb_shrincs::PUBLIC_KEY_SIZE]>::try_from(b).ok())
+        .ok_or_else(|| anyhow!("a SHRINCS key is 48 bytes of hex"))
+}
+
+/// Check a counterparty's Bitcoin key against the deployment's scheme.
+fn check_btc_pk(ctx: &Ctx, hex_pk: &str) -> Result<()> {
+    if htlc_is_shrincs(ctx) {
+        parse_pq_key(hex_pk).map(|_| ())
+    } else {
+        parse_pubkey(hex_pk).map(|_| ())
+    }
+}
+
+fn htlc_of(ctx: &Ctx, r: &SwapRecord) -> Result<AnyHtlc> {
     if r.btc_pk_y.is_empty() {
         bail!("the swap has not been accepted yet (no Y key)");
     }
-    Ok(Htlc {
-        hash: parse_hash(&r.hash)?,
-        claim_pk: parse_pubkey(&r.btc_pk_x)?,
-        refund_pk: parse_pubkey(&r.btc_pk_y)?,
-        timeout: r.t_htlc,
+    Ok(if htlc_is_shrincs(ctx) {
+        AnyHtlc::Shrincs(HtlcPq {
+            hash: parse_hash(&r.hash)?,
+            claim_pk: parse_pq_key(&r.btc_pk_x)?,
+            refund_pk: parse_pq_key(&r.btc_pk_y)?,
+            timeout: r.t_htlc,
+        })
+    } else {
+        AnyHtlc::Ecdsa(Htlc {
+            hash: parse_hash(&r.hash)?,
+            claim_pk: parse_pubkey(&r.btc_pk_x)?,
+            refund_pk: parse_pubkey(&r.btc_pk_y)?,
+            timeout: r.t_htlc,
+        })
     })
 }
 
 /// The fee wallet's swap key (receive index 0).
 fn btc_key(ctx: &Ctx, w: &sb_wallet::Wallet) -> Result<crate::funding::FundingKey> {
     ctx.funding(w)?.key(Chain::Receive, 0)
+}
+
+/// The wallet's SHRINCS key for the HTLC of swap `hash` in `role`
+/// (`sb/v1/htlc/shrincs/<hash>/<role>`, two leaves).
+fn htlc_pq_key(
+    ctx: &Ctx,
+    w: &sb_wallet::Wallet,
+    hash: &str,
+    role: &str,
+) -> Result<sb_shrincs::Key> {
+    ctx.shrincs_key(
+        w,
+        &format!("sb/v1/htlc/shrincs/{hash}/{role}"),
+        sb_shrincs::Structure::htlc(),
+    )
+}
+
+/// This wallet's Bitcoin key for the HTLC of swap `hash` in `role`, hex,
+/// of the deployment's scheme.
+fn own_btc_pk(ctx: &Ctx, w: &sb_wallet::Wallet, hash: &str, role: &str) -> Result<String> {
+    Ok(if htlc_is_shrincs(ctx) {
+        hex::encode(htlc_pq_key(ctx, w, hash, role)?.public())
+    } else {
+        hex::encode(btc_key(ctx, w)?.pubkey().to_bytes())
+    })
+}
+
+/// Spend a swap's HTLC with this wallet's key of the deployment's scheme:
+/// the claim path with the secret, the refund path without. For a SHRINCS
+/// key the leaf is reserved in the swap record and the wallet saved before
+/// the signature is made (`docs/POST-QUANTUM.md` §5.1k); the third and
+/// later signatures are the stateless half.
+#[allow(clippy::too_many_arguments)]
+fn spend_htlc(
+    ctx: &Ctx,
+    w: &mut sb_wallet::Wallet,
+    name: &str,
+    hash: &str,
+    htlc: &AnyHtlc,
+    outpoint: bitcoin::OutPoint,
+    value: u64,
+    secret: Option<[u8; 32]>,
+    to: &bitcoin::Address,
+    fee_rate: u64,
+) -> Result<bitcoin::Transaction> {
+    match htlc {
+        AnyHtlc::Ecdsa(h) => {
+            let key = btc_key(ctx, w)?;
+            h.spend(outpoint, value, &key, secret, to, fee_rate)
+        }
+        AnyHtlc::Shrincs(h) => {
+            let role = w.swap(hash).map(|r| r.role.clone()).unwrap_or_default();
+            let counter = {
+                let rec = w.swap_mut(hash).ok_or_else(|| anyhow!("no swap {hash}"))?;
+                let c = rec.htlc_sigs;
+                rec.htlc_sigs += 1;
+                c
+            };
+            w.save(&ctx.wallet_path(name))?;
+            let key = htlc_pq_key(ctx, w, hash, &role)?;
+            let leaf = (counter < HTLC_KEY_LEAVES).then_some(counter);
+            if leaf.is_none() {
+                eprintln!(
+                    "the HTLC key's {HTLC_KEY_LEAVES} leaves are used; signing with its stateless half"
+                );
+            }
+            h.spend(outpoint, value, &key, leaf, secret, to, fee_rate)
+        }
+    }
 }
 
 fn record(ctx: &Ctx, name: &str, hash: &str) -> Result<(sb_wallet::Wallet, SwapRecord)> {
@@ -294,7 +413,7 @@ pub fn run_swap(ctx: &Ctx, cmd: SwapCmd) -> Result<()> {
             let secret = Secret::random(&mut rand::thread_rng());
             let hash = hex::encode(secret.hash());
             let refund_address = w.default_address().encode(ctx.deployment.network);
-            let btc_pk_x = hex::encode(btc_key(ctx, &w)?.pubkey().to_bytes());
+            let btc_pk_x = own_btc_pk(ctx, &w, &hash, "x")?;
             let a = Agreement {
                 network: format!("{:?}", ctx.deployment.network).to_lowercase(),
                 deployment: ctx.deployment.name.clone(),
@@ -307,6 +426,7 @@ pub fn run_swap(ctx: &Ctx, cmd: SwapCmd) -> Result<()> {
                 btc_pk_x: btc_pk_x.clone(),
                 owner_address: None,
                 btc_pk_y: None,
+                htlc_scheme: htlc_scheme(ctx).map(str::to_owned),
             };
             write_agreement(&out, &a)?;
             w.swaps.push(SwapRecord {
@@ -326,6 +446,7 @@ pub fn run_swap(ctx: &Ctx, cmd: SwapCmd) -> Result<()> {
                 lock_txid: None,
                 htlc_outpoint: None,
                 spend_txid: None,
+                htlc_sigs: 0,
             });
             w.save(&ctx.wallet_path(&name))?;
             println!("offer written to {} (hash {hash})", out.display());
@@ -342,7 +463,14 @@ pub fn run_swap(ctx: &Ctx, cmd: SwapCmd) -> Result<()> {
             }
             check_timeouts(ctx, a.t_htlc, a.t_refund)?;
             parse_hash(&a.hash)?;
-            parse_pubkey(&a.btc_pk_x)?;
+            if a.htlc_scheme.as_deref() != htlc_scheme(ctx) {
+                bail!(
+                    "the offer's HTLC scheme is {}, this deployment's is {}",
+                    a.htlc_scheme.as_deref().unwrap_or("P2WSH"),
+                    htlc_scheme(ctx).unwrap_or("P2WSH")
+                );
+            }
+            check_btc_pk(ctx, &a.btc_pk_x)?;
             let refund = shielded(ctx, &a.refund_address)?;
             let mut w = ctx.wallet(&name)?;
             if w.swap(&a.hash).is_some() {
@@ -350,7 +478,7 @@ pub fn run_swap(ctx: &Ctx, cmd: SwapCmd) -> Result<()> {
             }
             let owner = w.default_address();
             let owner_address = owner.encode(ctx.deployment.network);
-            let btc_pk_y = hex::encode(btc_key(ctx, &w)?.pubkey().to_bytes());
+            let btc_pk_y = own_btc_pk(ctx, &w, &a.hash, "y")?;
             a.owner_address = Some(owner_address.clone());
             a.btc_pk_y = Some(btc_pk_y.clone());
             write_agreement(&out, &a)?;
@@ -376,6 +504,7 @@ pub fn run_swap(ctx: &Ctx, cmd: SwapCmd) -> Result<()> {
                 lock_txid: None,
                 htlc_outpoint: None,
                 spend_txid: None,
+                htlc_sigs: 0,
             });
             w.save(&ctx.wallet_path(&name))?;
             println!(
@@ -405,7 +534,7 @@ pub fn run_swap(ctx: &Ctx, cmd: SwapCmd) -> Result<()> {
                 .btc_pk_y
                 .clone()
                 .ok_or_else(|| anyhow!("the agreement has no Y key"))?;
-            parse_pubkey(&btc_pk_y)?;
+            check_btc_pk(ctx, &btc_pk_y)?;
             if a.v_sh != r.v_sh
                 || a.v_btc != r.v_btc
                 || a.t_refund != r.t_refund
@@ -530,7 +659,7 @@ pub fn run_swap(ctx: &Ctx, cmd: SwapCmd) -> Result<()> {
             if r.role != "y" {
                 bail!("only Y claims the note");
             }
-            let htlc = htlc_of(&r)?;
+            let htlc = htlc_of(ctx, &r)?;
             let s: [u8; 32] = match secret {
                 Some(h) => parse_hash(&h)?,
                 None => {
@@ -560,7 +689,7 @@ pub fn run_swap(ctx: &Ctx, cmd: SwapCmd) -> Result<()> {
                     }
                 }
             };
-            if Secret(s).hash() != htlc.hash {
+            if Secret(s).hash() != htlc.hash() {
                 bail!("the secret does not hash to the agreement's hash");
             }
             let opening = opening(ctx, &r)?;
@@ -720,7 +849,7 @@ pub fn run_htlc(ctx: &Ctx, cmd: HtlcCmd) -> Result<()> {
                     r.status
                 );
             }
-            let htlc = htlc_of(&r)?;
+            let htlc = htlc_of(ctx, &r)?;
             let out = bitcoin::TxOut {
                 value: bitcoin::Amount::from_sat(r.v_btc),
                 script_pubkey: htlc.script_pubkey(),
@@ -756,7 +885,7 @@ pub fn run_htlc(ctx: &Ctx, cmd: HtlcCmd) -> Result<()> {
                 bail!("only X claims the HTLC");
             }
             let secret = parse_hash(r.secret.as_deref().ok_or_else(|| anyhow!("no secret"))?)?;
-            let htlc = htlc_of(&r)?;
+            let htlc = htlc_of(ctx, &r)?;
             let outpoint = parse_outpoint(&outpoint)?;
             let publisher = ctx.publisher()?;
             let coins = publisher.utxos(&htlc.address(ctx.btc_network()))?;
@@ -773,13 +902,24 @@ pub fn run_htlc(ctx: &Ctx, cmd: HtlcCmd) -> Result<()> {
                     r.v_btc
                 );
             }
-            let key = btc_key(ctx, &w)?;
             let fw = ctx.funding(&w)?;
             let to = fw.receive_address(crate::funding::FundingState {
                 receive: w.funding_receive,
                 change: w.funding_change,
             })?;
-            let tx = htlc.spend(outpoint, coin.value, &key, Some(secret), &to, fee_rate)?;
+            let value = coin.value;
+            let tx = spend_htlc(
+                ctx,
+                &mut w,
+                &name,
+                &hash,
+                &htlc,
+                outpoint,
+                value,
+                Some(secret),
+                &to,
+                fee_rate,
+            )?;
             let txid = publisher.broadcast(&tx)?;
             {
                 let rec = w.swap_mut(&hash).unwrap();
@@ -802,7 +942,7 @@ pub fn run_htlc(ctx: &Ctx, cmd: HtlcCmd) -> Result<()> {
             if r.role != "y" {
                 bail!("only Y refunds the HTLC");
             }
-            let htlc = htlc_of(&r)?;
+            let htlc = htlc_of(ctx, &r)?;
             let outpoint = parse_outpoint(
                 r.htlc_outpoint
                     .as_deref()
@@ -818,13 +958,15 @@ pub fn run_htlc(ctx: &Ctx, cmd: HtlcCmd) -> Result<()> {
                         "{outpoint} is not an unspent output of the HTLC address (claimed already?)"
                     )
                 })?;
-            let key = btc_key(ctx, &w)?;
             let fw = ctx.funding(&w)?;
             let to = fw.receive_address(crate::funding::FundingState {
                 receive: w.funding_receive,
                 change: w.funding_change,
             })?;
-            let tx = htlc.spend(outpoint, coin.value, &key, None, &to, fee_rate)?;
+            let value = coin.value;
+            let tx = spend_htlc(
+                ctx, &mut w, &name, &hash, &htlc, outpoint, value, None, &to, fee_rate,
+            )?;
             let txid = publisher.broadcast(&tx)?;
             {
                 let rec = w.swap_mut(&hash).unwrap();
@@ -839,12 +981,18 @@ pub fn run_htlc(ctx: &Ctx, cmd: HtlcCmd) -> Result<()> {
         }
         HtlcCmd::Address { name, hash } => {
             let (_w, r) = record(ctx, &name, &hash)?;
-            let htlc = htlc_of(&r)?;
+            let htlc = htlc_of(ctx, &r)?;
             println!("{}", htlc.address(ctx.btc_network()));
-            println!(
-                "witness script: {}",
-                hex::encode(htlc.witness_script().as_bytes())
-            );
+            match &htlc {
+                AnyHtlc::Ecdsa(h) => println!(
+                    "witness script: {}",
+                    hex::encode(h.witness_script().as_bytes())
+                ),
+                AnyHtlc::Shrincs(h) => {
+                    println!("claim leaf:  {}", hex::encode(h.claim_leaf().as_bytes()));
+                    println!("refund leaf: {}", hex::encode(h.refund_leaf().as_bytes()));
+                }
+            }
         }
     }
     Ok(())

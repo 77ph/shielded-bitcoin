@@ -259,6 +259,18 @@ Steps, with what each party checks **before locking its own leg**:
    `t_refund`. Y then funds the HTLC: P2WSH of
    `OP_IF OP_SHA256 <H> OP_EQUALVERIFY <P_X> OP_CHECKSIG OP_ELSE <T_htlc>
    OP_CHECKLOCKTIMEVERIFY OP_DROP <P_Y> OP_CHECKSIG OP_ENDIF` with `v_btc`.
+   In a deployment whose swap section says `"htlc_scheme": "shrincs"`
+   (§12) the HTLC is instead a P2MR output of two leaves under the
+   drafted rules of `POST-QUANTUM.md` §5.1i — `OP_SHA256 <H>
+   OP_EQUALVERIFY <P_X> OP_CHECKSHRINCS` and `<T_htlc>
+   OP_CHECKLOCKTIMEVERIFY OP_DROP <P_Y> OP_CHECKSHRINCS` — where `P_X`
+   and `P_Y` are 48-byte SHRINCS keys each party derives for this swap
+   alone (`sb/v1/htlc/shrincs/<H>/<role>`, two leaves: the spend and one
+   fee bump, then the key's stateless half), the agreement carries the
+   scheme, and `accept` refuses an offer of the other scheme. Only a node
+   of those rules accepts such an HTLC; the protocol, the timeouts and
+   the endings below are the same, and Y reads `s` off the claim's
+   witness in the same place (its second item).
 4. **X checks the HTLC, then claims it.** X verifies on chain the script,
    amount and `T_htlc`, then spends it with `s` before `T_htlc`. `s` is
    now public.
@@ -368,6 +380,12 @@ The extension circuit needs its own trusted setup; the ceremony tooling
 takes a circuit name (`--circuit swap`), and the pinned hash is checked
 the same way as the base key's. The base key is unaffected by enabling
 the extension.
+
+The optional `"htlc_scheme": "shrincs"` in the same section keys the
+Bitcoin HTLC with SHRINCS leaves (§9 step 3; `sb profile-new
+--htlc-scheme shrincs`); absent, the P2WSH HTLC with secp256k1 keys. A
+wallet's HTLC key then reserves its leaf in the swap record before it
+signs, as the vault's payouts do (`BOUNDARY.md`, "The vault's scheme").
 
 ## 13. Costs (measured)
 

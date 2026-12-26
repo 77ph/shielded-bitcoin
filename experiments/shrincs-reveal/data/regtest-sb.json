@@ -1,0 +1,72 @@
+{
+ "node": "/Satoshi:32.99.0/",
+ "vault_address": "bcrt1zmek2je7r849gzap4pvrwn9ww06sm4kdc0a970ecgej87apz4nn3qv0kxgy",
+ "vault_leaf_0": {
+  "input": "1c9ee2465f9f8f7b80e82579e9cc74dd690d5afd383c02eb8aaaef1816a40e22:1",
+  "vsize": 234,
+  "mempool": true,
+  "reason": "",
+  "txid": "ebd4b0a2dd28fd8d79bec62cd825ee60b08984d23f0d1b0ff6ab6545b32d3ce6"
+ },
+ "vault_leaf_14": {
+  "input": "c0d537365836caf2e30ccd47e278a7dff92ce03ad5b547147feadd73c0d7066c:1",
+  "vsize": 290,
+  "mempool": true,
+  "reason": "",
+  "txid": "10af787a45e45130421d9fbd488849bb9cab2278da3bc5ddfc7fb73ef4c0631c"
+ },
+ "vault_leaf_15": {
+  "input": "ce6372793589b3336915b1986c9bd56f72f3fd923846eb03d47e581539382773:0",
+  "vsize": 290,
+  "mempool": true,
+  "reason": "",
+  "txid": "672d0c0d2782853504814e824adbd81f2f76f4858d4293891cde9260761bc67d"
+ },
+ "vault_stateless": {
+  "input": "8e61ea6393f9f6288bc72280ec533e6b4c05651bc37fea5cc665854c7b23e1e9:1",
+  "vsize": 1541,
+  "mempool": true,
+  "reason": "",
+  "txid": "5b77a46e51935dc0ddbf32eaeef3e632f5e594605bcce6300634e606953f2ce2"
+ },
+ "vault_signature_on_other_coin": {
+  "mempool": false,
+  "reason": "mempool-script-verify-flag-failed (Invalid SHRINCS signature)"
+ },
+ "vault_control_bit_cleared": {
+  "mempool": false,
+  "reason": "mempool-script-verify-flag-failed (The lowest bit of the first byte of a P2MR control block must be set)"
+ },
+ "vault_leaf_1": {
+  "mempool": true,
+  "reason": "",
+  "txid": "ca9f82958783edb79feaddf1a511d648e57d63a2cf33a3c93f3adfbdd52c95c2"
+ },
+ "htlc_address": "bcrt1ztx0atzdljnsxuvynyvmageqln7t0498jzy0slyc0frjsqvtmaywq8mgplz",
+ "htlc_claim": {
+  "input": "dfa44b756220680457dc127355d726a4a855ade4d307f5d69e9f8390777b4763:0",
+  "vsize": 259,
+  "mempool": true,
+  "reason": "",
+  "txid": "259c69de726773a1616ebfcc54d3ff66af0663faafe3737a2b9de21224613da4"
+ },
+ "htlc_refund_early": {
+  "mempool": false,
+  "reason": "non-final"
+ },
+ "htlc_refund_at_height": {
+  "input": "333cfdb6ebacb0ce9ad34873ea259e7135c4d12f897148415007e1ed73501ce3:1",
+  "vsize": 243,
+  "mempool": true,
+  "reason": "",
+  "txid": "4a83fea0e2de174525faa524257b947f4231d8d3b70bc718c1ef3cabfef7f532"
+ },
+ "htlc_claim_stateless": {
+  "input": "902bf87f2776c4a8b16a602c51e4e2ac3c9083ba14bbcd7d7cbbd28e8c174e02:1",
+  "vsize": 1566,
+  "mempool": true,
+  "reason": "",
+  "txid": "293f21b36bbf9fd336ef18495cc917677a0ed40d0c8a4ccbd7aa1f01e3645c97"
+ },
+ "height": 144
+}

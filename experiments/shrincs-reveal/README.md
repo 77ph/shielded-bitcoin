@@ -100,6 +100,22 @@ and it signs one fixed spend. Both are derived in the script, not in
 a wallet. Run on 18 December 2026 on the branch at `4c336d6` with no
 local change.
 
+## The product's transactions on a node (`regtest_sb.py`)
+
+```sh
+cargo build --release -p sb-common --example shrincs_regtest
+python3 -I regtest_sb.py /path/to/build/bin /empty/datadir ../../target/release/examples/shrincs_regtest [out.json]   # a minute
+```
+
+Backs `docs/POST-QUANTUM.md` §5.1k ("On the node"). The transactions
+are the product's: the vault payout of `sb_common::funding::build_tx_spending`
+(a leaf of the key, or the stateless half) and the HTLC claim and refund
+of `sb_common::htlc::HtlcPq::spend`, built by the Rust example from
+fixed seeds. Each is offered with `testmempoolaccept`, sent and mined;
+a leaf's signature moved onto another coin and a refund before its
+height must be refused. Result of 25 December 2026 in
+`data/regtest-sb.json`.
+
 ## The vault's key rotating through its change (`regtest_vault.py`)
 
 ```sh
