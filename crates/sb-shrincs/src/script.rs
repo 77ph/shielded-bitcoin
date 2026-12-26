@@ -101,11 +101,13 @@ pub fn control_block(path: &[[u8; 32]]) -> Vec<u8> {
 }
 
 /// The witness of a script-path spend: `[signature, leaf, control block]`,
-/// with any stack elements the leaf consumes before the signature placed
-/// under it (`below`, in stack order: the first is the deepest).
-pub fn witness(below: &[&[u8]], sig: &[u8], leaf: &Script, control: &[u8]) -> Witness {
-    let mut items: Vec<&[u8]> = below.to_vec();
-    items.push(sig);
+/// with any stack elements the leaf consumes before it reaches the
+/// signature placed above the signature (`above`, in stack order: the
+/// first is the lowest, the last is what the leaf's first opcode sees).
+/// The prototype's claim is `[sig, preimage, leaf, control]`.
+pub fn witness(above: &[&[u8]], sig: &[u8], leaf: &Script, control: &[u8]) -> Witness {
+    let mut items: Vec<&[u8]> = vec![sig];
+    items.extend_from_slice(above);
     items.push(leaf.as_bytes());
     items.push(control);
     Witness::from_slice(&items)
@@ -180,7 +182,10 @@ mod tests {
         assert_eq!(root, tapbranch(&other, &tapleaf_hash(&l)));
         let w2 = witness(&[b"preimage"], &[9u8; 548], &l, &control_block(&[other]));
         assert_eq!(w2.len(), 4);
-        // the reader finds the signature, not what the leaf consumes, in the longer shape
+        // the signature first, the element the leaf consumes above it; the
+        // reader finds the signature, not that element, in the longer shape
+        assert_eq!(w2[0], [9u8; 548]);
+        assert_eq!(w2[1], *b"preimage");
         assert_eq!(
             leaf_of_witness(&w2).unwrap(),
             ([9u8; 548].to_vec(), l.clone())
