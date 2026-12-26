@@ -280,10 +280,11 @@ impl CommitmentPq {
         )
     }
 
-    /// The reveal with a placeholder signature, and its signature message
-    /// (BIP 341's script path with the branch's `key_version`).
-    #[allow(clippy::too_many_arguments)]
-    fn reveal_unsigned(
+    /// The reveal with a placeholder signature of the right size, and its
+    /// signature message (BIP 341's script path with the branch's
+    /// `key_version`). Nothing is signed: the caller records the message
+    /// first and signs it with [`Self::sign`] against that record.
+    pub fn reveal_message(
         &self,
         outpoint: OutPoint,
         value: u64,
@@ -329,27 +330,29 @@ impl CommitmentPq {
         Ok((tx, msg))
     }
 
-    /// The reveal spending `outpoint` (`value` satoshis at our address),
-    /// signed with the key's first leaf, and the message it signed. The
-    /// key must be the leaf's: the carrier key derived for this pair.
-    #[allow(clippy::too_many_arguments)]
-    pub fn reveal(
+    /// Sign `tx` (from [`Self::reveal_message`]) with the key's first leaf.
+    /// Fail-closed: the key must be the leaf's, and `msg` must equal
+    /// `recorded`, the message the caller wrote down before calling, or
+    /// nothing is signed. The one-time leaf therefore never signs a
+    /// message that is not on record (auditor's read, 26 December 2026).
+    pub fn sign(
         &self,
         key: &sb_shrincs::Key,
-        outpoint: OutPoint,
-        value: u64,
-        extra: Vec<TxOut>,
-        memo: Option<&[u8]>,
-        change: &Address,
-        fee_rate: u64,
-    ) -> Result<(Transaction, [u8; 32])> {
+        tx: &mut Transaction,
+        msg: &[u8; 32],
+        recorded: &[u8; 32],
+    ) -> Result<()> {
         if *key.public() != self.key() {
             bail!("the key is not the one the commit's leaf names");
         }
-        let (mut tx, msg) = self.reveal_unsigned(outpoint, value, extra, memo, change, fee_rate)?;
-        let sig = key.sign_stateful(&msg, 0)?;
+        if msg != recorded {
+            bail!(
+                "the reveal's message is not the recorded one; the key signs only what is on record (one key, one message)"
+            );
+        }
+        let sig = key.sign_stateful(msg, 0)?;
         tx.input[0].witness = self.witness(&sig);
-        Ok((tx, msg))
+        Ok(())
     }
 
     /// What the commit output must hold for a reveal with these outputs at
@@ -383,8 +386,12 @@ impl CommitmentPq {
 
 /// What a carrier key is derived from (`docs/POST-QUANTUM.md` §5.1e):
 /// everything that fixes the reveal's signature message apart from the
-/// key itself. The commit's txid follows from these and the key, so the
-/// message does too, and one key can meet only one message.
+/// key itself. For a pair the wallet funds, the commit's txid follows
+/// from these and the key, so the message does too, and one key meets
+/// one message by derivation. For a commit another wallet funds, the
+/// identifier is random and does not bind the coin: there the property
+/// rests on the record (the message written before signing) and on
+/// [`CommitmentPq::sign`], which signs only a recorded message.
 pub struct CarrierKeyFields<'a> {
     pub envelope: &'a [u8],
     /// The reveal's extra outputs (a mint's vault payment).
@@ -567,8 +574,7 @@ pub fn build_pair_pq(
         receive: next.receive,
         change: next.change + 1,
     };
-    let (reveal, msg) = c.reveal(
-        &key,
+    let (mut reveal, msg) = c.reveal_message(
         OutPoint {
             txid: commit.compute_txid(),
             vout,
@@ -580,6 +586,7 @@ pub fn build_pair_pq(
         fee_rate,
     )?;
     record.message = Some(hex::encode(msg));
+    c.sign(&key, &mut reveal, &msg, &msg)?;
     Ok(PublishedPq {
         commit,
         reveal,
@@ -952,9 +959,8 @@ mod tests {
         let c = CommitmentPq::new(&env, &pk, Network::Regtest);
         assert_eq!(c.key(), pk);
         let stranger = fw.carrier_pq_key(&[9u8; 32]).unwrap();
-        let e = c
-            .reveal(
-                &stranger,
+        let (mut tx, m) = c
+            .reveal_message(
                 OutPoint {
                     txid: p.commit.compute_txid(),
                     vout: 0,
@@ -965,11 +971,24 @@ mod tests {
                 &change,
                 2,
             )
-            .unwrap_err();
+            .unwrap();
+        let e = c.sign(&stranger, &mut tx, &m, &m).unwrap_err();
         assert!(
             e.to_string()
                 .contains("not the one the commit's leaf names")
         );
+        // and the leaf's own key signs only the message on record: another
+        // message is refused before any signature exists
+        let own = fw.carrier_pq_key(&salt).unwrap();
+        let e = c.sign(&own, &mut tx, &m, &[0u8; 32]).unwrap_err();
+        assert!(e.to_string().contains("only what is on record"));
+        assert!(tx.input[0].witness.nth(0).unwrap().iter().all(|b| *b == 0));
+        c.sign(&own, &mut tx, &m, &m).unwrap();
+        assert!(sb_shrincs::verify(
+            &pk,
+            &m,
+            tx.input[0].witness.nth(0).unwrap()
+        ));
         // the reveal pays its fee at the rate and leaves a change above dust
         let change_value = p.reveal.output.last().unwrap().value.to_sat();
         let fee = commit_out.value.to_sat() - 5000 - change_value;
