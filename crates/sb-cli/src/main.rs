@@ -1453,8 +1453,19 @@ impl Ctx {
                 c.address
             )
         })?;
-        let (reveal, msg) = c.reveal(
-            &key,
+        // one publisher of this entry at a time, and the record re-read
+        // under the lock: two reveals racing on a public commit address
+        // could otherwise both find no message on record
+        let _lock = EntryLock::take(json_path)?;
+        let entry: OutboxEntry = serde_json::from_str(&std::fs::read_to_string(json_path)?)?;
+        let record = entry
+            .carrier_pq
+            .as_ref()
+            .ok_or_else(|| anyhow!("the entry {label} lost its reveal key's record"))?;
+        if let Some(r) = &record.revealed {
+            bail!("the entry's reveal {r} has been broadcast; its key signs nothing else");
+        }
+        let (mut reveal, msg) = c.reveal_message(
             coin.outpoint,
             coin.value,
             extra,
@@ -1466,14 +1477,17 @@ impl Ctx {
             && *m != hex::encode(msg)
         {
             bail!(
-                "the key has signed another message than this reveal's (the recorded commit is not the coin found at the address); it signs nothing else"
+                "the key's recorded message is another than this reveal's (the recorded commit is not the coin found at the address); it signs nothing else"
             );
         }
+        // the message goes on record before the signature exists; the signer
+        // then signs only what is on record
         let mut recorded = entry.clone();
         let mut record = record.clone();
         record.message = Some(hex::encode(msg));
         recorded.carrier_pq = Some(record.clone());
         std::fs::write(json_path, serde_json::to_string_pretty(&recorded)?)?;
+        c.sign(&key, &mut reveal, &msg, &msg)?;
         let txid = publisher.broadcast(&reveal)?;
         record.revealed = Some(txid.to_string());
         recorded.carrier_pq = Some(record);
@@ -1642,6 +1656,35 @@ pub(crate) struct OutboxEntry {
 struct ExtraOutput {
     value: u64,
     script_hex: String,
+}
+
+/// An exclusive hold on an outbox entry (`<entry>.json.lock`, created
+/// atomically), released when dropped. A reveal under the drafted rules
+/// takes it so that no second publisher signs the entry's key meanwhile.
+struct EntryLock(PathBuf);
+
+impl EntryLock {
+    fn take(entry: &Path) -> Result<Self> {
+        let path = entry.with_extension("json.lock");
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(_) => Ok(EntryLock(path)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => bail!(
+                "another publish of this entry holds {} (remove it if that run is gone)",
+                path.display()
+            ),
+            Err(e) => Err(e).with_context(|| format!("creating {}", path.display())),
+        }
+    }
+}
+
+impl Drop for EntryLock {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
 }
 
 impl OutboxEntry {

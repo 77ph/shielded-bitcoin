@@ -284,6 +284,20 @@ this reveal's, and signs once. A second coin sent to a commit address
 is therefore not spent by the wallet's stateful path; the key's
 stateless half (5 777 bytes) could move it and is not wired up.
 
+**Fail-closed signing.** The signer (`CommitmentPq::sign`) signs only a
+message equal to one the caller has written down: `--reveal` builds the
+reveal, writes its message into the record, and only then signs; a
+message that is not on record is refused before any signature exists,
+so the one-time leaf never signs off the record, and the entry is held
+by a lock file (`<entry>.json.lock`) while a reveal is being made, with
+the record re-read under it. Two premises are the deployment's, not
+the code's: the opcode is `OP_SUCCESS210` until the drafted rules are
+active, so a reveal is anyone-can-spend on a network without them (this
+carrier is for a network of the rules; `sb` has no activation gate), and
+a machine restored from a snapshot that replays both the random value
+of an externally funded entry and the wallet's change counter re-derives
+the same key, the same hazard the vault's durability note describes.
+
 **What the record costs.** An externally funded entry's key comes from
 a random value that exists in the entry's file and nowhere else: the
 file must survive until the reveal is broadcast (`sb` says so when it
