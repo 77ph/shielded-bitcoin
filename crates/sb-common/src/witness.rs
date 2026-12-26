@@ -887,7 +887,8 @@ mod tests {
             Some(root)
         );
         let pk: [u8; 48] = leaf.as_bytes()[1..49].try_into().unwrap();
-        let msg = sb_shrincs::sighash::script_path(&p.reveal, 0, &[commit_out.clone()], &root);
+        let msg =
+            sb_shrincs::sighash::script_path(&p.reveal, 0, std::slice::from_ref(commit_out), &root);
         assert!(sb_shrincs::verify(&pk, &msg, &sig));
         assert_eq!(p.record.message.as_deref(), Some(hex::encode(msg).as_str()));
         assert!(p.record.revealed.is_none());
