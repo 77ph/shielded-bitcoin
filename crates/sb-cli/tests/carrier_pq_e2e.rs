@@ -353,7 +353,10 @@ fn carrier_under_the_drafted_rules_end_to_end() {
         "--no-broadcast",
     ]);
     assert!(built.contains("witness carrier: commit output"), "{built}");
-    assert!(built.contains("derived for this entry alone"), "{built}");
+    assert!(
+        built.contains("derived for this entry alone") && built.contains("KEEP "),
+        "{built}"
+    );
     let label = outbox_label(&built);
     let commit_line = built
         .lines()
