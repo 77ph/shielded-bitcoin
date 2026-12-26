@@ -8,13 +8,20 @@
 //!     shrincs_regtest vault spend <txid:vout> <sats> <counter|stateless> <to>
 //!     shrincs_regtest htlc address <timeout-height>
 //!     shrincs_regtest htlc spend <txid:vout> <sats> <claim|refund> <counter|stateless> <to> <timeout-height>
+//!     shrincs_regtest carrier address
+//!     shrincs_regtest carrier pair <txid:vout> <sats> <envelope-hex>
+//!
+//! The third is the witness carrier under the rules (`witness::build_pair_pq`,
+//! `docs/WITNESS-CARRIER.md` §9): the coin is one at the example's funding
+//! address, the commit pays the leaf's P2MR output, the reveal spends it
+//! with the first leaf of a key derived for the pair.
 use std::str::FromStr;
 
 use anyhow::{Context, Result, anyhow, bail};
 use bitcoin::{
     Address, Amount, Network, OutPoint, ScriptBuf, TxOut, consensus::encode::serialize_hex,
 };
-use sb_common::funding::{FundingState, FundingWallet, Spendable, Spender, Utxo};
+use sb_common::funding::{Chain, Coin, FundingState, FundingWallet, Spendable, Spender, Utxo};
 use sb_common::htlc::HtlcPq;
 use sb_shrincs::{Key, Structure};
 
@@ -154,6 +161,54 @@ fn main() -> Result<()> {
                 FEE_RATE,
             )?;
             println!("{}", serialize_hex(&tx));
+        }
+        ["carrier", "address"] => {
+            let w = FundingWallet::new([1u8; 32], Network::Regtest);
+            println!(
+                "{}",
+                serde_json::json!({"address": w.key(Chain::Receive, 0)?.address.to_string()})
+            );
+        }
+        ["carrier", "pair", op, sats, envelope] => {
+            let w = FundingWallet::new([1u8; 32], Network::Regtest);
+            let coins = [Coin {
+                utxo: Utxo {
+                    outpoint: outpoint(op)?,
+                    value: sats.parse()?,
+                    confirmed: true,
+                },
+                chain: Chain::Receive,
+                index: 0,
+            }];
+            let envelope = hex::decode(envelope)?;
+            let p = sb_common::witness::build_pair_pq(
+                &w,
+                &coins,
+                FundingState::default(),
+                &envelope,
+                vec![],
+                None,
+                FEE_RATE,
+                Network::Regtest,
+            )?;
+            let (vout, out) = p
+                .commit
+                .output
+                .iter()
+                .enumerate()
+                .find(|(_, o)| sb_shrincs::script::p2mr_root(&o.script_pubkey).is_some())
+                .context("the commit output")?;
+            println!(
+                "{}",
+                serde_json::json!({
+                    "commit": serialize_hex(&p.commit),
+                    "reveal": serialize_hex(&p.reveal),
+                    "commit_address": Address::from_script(&out.script_pubkey, Network::Regtest)?.to_string(),
+                    "commit_vout": vout,
+                    "commit_value": out.value.to_sat(),
+                    "record": p.record,
+                })
+            );
         }
         _ => bail!("see the file's header for the commands"),
     }

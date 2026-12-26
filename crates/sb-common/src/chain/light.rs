@@ -124,7 +124,7 @@ impl BlockView {
                 tx: hex::encode(serialize(t)),
             })
             .collect::<Vec<_>>();
-        let witness = matches!(mode, CarrierMode::Witness) && !carriers.is_empty();
+        let witness = mode.is_witness() && !carriers.is_empty();
         if witness {
             // the coinbase is proven at position 0, for its commitment
             matches[0] = true;
@@ -204,7 +204,7 @@ impl BlockView {
             }
             txs.push((c.index, tx));
         }
-        let coinbase = if matches!(mode, CarrierMode::Witness) && !txs.is_empty() {
+        let coinbase = if mode.is_witness() && !txs.is_empty() {
             Some(self.coinbase_for_witnesses(&txs, &bad)?)
         } else {
             None

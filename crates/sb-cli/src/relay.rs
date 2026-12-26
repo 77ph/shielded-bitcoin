@@ -278,19 +278,40 @@ impl Relayer {
                 .find(|c| c.utxo.outpoint == *o)
                 .map(|c| c.utxo.value)
         };
-        if self.indexer.deployment.carrier == CarrierMode::Witness {
-            let key = self.funding.key(Chain::Receive, 0)?;
-            let p = crate::witness::build_pair(
-                &self.funding,
-                &key,
-                coins,
-                st,
-                envelope,
-                vec![],
-                memo,
-                self.fee_rate,
-                self.network,
-            )?;
+        if self.indexer.deployment.carrier.is_witness() {
+            let p = if self.indexer.deployment.carrier == CarrierMode::WitnessShrincs {
+                // the key derived for this pair (`docs/WITNESS-CARRIER.md`
+                // §9); a relayer keeps no outbox, so a refused reveal is
+                // not rebuilt here
+                let p = crate::witness::build_pair_pq(
+                    &self.funding,
+                    coins,
+                    st,
+                    envelope,
+                    vec![],
+                    memo,
+                    self.fee_rate,
+                    self.network,
+                )?;
+                crate::witness::Published {
+                    commit: p.commit,
+                    reveal: p.reveal,
+                    next: p.next,
+                }
+            } else {
+                let key = self.funding.key(Chain::Receive, 0)?;
+                crate::witness::build_pair(
+                    &self.funding,
+                    &key,
+                    coins,
+                    st,
+                    envelope,
+                    vec![],
+                    memo,
+                    self.fee_rate,
+                    self.network,
+                )?
+            };
             let commit_fee = tx_fee(&p.commit, value_of)?;
             let commit_txid = p.commit.compute_txid();
             let reveal_fee = tx_fee(&p.reveal, |o| {
