@@ -1,0 +1,545 @@
+//! The witness carrier under the drafted post-quantum rules through the
+//! `sb` binary on the fake node (`docs/WITNESS-CARRIER.md` §9,
+//! `docs/POST-QUANTUM.md` §5.1k): a profile with `--carrier
+//! witness-shrincs`, a mint and a payment as commit-and-reveal pairs whose
+//! commit is a P2MR output and whose reveal carries one 548-byte SHRINCS
+//! signature of a key derived for the pair; external funding of a commit
+//! and `publish --reveal` from the entry's record, with the refusals that
+//! keep one key to one message; a relayer publishing pairs; and the two
+//! other carriers' deployments over the same chain seeing none of it. The
+//! fake node validates no script: what a node of the rules accepts is in
+//! `experiments/shrincs-reveal/regtest_sb.py`.
+
+mod common;
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use bitcoin::ScriptBuf;
+use sb_indexer::chain::fake::{FakeHttp, Shared};
+use sb_indexer::chain::mock::MockChain;
+
+struct Cli {
+    data: PathBuf,
+    profile: PathBuf,
+    chain: String,
+}
+
+impl Cli {
+    fn run(&self, args: &[&str]) -> (bool, String) {
+        let out = Command::new(env!("CARGO_BIN_EXE_sb"))
+            .arg("--profile")
+            .arg(&self.profile)
+            .arg("--data-dir")
+            .arg(&self.data)
+            .arg("--chain")
+            .arg(&self.chain)
+            .arg("--passphrase-file")
+            .arg(self.data.join("pass"))
+            .args(args)
+            .output()
+            .unwrap();
+        (
+            out.status.success(),
+            format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            ),
+        )
+    }
+
+    fn ok(&self, args: &[&str]) -> String {
+        let (ok, text) = self.run(args);
+        assert!(ok, "`sb {}` failed:\n{text}", args.join(" "));
+        text
+    }
+
+    fn fails(&self, args: &[&str], needle: &str) {
+        let (ok, text) = self.run(args);
+        assert!(
+            !ok,
+            "`sb {}` unexpectedly succeeded:\n{text}",
+            args.join(" ")
+        );
+        assert!(
+            text.contains(needle),
+            "`sb {}` lacks {needle:?}:\n{text}",
+            args.join(" ")
+        );
+    }
+}
+
+fn field<'a>(text: &'a str, label: &str) -> &'a str {
+    text.lines()
+        .find(|l| l.starts_with(label))
+        .unwrap_or_else(|| panic!("{label} not in:\n{text}"))
+        .split_whitespace()
+        .last()
+        .unwrap()
+}
+
+fn script_of(addr: &str) -> ScriptBuf {
+    addr.parse::<bitcoin::Address<bitcoin::address::NetworkUnchecked>>()
+        .unwrap()
+        .assume_checked()
+        .script_pubkey()
+}
+
+fn balance(text: &str) -> u64 {
+    text.lines()
+        .find(|l| l.starts_with("balance"))
+        .unwrap()
+        .split_whitespace()
+        .nth(1)
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
+fn outbox_label(text: &str) -> String {
+    let path = field(text, "envelope (");
+    Path::new(path)
+        .file_stem()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string()
+}
+
+/// The pair's vB from the `commit … reveal …: N vB for the pair` line.
+fn pair_vb(text: &str) -> u64 {
+    text.lines()
+        .find(|l| l.starts_with("commit "))
+        .unwrap()
+        .split("): ")
+        .nth(1)
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
+/// The pair in the mempool: the commit (a P2MR output) and the reveal
+/// spending it with `[548-byte signature, leaf, 0xc1]`; the reveal's leaf
+/// names a 48-byte key and `OP_CHECKSHRINCS`, and its root is the commit's.
+fn check_pair(shared: &Shared) -> (bitcoin::Transaction, bitcoin::Transaction) {
+    let pool = shared.mempool.lock().unwrap();
+    assert_eq!(pool.len(), 2, "commit and reveal");
+    let commit = pool
+        .iter()
+        .find(|t| {
+            t.output
+                .iter()
+                .any(|o| sb_shrincs::script::p2mr_root(&o.script_pubkey).is_some())
+        })
+        .expect("a commit with a P2MR output")
+        .clone();
+    let reveal = pool
+        .iter()
+        .find(|t| t.compute_txid() != commit.compute_txid())
+        .unwrap()
+        .clone();
+    let commit_txid = commit.compute_txid();
+    let input = &reveal.input[0];
+    assert_eq!(input.previous_output.txid, commit_txid);
+    let out = &commit.output[input.previous_output.vout as usize];
+    let w = &input.witness;
+    assert_eq!(w.len(), 3, "[signature, leaf, control]");
+    assert_eq!(w.nth(2), Some(&[0xc1u8][..]));
+    let (sig, leaf) = sb_shrincs::script::leaf_of_witness(w).unwrap();
+    assert_eq!(sig.len(), 548);
+    let leaf_bytes = leaf.as_bytes();
+    assert_eq!(leaf_bytes[0], 0x30);
+    assert_eq!(
+        &leaf_bytes[49..52],
+        &[sb_shrincs::script::OP_CHECKSHRINCS, 0x00, 0x63]
+    );
+    assert_eq!(leaf_bytes[leaf_bytes.len() - 1], 0x68);
+    let root = sb_shrincs::script::tapleaf_hash(&leaf);
+    assert_eq!(
+        sb_shrincs::script::p2mr_root(&out.script_pubkey),
+        Some(root)
+    );
+    // the signature verifies under the leaf's key over the branch's message
+    let pk: [u8; 48] = leaf_bytes[1..49].try_into().unwrap();
+    let msg = sb_shrincs::sighash::script_path(&reveal, 0, &[out.clone()], &root);
+    assert!(sb_shrincs::verify(&pk, &msg, &sig));
+    (commit, reveal)
+}
+
+struct KillOnDrop(std::process::Child);
+impl Drop for KillOnDrop {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[test]
+fn carrier_under_the_drafted_rules_end_to_end() {
+    let tmp = common::TempDir::new("carrier-pq-e2e");
+    let dir = tmp.path().to_path_buf();
+    std::fs::write(dir.join("pass"), "pw\n").unwrap();
+    let mut chain = MockChain::new(10);
+    chain.push_block(vec![]);
+    chain.push_block(vec![]);
+    let shared = Shared::new(chain);
+    let http = FakeHttp::start(shared.clone());
+    let cli = Cli {
+        data: dir.clone(),
+        profile: dir.join("profile.json"),
+        chain: format!("esplora:{}", http.esplora_url()),
+    };
+
+    // the profile under the drafted rules' carrier, wallets, coins
+    cli.ok(&[
+        "profile-new",
+        "--name",
+        "pqc",
+        "--network",
+        "regtest",
+        "--activation",
+        "12",
+    ]);
+    let op = cli.ok(&["wallet-new", "--name", "operator"]);
+    let op_shielded = field(&op, "shielded address:").to_string();
+    let op_funding = field(&op, "funding address:").to_string();
+    let vault = hex::encode(script_of(&op_funding).as_bytes());
+    let written = cli.ok(&[
+        "profile-new",
+        "--name",
+        "pqc",
+        "--network",
+        "regtest",
+        "--activation",
+        "12",
+        "--vault-script",
+        &vault,
+        "--operator-address",
+        &op_shielded,
+        "--carrier",
+        "witness-shrincs",
+    ]);
+    assert!(
+        written.contains("\"carrier\": \"witness-shrincs\""),
+        "{written}"
+    );
+    let alice = cli.ok(&["wallet-new", "--name", "alice"]);
+    let alice_funding = field(&alice, "funding address:").to_string();
+    let bob = cli.ok(&["wallet-new", "--name", "bob"]);
+    let bob_shielded = field(&bob, "shielded address:").to_string();
+    let bob_funding = field(&bob, "funding address:").to_string();
+    shared.fund(&script_of(&alice_funding), 200_000);
+    shared.fund(&script_of(&bob_funding), 100_000);
+    shared.mine(1);
+
+    // mint: a commit to a P2MR output and a reveal with one SHRINCS
+    // signature, the vault paid by the reveal
+    let minted = cli.ok(&[
+        "mint",
+        "--name",
+        "alice",
+        "--amount",
+        "5000",
+        "--fee-rate",
+        "1",
+    ]);
+    assert!(
+        minted.contains("commit ") && minted.contains("reveal "),
+        "{minted}"
+    );
+    let mint_vb = pair_vb(&minted);
+    // §5.1d/§5.1e: the stateful reveal of a small envelope is a few hundred
+    // vB; the 89-byte mint's pair stays well under today's OP_RETURN-free
+    // bound of a kilobyte
+    assert!(mint_vb < 600, "{mint_vb} vB for the mint's pair");
+    let (commit, _) = check_pair(&shared);
+    assert!(
+        bitcoin::Address::from_script(
+            &commit
+                .output
+                .iter()
+                .find(|o| sb_shrincs::script::p2mr_root(&o.script_pubkey).is_some())
+                .unwrap()
+                .script_pubkey,
+            bitcoin::Network::Regtest
+        )
+        .unwrap()
+        .to_string()
+        .starts_with("bcrt1z")
+    );
+    shared.mine(2);
+    assert!(
+        shared
+            .utxos(&script_of(&op_funding))
+            .iter()
+            .any(|(_, v, _)| *v == 5000),
+        "vault paid"
+    );
+    for i in 3..6 {
+        shared.mine(i);
+    }
+    let synced = cli.ok(&["sync"]);
+    assert!(synced.contains("accepted: 1"), "{synced}");
+    assert_eq!(balance(&cli.ok(&["scan", "--name", "alice"])), 5000);
+
+    // a private payment: the 700-byte envelope behind the key
+    let sent = cli.ok(&[
+        "send",
+        "--name",
+        "alice",
+        "--to",
+        &bob_shielded,
+        "--amount",
+        "2000",
+        "--fee-rate",
+        "1",
+    ]);
+    let send_vb = pair_vb(&sent);
+    println!(
+        "700-byte envelope as a pair under the drafted rules: {send_vb} vB (mint {mint_vb} vB)"
+    );
+    // §5.1f's node mined the 700-byte reveal at 412 vB and the commit at
+    // 165; the fake node's pair, with a 548-byte signature and a change
+    // output, is of that order
+    assert!(send_vb < 800, "{send_vb} vB");
+    check_pair(&shared);
+    shared.mine(6);
+    cli.ok(&["sync"]);
+    assert_eq!(balance(&cli.ok(&["scan", "--name", "bob"])), 2000);
+    assert_eq!(balance(&cli.ok(&["scan", "--name", "alice"])), 3000);
+
+    // the two other carriers' deployments over the same chain see nothing
+    for (other, mode) in [("plain", "op-return"), ("wit", "witness")] {
+        let text = std::fs::read_to_string(&cli.profile).unwrap().replace(
+            "\"carrier\": \"witness-shrincs\"",
+            &format!("\"carrier\": \"{mode}\""),
+        );
+        assert!(text.contains(mode));
+        std::fs::write(dir.join(format!("{other}.json")), text).unwrap();
+        let other_dir = dir.join(other);
+        std::fs::create_dir_all(&other_dir).unwrap();
+        std::fs::copy(dir.join("pass"), other_dir.join("pass")).unwrap();
+        let o = Cli {
+            data: other_dir,
+            profile: dir.join(format!("{other}.json")),
+            chain: cli.chain.clone(),
+        };
+        let s = o.ok(&["sync"]);
+        assert!(
+            s.contains("accepted: 0") && s.contains("rejected: 0"),
+            "{mode}: {s}"
+        );
+    }
+
+    // external funding: alice writes the entry (the key derived for it, its
+    // change and fee rate recorded), bob funds the commit address, alice
+    // reveals once
+    shared.mine(7);
+    shared.mine(8);
+    cli.ok(&["sync"]);
+    let built = cli.ok(&[
+        "send",
+        "--name",
+        "alice",
+        "--to",
+        &bob_shielded,
+        "--amount",
+        "500",
+        "--no-broadcast",
+    ]);
+    assert!(built.contains("witness carrier: commit output"), "{built}");
+    assert!(built.contains("derived for this entry alone"), "{built}");
+    let label = outbox_label(&built);
+    let commit_line = built
+        .lines()
+        .find(|l| l.starts_with("witness carrier"))
+        .unwrap();
+    let value: u64 = commit_line
+        .split_whitespace()
+        .nth(4)
+        .unwrap()
+        .parse()
+        .unwrap();
+    let commit_addr = commit_line
+        .split(" to ")
+        .nth(1)
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .to_string();
+    assert!(commit_addr.starts_with("bcrt1z"), "{commit_addr}");
+    let entry_path = dir.join("outbox").join(format!("{label}.json"));
+    let entry = std::fs::read_to_string(&entry_path).unwrap();
+    assert!(
+        entry.contains("\"carrier_pq\"")
+            && entry.contains("\"fee_rate\": 2")
+            && !entry.contains("\"revealed\""),
+        "{entry}"
+    );
+    cli.fails(
+        &["publish", &label, "--name", "alice", "--reveal"],
+        "nothing at the commit address",
+    );
+    cli.ok(&[
+        "fund-send",
+        "--name",
+        "bob",
+        "--to",
+        &commit_addr,
+        "--amount",
+        &value.to_string(),
+        "--fee-rate",
+        "1",
+    ]);
+    shared.mine(13);
+    // an entry whose recorded fields were changed is refused before signing
+    let tampered = entry.replace("\"fee_rate\": 2", "\"fee_rate\": 3");
+    assert_ne!(tampered, entry);
+    std::fs::write(&entry_path, &tampered).unwrap();
+    cli.fails(
+        &["publish", &label, "--name", "alice", "--reveal"],
+        "never re-signed",
+    );
+    std::fs::write(&entry_path, &entry).unwrap();
+    // the command line's fee rate does not move the reveal: the recorded one signs
+    let revealed = cli.ok(&[
+        "publish",
+        &label,
+        "--name",
+        "alice",
+        "--reveal",
+        "--fee-rate",
+        "7",
+    ]);
+    assert!(revealed.contains("reveal "), "{revealed}");
+    assert!(revealed.contains("recorded fee rate 2"), "{revealed}");
+    {
+        let pool = shared.mempool.lock().unwrap();
+        assert_eq!(pool.len(), 1);
+        let w = &pool[0].input[0].witness;
+        assert_eq!(w.len(), 3);
+        assert_eq!(w.nth(0).unwrap().len(), 548);
+    }
+    let after = std::fs::read_to_string(&entry_path).unwrap();
+    assert!(
+        after.contains("\"revealed\"") && after.contains("\"message\""),
+        "{after}"
+    );
+    // the key signs nothing else: a second reveal of the entry is refused
+    // (a second coin at the address would be a second message)
+    cli.ok(&[
+        "fund-send",
+        "--name",
+        "bob",
+        "--to",
+        &commit_addr,
+        "--amount",
+        &value.to_string(),
+        "--fee-rate",
+        "1",
+    ]);
+    shared.mine(14);
+    cli.fails(
+        &["publish", &label, "--name", "alice", "--reveal"],
+        "has been broadcast",
+    );
+    cli.ok(&["sync"]);
+    assert_eq!(balance(&cli.ok(&["scan", "--name", "bob"])), 2500);
+    let wit_same_data = Cli {
+        data: dir.clone(),
+        profile: dir.join("wit.json"),
+        chain: cli.chain.clone(),
+    };
+    // under today's witness rule the same entry is not this wallet's to
+    // reveal: it records a reveal key of the other rule and no funding key
+    // signed for its address
+    wit_same_data.fails(
+        &["publish", &label, "--name", "alice", "--reveal"],
+        "nothing at the commit address",
+    );
+
+    // a relayer under the drafted rules publishes pairs from its own coins
+    let relay_dir = dir.join("relay");
+    std::fs::create_dir_all(relay_dir.join("wallets")).unwrap();
+    std::fs::copy(dir.join("pass"), relay_dir.join("pass")).unwrap();
+    std::fs::copy(
+        dir.join("wallets").join("operator.json"),
+        relay_dir.join("wallets").join("operator.json"),
+    )
+    .unwrap();
+    let relay_cli = Cli {
+        data: relay_dir.clone(),
+        profile: dir.join("profile.json"),
+        chain: cli.chain.clone(),
+    };
+    let op_fees = field(
+        &cli.ok(&["address", "--name", "operator", "--new"]),
+        "funding address:",
+    )
+    .to_string();
+    shared.fund(&script_of(&op_fees), 50_000);
+    shared.mine(15);
+    let server = Command::new(env!("CARGO_BIN_EXE_sb"))
+        .arg("--profile")
+        .arg(&relay_cli.profile)
+        .arg("--data-dir")
+        .arg(&relay_cli.data)
+        .arg("--chain")
+        .arg(&relay_cli.chain)
+        .arg("--passphrase-file")
+        .arg(relay_dir.join("pass"))
+        .args([
+            "relay-serve",
+            "--name",
+            "operator",
+            "--listen",
+            "127.0.0.1:0",
+            "--fee-rate",
+            "1",
+            "--max-requests",
+            "1",
+        ])
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut server = KillOnDrop(server);
+    let relay_url = {
+        use std::io::BufRead;
+        let mut line = String::new();
+        std::io::BufReader::new(server.0.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        let start = line.find("http://").unwrap();
+        line[start..].split_whitespace().next().unwrap().to_string()
+    };
+    shared.mine(17);
+    shared.mine(18);
+    cli.ok(&["sync"]);
+    let relayed = cli.ok(&[
+        "send",
+        "--name",
+        "alice",
+        "--to",
+        &bob_shielded,
+        "--amount",
+        "300",
+        "--relay",
+        &relay_url,
+    ]);
+    assert!(relayed.contains("relayed by"), "{relayed}");
+    assert!(server.0.wait().unwrap().success());
+    check_pair(&shared);
+    shared.mine(16);
+    cli.ok(&["sync"]);
+    assert_eq!(balance(&cli.ok(&["scan", "--name", "bob"])), 2800);
+    let status = cli.ok(&["status"]);
+    assert!(
+        status.contains(": backed") && !status.contains("breach"),
+        "{status}"
+    );
+}

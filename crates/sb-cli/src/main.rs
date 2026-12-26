@@ -1086,7 +1086,7 @@ impl Ctx {
     /// is the wallet (and its name) whose fee coins pay when self-funding.
     pub(crate) fn publish(
         &self,
-        payer: Option<(&mut Wallet, &str)>,
+        mut payer: Option<(&mut Wallet, &str)>,
         label: &str,
         entry: &OutboxEntry,
         fee_rate: u64,
@@ -1096,14 +1096,42 @@ impl Ctx {
         std::fs::create_dir_all(&outbox)?;
         let envelope = hex::decode(&entry.envelope)?;
         let outputs = entry.outputs()?;
-        let witness_mode = self.deployment.carrier == sb_indexer::carrier::CarrierMode::Witness;
+        let carrier = self.deployment.carrier;
+        let witness_mode = carrier.is_witness();
+        let pq = carrier == sb_indexer::carrier::CarrierMode::WitnessShrincs;
         let json_path = outbox.join(format!("{label}.json"));
-        std::fs::write(&json_path, serde_json::to_string_pretty(entry)?)?;
-        std::fs::write(outbox.join(format!("{label}.hex")), hex::encode(&envelope))?;
         let tx_path = outbox.join(format!("{label}.tx"));
         // the unfunded template: the carrier outputs, or the commit output
-        let commit = match (witness_mode, &payer) {
-            (true, Some((w, _))) => {
+        // (address and value); under the drafted rules the commit's key is
+        // derived for this entry, and what it was derived for is recorded
+        // in the entry before anything else happens
+        let mut entry = entry.clone();
+        let commit = match (witness_mode, &mut payer) {
+            (true, Some((w, name))) if pq && matches!(mode, PublishMode::Outbox) => {
+                let fw = self.funding(w)?;
+                let st = Self::funding_state(w);
+                let change = fw.key(funding::Chain::Change, st.change)?.address;
+                let nonce: [u8; 32] = rand::random();
+                let extra = entry.extra_outputs()?;
+                let memo = entry.memo_bytes()?;
+                let fields = witness::CarrierKeyFields {
+                    envelope: &envelope,
+                    extra: &extra,
+                    memo: memo.as_deref(),
+                    change: &change,
+                    fee_rate,
+                    commit_id: &nonce,
+                };
+                let salt = witness::carrier_salt(&fields);
+                let key = fw.carrier_pq_key(&salt)?;
+                let c = witness::CommitmentPq::new(&envelope, key.public(), self.btc_network());
+                let value = c.required_value(&extra, memo.as_deref(), fee_rate);
+                entry.carrier_pq = Some(witness::CarrierPqRecord::new(&fields, &salt));
+                w.funding_change = st.change + 1;
+                w.save(&self.wallet_path(name))?;
+                Some((c.address.clone(), c.script_pubkey(), value))
+            }
+            (true, Some((w, _))) if !pq => {
                 let key = self.funding(w)?.key(funding::Chain::Receive, 0)?;
                 let c = witness::Commitment::new(
                     &envelope,
@@ -1115,20 +1143,23 @@ impl Ctx {
                     entry.memo_bytes()?.as_deref(),
                     fee_rate,
                 );
-                Some((c, value))
+                Some((c.address.clone(), c.script_pubkey(), value))
             }
             _ => None,
         };
+        std::fs::write(&json_path, serde_json::to_string_pretty(&entry)?)?;
+        std::fs::write(outbox.join(format!("{label}.hex")), hex::encode(&envelope))?;
         match &commit {
-            Some((c, value)) => std::fs::write(
+            Some((_, spk, value)) => std::fs::write(
                 &tx_path,
                 funding::unfunded_hex(&[bitcoin::TxOut {
                     value: bitcoin::Amount::from_sat(*value),
-                    script_pubkey: c.script_pubkey(),
+                    script_pubkey: spk.clone(),
                 }]),
             )?,
             None => std::fs::write(&tx_path, funding::unfunded_hex(&outputs))?,
         }
+        let entry = &entry;
         println!(
             "envelope ({} bytes) written to {}",
             envelope.len(),
@@ -1139,13 +1170,23 @@ impl Ctx {
         }
         let txid = match mode {
             PublishMode::Outbox if commit.is_some() => {
-                let (c, value) = commit.as_ref().expect("checked");
+                let (address, _, value) = commit.as_ref().expect("checked");
                 println!(
                     "witness carrier: commit output {} sat to {} (template in {})",
                     value,
-                    c.address,
+                    address,
                     tx_path.display()
                 );
+                if pq {
+                    println!(
+                        "the reveal's key is derived for this entry alone (change {}, fee rate {fee_rate}): fund the address once; a second coin there is not spent by this wallet",
+                        entry
+                            .carrier_pq
+                            .as_ref()
+                            .map(|r| r.change.as_str())
+                            .unwrap_or("?")
+                    );
+                }
                 println!(
                     "fund that address with at least {value} sat from any wallet, then reveal from this one:"
                 );
@@ -1197,7 +1238,11 @@ impl Ctx {
             }
             PublishMode::SelfFund if witness_mode => {
                 let (wallet, name) = payer.ok_or_else(|| anyhow!("no wallet to pay from"))?;
-                let reveal = self.publish_witness(wallet, name, &envelope, entry, fee_rate)?;
+                let reveal = if pq {
+                    self.publish_witness_pq(wallet, name, &envelope, entry, &json_path, fee_rate)?
+                } else {
+                    self.publish_witness(wallet, name, &envelope, entry, fee_rate)?
+                };
                 Some(reveal)
             }
             PublishMode::SelfFund => {
@@ -1289,6 +1334,154 @@ impl Ctx {
         Ok(r)
     }
 
+    /// [`Self::publish_witness`] under the drafted rules
+    /// (`docs/WITNESS-CARRIER.md` §9): the commit to a P2MR output of a
+    /// key derived for this pair, the reveal signed with that key's first
+    /// leaf. What the key was derived for, and the message it signed, are
+    /// written into the outbox entry before the broadcast, so that a
+    /// reveal the network refused can be rebuilt (`--reveal`) and only
+    /// rebuilt.
+    fn publish_witness_pq(
+        &self,
+        wallet: &mut Wallet,
+        name: &str,
+        envelope: &[u8],
+        entry: &OutboxEntry,
+        json_path: &Path,
+        fee_rate: u64,
+    ) -> Result<bitcoin::Txid> {
+        let publisher = self.publisher()?;
+        let fw = self.funding(wallet)?;
+        let (coins, st) = fw.coins_except(
+            publisher.as_ref(),
+            Self::funding_state(wallet),
+            &self.vault_scripts()?,
+        )?;
+        let memo = entry.memo_bytes()?;
+        let p = witness::build_pair_pq(
+            &fw,
+            &coins,
+            st,
+            envelope,
+            entry.extra_outputs()?,
+            memo.as_deref(),
+            fee_rate,
+            self.btc_network(),
+        )?;
+        wallet.funding_receive = p.next.receive;
+        wallet.funding_change = p.next.change;
+        wallet.save(&self.wallet_path(name))?;
+        let mut recorded = entry.clone();
+        recorded.carrier_pq = Some(p.record.clone());
+        std::fs::write(json_path, serde_json::to_string_pretty(&recorded)?)?;
+        let pair = witness::Published {
+            commit: p.commit,
+            reveal: p.reveal,
+            next: p.next,
+        };
+        let (c, r) = witness::broadcast(publisher.as_ref(), &pair)?;
+        let mut record = p.record;
+        record.revealed = Some(r.to_string());
+        recorded.carrier_pq = Some(record);
+        std::fs::write(json_path, serde_json::to_string_pretty(&recorded)?)?;
+        println!(
+            "commit {c} ({} vB), reveal {r} ({} vB): {} vB for the pair",
+            pair.commit.vsize(),
+            pair.reveal.vsize(),
+            pair.commit.vsize() + pair.reveal.vsize()
+        );
+        Ok(r)
+    }
+
+    /// [`Self::reveal_funded`] under the drafted rules: the key is derived
+    /// again from the entry's record, the reveal rebuilt from the fields
+    /// the key was derived for (its change and fee rate are the record's,
+    /// not the command line's), and signed once: a record that shows a
+    /// reveal already broadcast, or a message already signed that is not
+    /// this one, refuses.
+    fn reveal_funded_pq(
+        &self,
+        wallet: &Wallet,
+        label: &str,
+        entry: &OutboxEntry,
+        json_path: &Path,
+        fee_rate: u64,
+    ) -> Result<bitcoin::Txid> {
+        let record = entry.carrier_pq.as_ref().ok_or_else(|| {
+            anyhow!(
+                "the entry {label} records no reveal key: under the drafted rules the pair is built by `sb publish` from the wallet that wrote the entry"
+            )
+        })?;
+        if let Some(r) = &record.revealed {
+            bail!(
+                "the entry's reveal {r} has been broadcast; its key signs nothing else (one key, one message). A second coin at the commit address stays; build a new pair for a new envelope"
+            );
+        }
+        if fee_rate != record.fee_rate {
+            println!(
+                "the reveal is signed at the recorded fee rate {} sat/vB, not {fee_rate}: a reveal is never re-signed at another rate",
+                record.fee_rate
+            );
+        }
+        let fee_rate = record.fee_rate;
+        let envelope = hex::decode(&entry.envelope)?;
+        let extra = entry.extra_outputs()?;
+        let memo = entry.memo_bytes()?;
+        let change = record.change(self.btc_network())?;
+        let commit_id = record.commit_id()?;
+        let fields = witness::CarrierKeyFields {
+            envelope: &envelope,
+            extra: &extra,
+            memo: memo.as_deref(),
+            change: &change,
+            fee_rate,
+            commit_id: &commit_id,
+        };
+        let salt = record.check(&fields)?;
+        let fw = self.funding(wallet)?;
+        let key = fw.carrier_pq_key(&salt)?;
+        let c = witness::CommitmentPq::new(&envelope, key.public(), self.btc_network());
+        let publisher = self.publisher()?;
+        let coins = publisher.utxos(&c.address)?;
+        let coin = coins.iter().max_by_key(|u| u.value).ok_or_else(|| {
+            anyhow!(
+                "nothing at the commit address {} yet (label {label})",
+                c.address
+            )
+        })?;
+        let (reveal, msg) = c.reveal(
+            &key,
+            coin.outpoint,
+            coin.value,
+            extra,
+            memo.as_deref(),
+            &change,
+            fee_rate,
+        )?;
+        if let Some(m) = &record.message
+            && *m != hex::encode(msg)
+        {
+            bail!(
+                "the key has signed another message than this reveal's (the recorded commit is not the coin found at the address); it signs nothing else"
+            );
+        }
+        let mut recorded = entry.clone();
+        let mut record = record.clone();
+        record.message = Some(hex::encode(msg));
+        recorded.carrier_pq = Some(record.clone());
+        std::fs::write(json_path, serde_json::to_string_pretty(&recorded)?)?;
+        let txid = publisher.broadcast(&reveal)?;
+        record.revealed = Some(txid.to_string());
+        recorded.carrier_pq = Some(record);
+        std::fs::write(json_path, serde_json::to_string_pretty(&recorded)?)?;
+        println!(
+            "reveal {txid} ({} vB) spends {}",
+            reveal.vsize(),
+            coin.outpoint
+        );
+        Ok(txid)
+    }
+
     /// Reveal an outbox entry whose commit output someone else funded.
     fn reveal_funded(
         &self,
@@ -1343,6 +1536,9 @@ impl Ctx {
 enum CarrierArg {
     OpReturn,
     Witness,
+    /// The witness carrier under the drafted post-quantum rules
+    /// (`docs/WITNESS-CARRIER.md` §9); only a node of those rules accepts it.
+    WitnessShrincs,
 }
 
 /// The anchor height a carrier's envelope names (`None` for a mint).
@@ -1424,16 +1620,21 @@ impl Drop for PayoutsLock {
 
 /// A carrier waiting in the outbox: the envelope, the optional carrier memo
 /// and the extra outputs the carrier must have (a mint's vault payment).
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct OutboxEntry {
     envelope: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     memo: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     extra: Vec<ExtraOutput>,
+    /// Under the drafted rules (`carrier: witness-shrincs`): what the
+    /// reveal's key was derived for and what it signed
+    /// (`docs/WITNESS-CARRIER.md` §9).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    carrier_pq: Option<witness::CarrierPqRecord>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 struct ExtraOutput {
     value: u64,
     script_hex: String,
@@ -1451,6 +1652,7 @@ impl OutboxEntry {
                     script_hex: hex::encode(o.script_pubkey.as_bytes()),
                 })
                 .collect(),
+            carrier_pq: None,
         }
     }
 
@@ -1661,6 +1863,7 @@ fn main() -> Result<()> {
             carrier: match carrier {
                 CarrierArg::OpReturn => sb_indexer::carrier::CarrierMode::OpReturn,
                 CarrierArg::Witness => sb_indexer::carrier::CarrierMode::Witness,
+                CarrierArg::WitnessShrincs => sb_indexer::carrier::CarrierMode::WitnessShrincs,
             },
         };
         let d = match batch_insecure {
@@ -2180,11 +2383,15 @@ fn main() -> Result<()> {
             // before anything is paid for it
             ctx.check_anchor_window(&hex::decode(&entry.envelope)?)?;
             if reveal {
-                if ctx.deployment.carrier != sb_indexer::carrier::CarrierMode::Witness {
+                if !ctx.deployment.carrier.is_witness() {
                     bail!("--reveal is for witness-carrier deployments");
                 }
                 let mut w = ctx.wallet(&name)?;
-                ctx.reveal_funded(&mut w, &name, &label, &entry, fee_rate)?;
+                if ctx.deployment.carrier == sb_indexer::carrier::CarrierMode::WitnessShrincs {
+                    ctx.reveal_funded_pq(&w, &label, &entry, &path, fee_rate)?;
+                } else {
+                    ctx.reveal_funded(&mut w, &name, &label, &entry, fee_rate)?;
+                }
                 return Ok(());
             }
             // a relayer pays: no wallet of ours is involved (a fee vault

@@ -17,7 +17,9 @@ use bitcoin::{
     XOnlyPublicKey,
 };
 
-use crate::carrier::{envelope_tapscript, memo_output};
+use serde::{Deserialize, Serialize};
+
+use crate::carrier::{envelope_tapscript, envelope_tapscript_shrincs, memo_output};
 
 use crate::funding::{Coin, DUST_LIMIT, FundingKey, FundingState, FundingWallet, Publisher};
 
@@ -221,6 +223,368 @@ pub fn build_pair(
         commit,
         reveal,
         next,
+    })
+}
+
+/// The commitment of an envelope under the drafted post-quantum rules
+/// (`docs/WITNESS-CARRIER.md` §9; `docs/POST-QUANTUM.md` §5.1e, §5.1f):
+/// the tapscript `<48-byte SHRINCS key> OP_CHECKSHRINCS OP_FALSE OP_IF …
+/// OP_ENDIF` as the single leaf of a P2MR output. There is no key path at
+/// all: the output is the leaf's root, and only the reveal spends it. The
+/// key is one of the fee wallet's [`FundingWallet::carrier_pq_key`]s,
+/// derived for this one reveal.
+pub struct CommitmentPq {
+    pub script: ScriptBuf,
+    /// The leaf's tapleaf hash, which is the P2MR output's root.
+    pub root: [u8; 32],
+    pub address: Address,
+}
+
+/// The bytes a carrier key's one signature takes: its first leaf, stateful.
+fn carrier_sig_len() -> usize {
+    sb_shrincs::stateful_signature_len(sb_shrincs::Structure::carrier(), 0)
+        .expect("counter 0 is within a carrier key")
+}
+
+impl CommitmentPq {
+    pub fn new(envelope: &[u8], key: &[u8; sb_shrincs::PUBLIC_KEY_SIZE], network: Network) -> Self {
+        let script = envelope_tapscript_shrincs(envelope, key);
+        let root = sb_shrincs::script::tapleaf_hash(&script);
+        let address = sb_shrincs::script::p2mr_address(&root, network);
+        CommitmentPq {
+            script,
+            root,
+            address,
+        }
+    }
+
+    pub fn script_pubkey(&self) -> ScriptBuf {
+        self.address.script_pubkey()
+    }
+
+    /// The key the leaf names.
+    pub fn key(&self) -> [u8; sb_shrincs::PUBLIC_KEY_SIZE] {
+        let mut k = [0u8; sb_shrincs::PUBLIC_KEY_SIZE];
+        k.copy_from_slice(&self.script.as_bytes()[1..1 + sb_shrincs::PUBLIC_KEY_SIZE]);
+        k
+    }
+
+    /// `[signature, leaf, control block]`, the control block the one byte
+    /// `0xc1` (leaf version `0xc0`, the bit the rules require set, no path).
+    fn witness(&self, sig: &[u8]) -> Witness {
+        sb_shrincs::script::witness(
+            &[],
+            sig,
+            &self.script,
+            &sb_shrincs::script::control_block(&[]),
+        )
+    }
+
+    /// The reveal with a placeholder signature, and its signature message
+    /// (BIP 341's script path with the branch's `key_version`).
+    #[allow(clippy::too_many_arguments)]
+    fn reveal_unsigned(
+        &self,
+        outpoint: OutPoint,
+        value: u64,
+        extra: Vec<TxOut>,
+        memo: Option<&[u8]>,
+        change: &Address,
+        fee_rate: u64,
+    ) -> Result<(Transaction, [u8; 32])> {
+        let extra_sum: u64 = extra.iter().map(|o| o.value.to_sat()).sum();
+        let mut outputs = extra;
+        if let Some(m) = memo {
+            outputs.push(memo_output(m));
+        }
+        outputs.push(TxOut {
+            value: Amount::ZERO,
+            script_pubkey: change.script_pubkey(),
+        });
+        let mut tx = Transaction {
+            version: Version::TWO,
+            lock_time: LockTime::ZERO,
+            input: vec![TxIn {
+                previous_output: outpoint,
+                script_sig: ScriptBuf::new(),
+                sequence: Sequence::ENABLE_RBF_NO_LOCKTIME,
+                witness: Witness::new(),
+            }],
+            output: outputs,
+        };
+        tx.input[0].witness = self.witness(&vec![0u8; carrier_sig_len()]);
+        let fee = tx.vsize() as u64 * fee_rate;
+        if value < extra_sum + fee + DUST_LIMIT {
+            bail!(
+                "commit output holds {value} sat; the reveal needs {extra_sum} for its outputs, {fee} fee and {DUST_LIMIT} change"
+            );
+        }
+        let last = tx.output.len() - 1;
+        tx.output[last].value = Amount::from_sat(value - extra_sum - fee);
+        let prevout = TxOut {
+            value: Amount::from_sat(value),
+            script_pubkey: self.script_pubkey(),
+        };
+        let msg = sb_shrincs::sighash::script_path(&tx, 0, &[prevout], &self.root);
+        Ok((tx, msg))
+    }
+
+    /// The reveal spending `outpoint` (`value` satoshis at our address),
+    /// signed with the key's first leaf, and the message it signed. The
+    /// key must be the leaf's: the carrier key derived for this pair.
+    #[allow(clippy::too_many_arguments)]
+    pub fn reveal(
+        &self,
+        key: &sb_shrincs::Key,
+        outpoint: OutPoint,
+        value: u64,
+        extra: Vec<TxOut>,
+        memo: Option<&[u8]>,
+        change: &Address,
+        fee_rate: u64,
+    ) -> Result<(Transaction, [u8; 32])> {
+        if *key.public() != self.key() {
+            bail!("the key is not the one the commit's leaf names");
+        }
+        let (mut tx, msg) = self.reveal_unsigned(outpoint, value, extra, memo, change, fee_rate)?;
+        let sig = key.sign_stateful(&msg, 0)?;
+        tx.input[0].witness = self.witness(&sig);
+        Ok((tx, msg))
+    }
+
+    /// What the commit output must hold for a reveal with these outputs at
+    /// `fee_rate` (as [`Commitment::required_value`], at this branch's
+    /// signature size).
+    pub fn required_value(&self, extra: &[TxOut], memo: Option<&[u8]>, fee_rate: u64) -> u64 {
+        let extra_sum: u64 = extra.iter().map(|o| o.value.to_sat()).sum();
+        let mut outputs = extra.to_vec();
+        if let Some(m) = memo {
+            outputs.push(memo_output(m));
+        }
+        outputs.push(TxOut {
+            value: Amount::from_sat(DUST_LIMIT),
+            script_pubkey: self.address.script_pubkey(),
+        });
+        let mut tx = Transaction {
+            version: Version::TWO,
+            lock_time: LockTime::ZERO,
+            input: vec![TxIn {
+                previous_output: OutPoint::null(),
+                script_sig: ScriptBuf::new(),
+                sequence: Sequence::ENABLE_RBF_NO_LOCKTIME,
+                witness: Witness::new(),
+            }],
+            output: outputs,
+        };
+        tx.input[0].witness = self.witness(&vec![0u8; carrier_sig_len()]);
+        extra_sum + tx.vsize() as u64 * fee_rate + DUST_LIMIT
+    }
+}
+
+/// What a carrier key is derived from (`docs/POST-QUANTUM.md` §5.1e):
+/// everything that fixes the reveal's signature message apart from the
+/// key itself. The commit's txid follows from these and the key, so the
+/// message does too, and one key can meet only one message.
+pub struct CarrierKeyFields<'a> {
+    pub envelope: &'a [u8],
+    /// The reveal's extra outputs (a mint's vault payment).
+    pub extra: &'a [TxOut],
+    pub memo: Option<&'a [u8]>,
+    /// The reveal's change address, fixed before the commit is built.
+    pub change: &'a Address,
+    /// The reveal's fee rate: a reveal is never re-signed at another one.
+    pub fee_rate: u64,
+    /// What stands for the commit: its txid as built with a zero key in
+    /// the leaf (its inputs, change and value, which the key does not
+    /// move) when the wallet funds it; a fresh random value when any
+    /// wallet may (`docs/WITNESS-CARRIER.md` §9).
+    pub commit_id: &'a [u8; 32],
+}
+
+/// The tagged hash of [`CarrierKeyFields`], the salt of
+/// [`FundingWallet::carrier_pq_key`].
+pub fn carrier_salt(f: &CarrierKeyFields) -> [u8; 32] {
+    let mut m = Vec::new();
+    let len = |m: &mut Vec<u8>, n: usize| m.extend_from_slice(&(n as u64).to_le_bytes());
+    len(&mut m, f.envelope.len());
+    m.extend_from_slice(f.envelope);
+    len(&mut m, f.extra.len());
+    for o in f.extra {
+        m.extend_from_slice(&o.value.to_sat().to_le_bytes());
+        len(&mut m, o.script_pubkey.len());
+        m.extend_from_slice(o.script_pubkey.as_bytes());
+    }
+    match f.memo {
+        Some(x) => {
+            m.push(1);
+            len(&mut m, x.len());
+            m.extend_from_slice(x);
+        }
+        None => m.push(0),
+    }
+    let spk = f.change.script_pubkey();
+    len(&mut m, spk.len());
+    m.extend_from_slice(spk.as_bytes());
+    m.extend_from_slice(&f.fee_rate.to_le_bytes());
+    m.extend_from_slice(f.commit_id);
+    sb_shrincs::script::tagged("sb/carrier/shrincs", &m)
+}
+
+/// What a wallet records beside an outbox entry published under the
+/// drafted rules, so that the reveal can be rebuilt, and only rebuilt,
+/// from the fields its key was derived for: the salt's inputs that are
+/// not the entry's own, and the message once signed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CarrierPqRecord {
+    /// Hex of [`CarrierKeyFields::commit_id`].
+    pub commit_id: String,
+    /// Hex of the salt, for the check that the fields still hash to it.
+    pub salt: String,
+    /// The reveal's change address.
+    pub change: String,
+    pub fee_rate: u64,
+    /// Hex of the message the key signed, once it has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    /// The reveal broadcast, once it has been: the key signs nothing after.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revealed: Option<String>,
+}
+
+impl CarrierPqRecord {
+    pub fn new(f: &CarrierKeyFields, salt: &[u8; 32]) -> Self {
+        CarrierPqRecord {
+            commit_id: hex::encode(f.commit_id),
+            salt: hex::encode(salt),
+            change: f.change.to_string(),
+            fee_rate: f.fee_rate,
+            message: None,
+            revealed: None,
+        }
+    }
+
+    pub fn commit_id(&self) -> Result<[u8; 32]> {
+        let v = hex::decode(&self.commit_id)?;
+        <[u8; 32]>::try_from(v.as_slice()).map_err(|_| anyhow::anyhow!("commit_id length"))
+    }
+
+    pub fn change(&self, network: Network) -> Result<Address> {
+        Ok(self
+            .change
+            .parse::<Address<bitcoin::address::NetworkUnchecked>>()?
+            .require_network(network)?)
+    }
+
+    /// Does the salt still hash from these fields? Refuses a reveal whose
+    /// fields were changed after the key was derived (another fee rate,
+    /// another change): the key would not be the leaf's, and the rule that
+    /// one key meets one message holds by construction.
+    pub fn check(&self, f: &CarrierKeyFields) -> Result<[u8; 32]> {
+        let salt = carrier_salt(f);
+        if hex::encode(salt) != self.salt {
+            bail!(
+                "the reveal's fields are not the ones its key was derived for (envelope, outputs, memo, change {}, fee rate {}); a reveal is never re-signed at other fields: build a new pair",
+                self.change,
+                self.fee_rate
+            );
+        }
+        Ok(salt)
+    }
+}
+
+/// A published pair under the drafted rules.
+pub struct PublishedPq {
+    pub commit: Transaction,
+    pub reveal: Transaction,
+    pub next: FundingState,
+    pub record: CarrierPqRecord,
+}
+
+/// [`build_pair`] under the drafted rules: the commit to the P2MR
+/// commitment of a key derived for this pair, the reveal signed with that
+/// key's first leaf. The commit is built twice over the same coins: first
+/// with a zero key in the leaf, whose txid stands for its inputs, change
+/// and value in the key's derivation; then with the derived key, which
+/// moves nothing but the output's 32-byte root. The second build is
+/// checked against the first.
+#[allow(clippy::too_many_arguments)]
+pub fn build_pair_pq(
+    fw: &FundingWallet,
+    coins: &[Coin],
+    state: FundingState,
+    envelope: &[u8],
+    extra: Vec<TxOut>,
+    memo: Option<&[u8]>,
+    fee_rate: u64,
+    network: Network,
+) -> Result<PublishedPq> {
+    let zero = CommitmentPq::new(envelope, &[0u8; sb_shrincs::PUBLIC_KEY_SIZE], network);
+    let value = zero.required_value(&extra, memo, fee_rate);
+    let output = |spk: ScriptBuf| {
+        vec![TxOut {
+            value: Amount::from_sat(value),
+            script_pubkey: spk,
+        }]
+    };
+    let (commit0, next) = fw.build_tx(coins, state, output(zero.script_pubkey()), fee_rate)?;
+    let change = fw.key(crate::funding::Chain::Change, next.change)?.address;
+    let commit_id = commit0.compute_txid().to_byte_array();
+    let fields = CarrierKeyFields {
+        envelope,
+        extra: &extra,
+        memo,
+        change: &change,
+        fee_rate,
+        commit_id: &commit_id,
+    };
+    let salt = carrier_salt(&fields);
+    let key = fw.carrier_pq_key(&salt)?;
+    let c = CommitmentPq::new(envelope, key.public(), network);
+    let (commit, next2) = fw.build_tx(coins, state, output(c.script_pubkey()), fee_rate)?;
+    let same = next2 == next
+        && commit.input.len() == commit0.input.len()
+        && commit
+            .input
+            .iter()
+            .zip(&commit0.input)
+            .all(|(a, b)| a.previous_output == b.previous_output)
+        && commit.output.len() == commit0.output.len()
+        && commit
+            .output
+            .iter()
+            .zip(&commit0.output)
+            .all(|(a, b)| a.value == b.value);
+    if !same {
+        bail!("the commit's shape changed between the key's derivation and its build");
+    }
+    let vout = commit
+        .output
+        .iter()
+        .position(|o| o.script_pubkey == c.script_pubkey())
+        .expect("the output we added") as u32;
+    let next = FundingState {
+        receive: next.receive,
+        change: next.change + 1,
+    };
+    let (reveal, msg) = c.reveal(
+        &key,
+        OutPoint {
+            txid: commit.compute_txid(),
+            vout,
+        },
+        value,
+        extra,
+        memo,
+        &change,
+        fee_rate,
+    )?;
+    let mut record = CarrierPqRecord::new(&fields, &salt);
+    record.message = Some(hex::encode(msg));
+    Ok(PublishedPq {
+        commit,
+        reveal,
+        next,
+        record,
     })
 }
 
@@ -458,6 +822,159 @@ mod tests {
             reason,
             seen: std::cell::RefCell::new(vec![]),
         }
+    }
+
+    #[test]
+    fn the_pair_under_the_drafted_rules_is_one_key_one_message() {
+        use crate::carrier::CarrierMode;
+        let fw = FundingWallet::new([3u8; 32], Network::Regtest);
+        let mut env = vec![0u8; 700];
+        env[..4].copy_from_slice(&CANDIDATE_PREFIX);
+        let coins = vec![Coin {
+            utxo: Utxo {
+                outpoint: OutPoint {
+                    txid: Txid::all_zeros(),
+                    vout: 0,
+                },
+                value: 50_000,
+                confirmed: true,
+            },
+            chain: Chain::Receive,
+            index: 0,
+        }];
+        let extra = vec![TxOut {
+            value: Amount::from_sat(5000),
+            script_pubkey: ScriptBuf::new_op_return([9u8; 4]),
+        }];
+        let memo: &[u8] = b"sbx\x01m";
+        let pair = |fee_rate: u64| {
+            build_pair_pq(
+                &fw,
+                &coins,
+                FundingState::default(),
+                &env,
+                extra.clone(),
+                Some(memo),
+                fee_rate,
+                Network::Regtest,
+            )
+            .unwrap()
+        };
+        let p = pair(2);
+        // the commit pays a P2MR output whose root is the leaf's hash; the
+        // reveal spends it with one 548-byte signature of the leaf's key
+        let commit_out = p
+            .commit
+            .output
+            .iter()
+            .find(|o| sb_shrincs::script::p2mr_root(&o.script_pubkey).is_some())
+            .unwrap();
+        let w = &p.reveal.input[0].witness;
+        assert_eq!(w.len(), 3);
+        assert_eq!(w.nth(2), Some(&[0xc1u8][..]));
+        let (sig, leaf) = sb_shrincs::script::leaf_of_witness(w).unwrap();
+        assert_eq!(sig.len(), 548);
+        let root = sb_shrincs::script::tapleaf_hash(&leaf);
+        assert_eq!(
+            sb_shrincs::script::p2mr_root(&commit_out.script_pubkey),
+            Some(root)
+        );
+        let pk: [u8; 48] = leaf.as_bytes()[1..49].try_into().unwrap();
+        let msg = sb_shrincs::sighash::script_path(&p.reveal, 0, &[commit_out.clone()], &root);
+        assert!(sb_shrincs::verify(&pk, &msg, &sig));
+        assert_eq!(p.record.message.as_deref(), Some(hex::encode(msg).as_str()));
+        assert!(p.record.revealed.is_none());
+        // the branch's rule reads the envelope back; the other two rules do not
+        assert_eq!(
+            CarrierMode::WitnessShrincs
+                .extract(&p.reveal, &CANDIDATE_PREFIX)
+                .unwrap()
+                .unwrap()
+                .envelope,
+            env
+        );
+        assert!(
+            CarrierMode::Witness
+                .extract(&p.reveal, &CANDIDATE_PREFIX)
+                .is_none()
+        );
+        assert!(
+            CarrierMode::OpReturn
+                .extract(&p.reveal, &CANDIDATE_PREFIX)
+                .is_none()
+        );
+        assert!(
+            CarrierMode::WitnessShrincs
+                .extract(&p.commit, &CANDIDATE_PREFIX)
+                .is_none()
+        );
+        // deterministic: the same fields give the same bytes, key included
+        let q = pair(2);
+        assert_eq!(q.commit, p.commit);
+        assert_eq!(q.reveal, p.reveal);
+        assert_eq!(q.record, p.record);
+        // another fee rate is another key and another commit: the first key
+        // never meets a second message
+        let r = pair(3);
+        let (_, leaf3) = sb_shrincs::script::leaf_of_witness(&r.reveal.input[0].witness).unwrap();
+        assert_ne!(&leaf3.as_bytes()[1..49], &pk[..]);
+        assert_ne!(r.commit.compute_txid(), p.commit.compute_txid());
+        // the record: its fields hash to its salt, changed ones do not, and
+        // the salt gives the wallet's key, which is the leaf's
+        let change = p.record.change(Network::Regtest).unwrap();
+        let id = p.record.commit_id().unwrap();
+        let f = CarrierKeyFields {
+            envelope: &env,
+            extra: &extra,
+            memo: Some(memo),
+            change: &change,
+            fee_rate: 2,
+            commit_id: &id,
+        };
+        let salt = p.record.check(&f).unwrap();
+        assert_eq!(hex::encode(salt), p.record.salt);
+        assert_eq!(fw.carrier_pq_key(&salt).unwrap().public(), &pk);
+        let other_fee = CarrierKeyFields { fee_rate: 3, ..f };
+        assert!(
+            p.record
+                .check(&other_fee)
+                .unwrap_err()
+                .to_string()
+                .contains("never re-signed")
+        );
+        let other_change = fw.key(Chain::Change, 7).unwrap().address;
+        let f2 = CarrierKeyFields {
+            change: &other_change,
+            ..f
+        };
+        assert!(p.record.check(&f2).is_err());
+        // a key that is not the leaf's is refused before anything is signed
+        let c = CommitmentPq::new(&env, &pk, Network::Regtest);
+        assert_eq!(c.key(), pk);
+        let stranger = fw.carrier_pq_key(&[9u8; 32]).unwrap();
+        let e = c
+            .reveal(
+                &stranger,
+                OutPoint {
+                    txid: p.commit.compute_txid(),
+                    vout: 0,
+                },
+                commit_out.value.to_sat(),
+                extra.clone(),
+                Some(memo),
+                &change,
+                2,
+            )
+            .unwrap_err();
+        assert!(
+            e.to_string()
+                .contains("not the one the commit's leaf names")
+        );
+        // the reveal pays its fee at the rate and leaves a change above dust
+        let change_value = p.reveal.output.last().unwrap().value.to_sat();
+        let fee = commit_out.value.to_sat() - 5000 - change_value;
+        assert_eq!(fee, p.reveal.vsize() as u64 * 2);
+        assert!(change_value >= DUST_LIMIT);
     }
 
     #[test]
