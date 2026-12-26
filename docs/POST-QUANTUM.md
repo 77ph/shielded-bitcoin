@@ -3687,9 +3687,12 @@ stateful signatures the chain shows under the current key (the ledger
 reads them off the witnesses), and `--succeed --recover` is phase B's
 recovery, the stateless half once. Run end to end over the mock chain
 (`crates/sb-cli/tests/vault_pq_e2e.rs`): payout, the damaged counter
-refused, the recovery to the next key, the next key's first payout. Not
-yet run against a node of the rules from `sb` itself; the witness it
-makes is the one §5.1k's node accepted, by the crate's vectors.
+refused, the recovery to the next key, the next key's first payout; the
+first run of that test on the server found the succession with nothing
+pending moving one coin where its text promised all, and the input
+planner now sweeps every coin when there is nothing to pay (v2.58). The
+product's own payout is accepted by a regtest node of the rules in "On
+the node" below.
 *And the swap's HTLC (v2.58, row 10 of §6.1):* a deployment whose swap
 section says `htlc_scheme: shrincs` makes the Bitcoin HTLC the P2MR
 output of §5.1i's two leaves, with a SHRINCS key per swap and party
@@ -4361,13 +4364,13 @@ version of the study that moves a row says so in the changelog.
 | 1 | Does the witness carrier fit Bitcoin's next output type? | yes for both families, on the drafts; **a node built from one draft mined the reveal** (regtest), and since 13 December the draft's own relay rule passes it between nodes | §5.1d, §5.1f |
 | 2 | What does a signature cost the carrier and the boundary? | computed; the reveal's SHRINCS rows measured against the reference; **the P-521 and hybrid rows measured on SHRINCSnet (a public test network running the draft)** under a draft of 22 December that fixes the encoding: the inputs within half a vbyte of the estimates, the reveals 12 vB above for the output script's size | §5.1d, §5.1e, §5.1j |
 | 3 | How does a reveal key keep its state? | it keeps none: one key, one message, by derivation; run in the experiment, not in the wallet | §5.1e |
-| 4 | How does the vault's key keep its state, one key signing every payout? | analysed and **run on a regtest node**: a key of 16 leaves signs 16 payouts (277–333 vB against 141 today) and hands the vault on through the change; the stateless half moves the coins once after a restore, and a withheld payout cannot follow; the ledger's rule for the chain of scripts **in `sb`** (v2.52: the succession mark, `sb payouts --succeed`) | §5.1d, §5.1h, §5.1k |
+| 4 | How does the vault's key keep its state, one key signing every payout? | analysed and **run on a regtest node**: a key of 16 leaves signs 16 payouts (277–333 vB against 141 today) and hands the vault on through the change; the stateless half moves the coins once after a restore, and a withheld payout cannot follow; the ledger's rule for the chain of scripts **in `sb`** (v2.52: the succession mark, `sb payouts --succeed`); **the signer itself in `sb`** (v2.57: `vault_scheme: shrincs`, leaf reservation before signing, the chain-read counter bound, succession and recovery), its payouts accepted by a regtest node of the rules (v2.58) | §5.1d, §5.1h, §5.1k |
 | 5 | Does variant B have a carrier? | **yes under P2MR with OP_CHECKSHRINCS**: a 123.5 KB batch envelope relayed and mined on regtest; no under a script limit of 10 000 bytes, where a reveal over several inputs is not designed | §5.1g, §5.1d |
 | 6 | Is there a hash-based zero-knowledge proof within the footprint gate? | not one per transfer (69 KB at best); **yes for a batch of two or more under one recursive proof**, 2.4–15 KB per transfer measured | §4.0, §4.0a |
 | 7 | What does one replay step cost in a hash-based system? | **a pool runs end to end, through blocks** (sizes read against note 000012's hash-based ledgers in §5.5): a maker writes envelopes, a node carries them under P2MR and SHRINCS, a follower with no secret builds the steps from what the blocks give back and ends in the maker's state; 4–10 s a step, a 125 KB client proof; with burns, the sums minted and burned, heights and the aggregator's fee note inside the step; the vault's rule over the log is not run | §4.0b–§4.0e |
 | 8 | Can today's notes be claimed after a change of proof system? | analysed: yes in both families, the swap's locked notes excepted | §1.2 |
 | 9 | What replaces note encryption and addresses on 255-bit curves? | analysed as sizes, and priced in the batch: 1 643 vB a transfer at 32 with ML-KEM-768, a floor of 705; **designed and run for one transfer**: a viewing key, a hiding commitment, the note through ML-KEM-768 with the value's mask tied to the commitment in the relation, a payer's disclosure; the relation runs in the batch and the cycle with no growth of a table; **the ciphertexts through blocks, a wallet finding its notes with a viewing key**: 4 615–4 705 vB a transfer at 8; addresses do not diversify | §4.1, §4.1a, §4.1b |
-| 10 | The swap's hash-locked legs and the fee vault's authorisation keys under another signature scheme | analysed: the HTLC's refund key is the reveal's case, its claim key signs one fixed spend; the authorisation is off chain and takes the stateless scheme; **the HTLC run on the regtest node**: claim 259 vB, refund 243 vB; **the authorisation's scheme is a named slot in `sb`** (v2.53: `scheme` in a draw, a reclaim and the account, the key committed through a hash, the cap 32 KiB; BIP 340 the one scheme) and the slot's message is signed with the reference's stateless half in §5.1l | §5.1h, §5.1l |
+| 10 | The swap's hash-locked legs and the fee vault's authorisation keys under another signature scheme | analysed: the HTLC's refund key is the reveal's case, its claim key signs one fixed spend; the authorisation is off chain and takes the stateless scheme; **the HTLC run on the regtest node**: claim 259 vB, refund 243 vB; **the authorisation's scheme is a named slot in `sb`** (v2.53: `scheme` in a draw, a reclaim and the account, the key committed through a hash, the cap 32 KiB; BIP 340 the one scheme) and the slot's message is signed with the reference's stateless half in §5.1l; **the HTLC keys in `sb`** (v2.58: `htlc_scheme: shrincs`, a key per swap and party, leaf reservation before signing), its claim and refund accepted by a regtest node of the rules; the authorisation slot stays BIP 340 by the owner's decision of 25 December 2026 | §5.1h, §5.1k, §5.1l |
 | 11 | The commit's key path rests on secp256k1 | noted; an output type without a key path removes it | §5.1d |
 | 13 | Who aggregates, how it is paid, and what a batch's anchor is | **a first answer runs**: the fees as one note to a key the batch's proof binds; **two aggregators on one state run** (v2.54): a batch built before another landed stands on its past anchor, both are paid; a bundle of transfers already landed is refused whole and its proving paid nothing (the relay hazard note 000012 names, §5.5); the fee note is spent as any note; a policy for who aggregates is not designed | §4.0e, §4.0n, §5.5 |
 | 14 | Is "zero knowledge only in the inner proof" sound as a composition? | written out (and set beside note 000012's logged design and re-proof barrier in §5.5): a post-processing argument that holds in an oracle model where proofs can speak about the oracle, and by the usual instantiation heuristic outside it; the transfer proof's own zero knowledge is the library's claim | §4.0f |
@@ -4480,7 +4483,10 @@ Machine's copy, arXiv directly):
   the mock chain, and the product's vault payouts and HTLC spends
   accepted by a regtest node of the drafted rules (`regtest_sb.py`),
   after that run's first finding: the witness helper's order of the
-  preimage and the signature, fixed.
+  preimage and the signature, fixed. The vault e2e's first server run
+  found the succession with nothing pending moving one coin; the input
+  planner now sweeps every coin when there is nothing to pay. Rows 4
+  and 10 of §6.1 updated.
 * **v2.57** (26 December 2026) — the vault's key signer in `sb` (row 4
   of §6.1): the boundary's `vault_scheme`, SHRINCS vault keys of the
   operator wallet, payouts that reserve a leaf before signing, the
