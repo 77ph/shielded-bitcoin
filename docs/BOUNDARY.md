@@ -149,6 +149,36 @@ one operator: a succession is the operator's own act, and the chain
 makes it visible rather than preventing a dishonest one (a successor the
 operator does not control shows as a breach at its first spend).
 
+**The vault's scheme.** By default the chain's scripts are P2WPKH
+addresses of the operator wallet's fee wallet, signed as today. A profile
+whose boundary says `"vault_scheme": "shrincs"` keys the vault instead
+with the operator wallet's SHRINCS keys under the drafted rules
+([`POST-QUANTUM.md`](POST-QUANTUM.md) §5.1h, §5.1k; `crates/sb-shrincs`):
+the `n`-th key is `sb/v1/vault/shrincs/<n>` from the wallet's seed, a
+tree of 16 leaves, and its script is the single-leaf P2MR output of
+`<48-byte key> OP_CHECKSHRINCS`, which only a node of those rules accepts
+(`sb vault-key` prints the first for `profile-new --vault-script`). A
+payout spends the current key's coins with one leaf each, **reserved in
+the wallet file before the signature is made** and never moved back, so
+that a crash between the two loses a leaf and never reuses one; `sb
+payouts --succeed` hands the vault to the next key's script, after which
+the wallet's counter starts at zero for it. Two refusals keep the state
+honest: a payment that would need more leaves than the key has left
+(`--succeed` first), and a wallet whose counter is below what the chain's
+stateful signatures under the current key imply (the ledger reads the
+leaf each spend used off its witness; the bound is one past the highest
+counter any of them can have used, and at least their number) — a
+restored or copied wallet, whose counter cannot be trusted. The wallet
+file is written to a temporary name, flushed to the device and renamed,
+the directory flushed after it, so that a reserved leaf survives any
+crash that follows its signature. Both point to `sb payouts
+--succeed --recover`: every coin moves to the next key's script through
+the key's stateless half, once, and nothing pending is paid until the
+next key does. Coins on a retired key's script (a late deposit) are spent
+through its stateless half as well, since the wallet keeps no counter
+for it. The ledger's rules above are the same whatever the scheme; the
+scheme decides only who signs and how.
+
 The rule gates the two places value moves:
 
 * `sb payouts` pays a pending burn `v` only while nothing halts — no

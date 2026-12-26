@@ -1,0 +1,356 @@
+//! The `sb` binary with a vault keyed by SHRINCS keys under the drafted
+//! rules (`docs/BOUNDARY.md` "Supply", the vault's scheme;
+//! `docs/POST-QUANTUM.md` §5.1k), over the mock chain: the operator's key
+//! is a P2MR script, a payout spends it with a stateful leaf and reserves
+//! the leaf in the wallet before signing, a succession hands the vault to
+//! the next key, and a wallet whose counter is behind what the chain shows
+//! refuses to sign until it recovers through the stateless half.
+//!
+//! The mock chain validates no script: the witness's acceptance by a node
+//! of the drafted rules is the crate `sb-shrincs`'s vectors and the regtest
+//! runs of `experiments/shrincs-reveal`.
+
+mod common;
+
+use std::path::PathBuf;
+use std::process::Command;
+
+use bitcoin::ScriptBuf;
+use sb_indexer::chain::fake::{FakeHttp, Shared};
+use sb_indexer::chain::mock::MockChain;
+
+fn owner_only(path: &std::path::Path) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+}
+
+struct Cli {
+    data: PathBuf,
+    profile: PathBuf,
+    chain: String,
+}
+
+impl Cli {
+    fn run(&self, args: &[&str]) -> (bool, String) {
+        let out = Command::new(env!("CARGO_BIN_EXE_sb"))
+            .arg("--profile")
+            .arg(&self.profile)
+            .arg("--data-dir")
+            .arg(&self.data)
+            .arg("--chain")
+            .arg(&self.chain)
+            .arg("--passphrase-file")
+            .arg(self.data.join("pass"))
+            .args(args)
+            .output()
+            .unwrap();
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        (out.status.success(), text)
+    }
+
+    fn ok(&self, args: &[&str]) -> String {
+        let (ok, text) = self.run(args);
+        assert!(ok, "`sb {}` failed:\n{text}", args.join(" "));
+        text
+    }
+
+    fn fails(&self, args: &[&str], needle: &str) {
+        let (ok, text) = self.run(args);
+        assert!(
+            !ok,
+            "`sb {}` unexpectedly succeeded:\n{text}",
+            args.join(" ")
+        );
+        assert!(
+            text.contains(needle),
+            "`sb {}` error lacks {needle:?}:\n{text}",
+            args.join(" ")
+        );
+    }
+}
+
+fn field<'a>(text: &'a str, label: &str) -> &'a str {
+    text.lines()
+        .find_map(|l| l.strip_prefix(label))
+        .unwrap_or_else(|| panic!("no {label:?} in:\n{text}"))
+        .trim()
+}
+
+fn script_of(addr: &str) -> ScriptBuf {
+    addr.parse::<bitcoin::Address<bitcoin::address::NetworkUnchecked>>()
+        .unwrap()
+        .assume_checked()
+        .script_pubkey()
+}
+
+fn script_hex(hex: &str) -> ScriptBuf {
+    ScriptBuf::from_bytes(hex::decode(hex).unwrap())
+}
+
+/// A pending withdrawal of `amount` to `to`, confirmed and settled.
+fn withdraw(cli: &Cli, shared: &Shared, salt: &mut u32, from: &str, amount: &str, to: &str) {
+    let w = cli.ok(&[
+        "withdraw",
+        "--name",
+        from,
+        "--amount",
+        amount,
+        "--to",
+        to,
+        "--fee-rate",
+        "1",
+    ]);
+    assert!(w.contains("operator pays"), "{w}");
+    *salt += 1;
+    shared.mine(*salt);
+    *salt += 1;
+    shared.mine(*salt);
+    cli.ok(&["sync"]);
+}
+
+#[test]
+fn a_shrincs_vault_pays_succeeds_and_recovers() {
+    let tmp = common::TempDir::new("vault-pq-e2e");
+    let dir = tmp.path().to_path_buf();
+    std::fs::write(dir.join("pass"), "test passphrase\n").unwrap();
+    owner_only(&dir.join("pass"));
+    let mut chain = MockChain::new(10);
+    chain.push_block(vec![]);
+    chain.push_block(vec![]);
+    let shared = Shared::new(chain);
+    let http = FakeHttp::start(shared.clone());
+    let cli = Cli {
+        data: dir.clone(),
+        profile: dir.join("profile.json"),
+        chain: format!("esplora:{}", http.esplora_url()),
+    };
+    let mut salt = 100u32;
+
+    // the operator's first vault key names the profile's vault script
+    cli.ok(&[
+        "profile-new",
+        "--name",
+        "pq",
+        "--network",
+        "regtest",
+        "--activation",
+        "12",
+    ]);
+    // plaintext, so that the test can damage its state below
+    let op = cli.ok(&["wallet-new", "--name", "operator", "--no-encrypt"]);
+    let op_shielded = field(&op, "shielded address:").to_string();
+    let key0 = cli.ok(&["vault-key", "--name", "operator"]);
+    assert!(key0.contains("vault key 0"), "{key0}");
+    let vault0 = field(&key0, "script:").to_string();
+    assert!(vault0.starts_with("5220"), "a P2MR output: {vault0}");
+    let addr0 = field(&key0, "address:").to_string();
+    assert!(addr0.starts_with("bcrt1z"), "{addr0}");
+    assert_eq!(script_of(&addr0), script_hex(&vault0));
+    cli.fails(
+        &[
+            "profile-new",
+            "--name",
+            "pq",
+            "--network",
+            "regtest",
+            "--activation",
+            "12",
+            "--vault-script",
+            &vault0,
+            "--vault-scheme",
+            "lamport",
+        ],
+        "unknown vault scheme",
+    );
+    cli.ok(&[
+        "profile-new",
+        "--name",
+        "pq",
+        "--network",
+        "regtest",
+        "--activation",
+        "12",
+        "--vault-script",
+        &vault0,
+        "--vault-scheme",
+        "shrincs",
+        "--operator-address",
+        &op_shielded,
+    ]);
+    let profile = std::fs::read_to_string(&cli.profile).unwrap();
+    assert!(
+        profile.contains("\"vault_scheme\": \"shrincs\""),
+        "{profile}"
+    );
+    let alice = cli.ok(&["wallet-new", "--name", "alice"]);
+    let alice_funding = field(&alice, "funding address:").to_string();
+    shared.mine(0); // height 12 = activation
+    cli.ok(&["sync"]);
+
+    // a mint pays the vault's P2MR script; the operator funds the vault
+    // beyond the pool for the fees
+    shared.fund(&script_of(&alice_funding), 200_000);
+    shared.mine(1);
+    let m = cli.ok(&[
+        "mint",
+        "--name",
+        "alice",
+        "--amount",
+        "20000",
+        "--fee-rate",
+        "1",
+    ]);
+    assert!(m.contains("broadcast"), "{m}");
+    shared.mine(2);
+    cli.ok(&["sync"]);
+    assert!(
+        shared
+            .utxos(&script_hex(&vault0))
+            .iter()
+            .any(|(_, v, _)| *v == 20_000),
+        "the mint pays the vault's script"
+    );
+    shared.fund(&script_hex(&vault0), 50_000);
+    shared.mine(3);
+    // anchor depth 3: the mint's note is under the anchor two blocks on
+    shared.mine(4);
+    cli.ok(&["sync"]);
+    assert!(cli.ok(&["status"]).contains(": backed"));
+
+    // a withdrawal, paid from the vault with a stateful leaf: the counter
+    // is reserved before the signature and shows in the key's state
+    withdraw(&cli, &shared, &mut salt, "alice", "3000", &alice_funding);
+    let listed = cli.ok(&["payouts", "--name", "operator", "--no-broadcast"]);
+    assert!(listed.contains("1 pending"), "{listed}");
+    let paid = cli.ok(&["payouts", "--name", "operator", "--fee-rate", "1"]);
+    assert!(paid.contains("paid in"), "{paid}");
+    let state = cli.ok(&["vault-key", "--name", "operator"]);
+    assert!(
+        state.contains("key 0 is current, 1 of its leaves reserved"),
+        "{state}"
+    );
+    salt += 1;
+    shared.mine(salt);
+    cli.ok(&["sync"]);
+    assert!(
+        shared
+            .utxos(&script_of(&alice_funding))
+            .iter()
+            .any(|(_, v, _)| *v == 3_000),
+        "the payout reached its address"
+    );
+    let status = cli.ok(&["status"]);
+    assert!(status.contains(": backed"), "{status}");
+
+    // the chain shows one stateful signature under key 0; a wallet whose
+    // counter is behind that refuses to sign (§5.1k phase B) and recovers
+    // through the stateless half to key 1
+    let wallet_path = dir.join("wallets").join("operator.json");
+    let mut w: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&wallet_path).unwrap()).unwrap();
+    assert_eq!(w["vault_pq"]["counter"], 1);
+    w["vault_pq"]["counter"] = serde_json::json!(0);
+    std::fs::write(&wallet_path, serde_json::to_string_pretty(&w).unwrap()).unwrap();
+    withdraw(&cli, &shared, &mut salt, "alice", "2000", &alice_funding);
+    cli.fails(
+        &["payouts", "--name", "operator", "--fee-rate", "1"],
+        "the state is behind the chain",
+    );
+    cli.fails(&["payouts", "--name", "operator", "--recover"], "--succeed");
+    let planned = cli.ok(&[
+        "payouts",
+        "--name",
+        "operator",
+        "--no-broadcast",
+        "--succeed",
+        "--recover",
+    ]);
+    assert!(
+        planned.contains("succession: the vault's next script is script:5220")
+            && planned.contains("SHRINCS vault key 1")
+            && planned.contains("recovery"),
+        "{planned}"
+    );
+    let key1 = cli.ok(&["vault-key", "--name", "operator", "--index", "1"]);
+    let vault1 = field(&key1, "script:").to_string();
+    let handed = cli.ok(&[
+        "payouts",
+        "--name",
+        "operator",
+        "--fee-rate",
+        "1",
+        "--succeed",
+        "--recover",
+    ]);
+    assert!(handed.contains("handed on in"), "{handed}");
+    salt += 1;
+    shared.mine(salt);
+    cli.ok(&["sync"]);
+    let status = cli.ok(&["status"]);
+    assert!(status.contains("vault scripts: 2 in the chain"), "{status}");
+    assert!(status.contains(": backed"), "{status}");
+    assert!(shared.utxos(&script_hex(&vault0)).is_empty());
+    assert!(!shared.utxos(&script_hex(&vault1)).is_empty());
+    let state = cli.ok(&["vault-key", "--name", "operator"]);
+    assert!(
+        state.contains("key 1 is current, 0 of its leaves reserved"),
+        "{state}"
+    );
+    // the retired key cannot be driven back into its leaves: a wallet
+    // whose state still names key 0 is refused, whatever its counter
+    let mut w: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&wallet_path).unwrap()).unwrap();
+    assert_eq!(w["vault_pq"]["key_index"], 1);
+    w["vault_pq"] = serde_json::json!({ "key_index": 0, "counter": 0 });
+    std::fs::write(&wallet_path, serde_json::to_string_pretty(&w).unwrap()).unwrap();
+    cli.fails(
+        &["payouts", "--name", "operator", "--fee-rate", "1"],
+        "the counter cannot be trusted",
+    );
+    w["vault_pq"] = serde_json::json!({ "key_index": 1, "counter": 0 });
+    std::fs::write(&wallet_path, serde_json::to_string_pretty(&w).unwrap()).unwrap();
+
+    // the pending withdrawal waited for the next key, which pays it with
+    // its first leaf; a mint now pays the chain's current script
+    let paid = cli.ok(&["payouts", "--name", "operator", "--fee-rate", "1"]);
+    assert!(paid.contains("paid in"), "{paid}");
+    salt += 1;
+    shared.mine(salt);
+    cli.ok(&["sync"]);
+    assert!(
+        shared
+            .utxos(&script_of(&alice_funding))
+            .iter()
+            .any(|(_, v, _)| *v == 2_000)
+    );
+    let state = cli.ok(&["vault-key", "--name", "operator"]);
+    assert!(
+        state.contains("key 1 is current, 1 of its leaves reserved"),
+        "{state}"
+    );
+    let m = cli.ok(&[
+        "mint",
+        "--name",
+        "alice",
+        "--amount",
+        "1000",
+        "--fee-rate",
+        "1",
+    ]);
+    assert!(m.contains("broadcast"), "{m}");
+    salt += 1;
+    shared.mine(salt);
+    assert!(
+        shared
+            .utxos(&script_hex(&vault1))
+            .iter()
+            .any(|(_, v, _)| *v == 1_000),
+        "the deposit pays the chain's current script"
+    );
+    cli.ok(&["sync"]);
+    assert!(cli.ok(&["status"]).contains(": backed"));
+}

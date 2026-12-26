@@ -56,6 +56,7 @@ static FIXTURE: LazyLock<Fixture> = LazyLock::new(|| {
         boundary: Some(DevBoundary {
             vault_script_hex: hex::encode(vault.as_bytes()),
             operator_address: None,
+            vault_scheme: None,
         }),
         swap: None,
         carrier: Default::default(),

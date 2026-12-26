@@ -85,6 +85,25 @@ pub struct VaultOutput {
     /// The height of the transaction that spent it, once one did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spent_at: Option<u32>,
+    /// The script of the chain it is on; empty in a ledger from before the
+    /// field (then no leaf use is counted for it either).
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        with = "hexbytes::bytes"
+    )]
+    pub script: Vec<u8>,
+}
+
+/// One stateful SHRINCS signature a vault spend showed: the input's script
+/// and the depth of the leaf it used (`sb_shrincs::leaf_depth`). What a
+/// restored signer counts to bound its counter from below
+/// (`docs/POST-QUANTUM.md` §5.1k, phase B).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LeafUse {
+    #[serde(with = "hexbytes::bytes")]
+    pub script: Vec<u8>,
+    pub depth: u8,
 }
 
 /// A burn an output of a vault spend paid exactly.
@@ -118,6 +137,10 @@ pub struct VaultSpend {
         with = "hexbytes::opt_bytes"
     )]
     pub next_script: Option<Vec<u8>>,
+    /// The stateful SHRINCS signatures among its inputs, for a vault under
+    /// the drafted rules; empty for today's vault.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub leaf_uses: Vec<LeafUse>,
 }
 
 impl VaultSpend {
@@ -210,6 +233,40 @@ impl VaultLedger {
     /// show here as a spend.
     pub fn holds(&self, op: &OutPoint) -> bool {
         self.unspent_index(op).is_some()
+    }
+
+    /// How many stateful SHRINCS signatures the chain shows under `script`
+    /// (a vault under the drafted rules): a lower bound on the counter of
+    /// the key behind it, which a signer that has lost its state reads
+    /// before deciding to recover (`docs/POST-QUANTUM.md` §5.1k, phase B).
+    /// A light replay (`partial`) misses spends and so undercounts; the
+    /// bound stays a bound.
+    pub fn stateful_uses(&self, script: &Script) -> u64 {
+        self.leaf_uses_of(script).count() as u64
+    }
+
+    fn leaf_uses_of<'a>(&'a self, script: &'a Script) -> impl Iterator<Item = &'a LeafUse> + 'a {
+        self.spends
+            .iter()
+            .flat_map(|s| s.leaf_uses.iter())
+            .filter(move |u| u.script.as_slice() == script.as_bytes())
+    }
+
+    /// The least counter a wallet may sign with next under `script`, from
+    /// the chain alone: one past the highest counter any stateful
+    /// signature there can have used (a leaf's depth names its counter, the
+    /// deepest leaf one of two: the higher is taken), and at least the
+    /// number of such signatures. A wallet whose counter is below this
+    /// has a history the chain contradicts — a restored copy — and must
+    /// not sign statefully under the key again.
+    pub fn stateful_bound(&self, script: &Script, structure: sb_shrincs::Structure) -> u64 {
+        let by_depth = self
+            .leaf_uses_of(script)
+            .filter_map(|u| sb_shrincs::counters_of_depth(structure, u.depth))
+            .map(|(_, hi)| hi + 1)
+            .max()
+            .unwrap_or(0);
+        by_depth.max(self.stateful_uses(script))
     }
 
     fn unspent_index(&self, op: &OutPoint) -> Option<usize> {
@@ -314,11 +371,24 @@ impl VaultLedger {
         }
         let txid = tx.compute_txid().to_byte_array();
         let mut taken = 0u64;
+        let mut leaf_uses = Vec::new();
         if spends {
             for i in &tx.input {
                 if let Some(k) = self.unspent_index(&i.previous_output) {
                     self.outputs[k].spent_at = Some(height);
                     taken = taken.saturating_add(self.outputs[k].value);
+                    // a vault under the drafted rules: the leaf each
+                    // stateful signature used, for the signer's counter bound
+                    let script = &self.outputs[k].script;
+                    if sb_shrincs::script::p2mr_root(Script::from_bytes(script)).is_some()
+                        && let Some((sig, _)) = sb_shrincs::script::leaf_of_witness(&i.witness)
+                        && let Some(depth) = sb_shrincs::leaf_depth(&sig)
+                    {
+                        leaf_uses.push(LeafUse {
+                            script: script.clone(),
+                            depth,
+                        });
+                    }
                 }
             }
         }
@@ -334,6 +404,7 @@ impl VaultLedger {
                     vout: vout as u32,
                     value,
                     spent_at: None,
+                    script: o.script_pubkey.to_bytes(),
                 });
                 if spends {
                     returned = returned.saturating_add(value);
@@ -370,6 +441,7 @@ impl VaultLedger {
                 released,
                 unaccounted,
                 next_script: next.map(|n| n.to_bytes()),
+                leaf_uses,
             });
         }
     }
@@ -391,6 +463,7 @@ impl VaultLedger {
             released: Vec::new(),
             unaccounted: 0,
             next_script: Some(next.to_bytes()),
+            leaf_uses: Vec::new(),
         });
     }
 
@@ -771,5 +844,87 @@ mod tests {
                 .next_script,
             None
         );
+    }
+
+    #[test]
+    fn a_vault_under_the_drafted_rules_shows_its_leaf_uses() {
+        // outputs keep their script; a spend whose witness has the branch's
+        // shape records the leaf each stateful signature used, under the
+        // script it spent, and the stateless half records nothing
+        let key = sb_shrincs::Key::derive(
+            &[5u8; 32],
+            "sb/v1/vault/shrincs/0",
+            sb_shrincs::Structure::vault(),
+        )
+        .unwrap();
+        let v = sb_shrincs::script::single_leaf_output(key.public());
+        let leaf = sb_shrincs::script::leaf(key.public());
+        let mut l = VaultLedger::default();
+        let f = pay(
+            vec![
+                (v.clone(), 10_000),
+                (v.clone(), 20_000),
+                (v.clone(), 30_000),
+            ],
+            vec![(Txid::all_zeros(), 0)],
+        );
+        l.scan_tx(1, &f, &v, vec![]);
+        assert!(l.outputs.iter().all(|o| o.script == v.to_bytes()));
+        assert_eq!(l.stateful_uses(&v), 0);
+        let f_txid = f.compute_txid();
+        let mut spend = pay(
+            vec![(v.clone(), 59_000)],
+            vec![(f_txid, 0), (f_txid, 1), (f_txid, 2)],
+        );
+        let control = sb_shrincs::script::control_block(&[]);
+        for (i, counter) in [(0usize, Some(0u64)), (1, Some(7)), (2, None)] {
+            let sig = match counter {
+                Some(c) => key.sign_stateful(b"m", c).unwrap(),
+                None => key.sign_stateless(b"m", None).unwrap(),
+            };
+            spend.input[i].witness = sb_shrincs::script::witness(&[], &sig, &leaf, &control);
+        }
+        l.scan_tx(2, &spend, &v, vec![]);
+        assert_eq!(
+            l.spends[0].leaf_uses,
+            vec![
+                LeafUse {
+                    script: v.to_bytes(),
+                    depth: 1
+                },
+                LeafUse {
+                    script: v.to_bytes(),
+                    depth: 8
+                }
+            ]
+        );
+        assert_eq!(l.stateful_uses(&v), 2);
+        // the bound is one past the highest counter used (leaf depth 8 is
+        // counter 7), not the count of uses: a skipped leaf still counts
+        let shape = sb_shrincs::Structure::vault();
+        assert_eq!(l.stateful_bound(&v, shape), 8);
+        let other = ScriptBuf::from_bytes(vec![0x51]);
+        assert_eq!(l.stateful_uses(&other), 0);
+        assert_eq!(l.stateful_bound(&other, shape), 0);
+        // the deepest leaf is one of two counters: the higher is assumed,
+        // which leaves the key exhausted
+        let mut spend2 = pay(vec![(v.clone(), 58_000)], vec![(spend.compute_txid(), 0)]);
+        spend2.input[0].witness = sb_shrincs::script::witness(
+            &[],
+            &key.sign_stateful(b"m", 15).unwrap(),
+            &leaf,
+            &control,
+        );
+        l.scan_tx(3, &spend2, &v, vec![]);
+        assert_eq!(l.stateful_bound(&v, shape), 16);
+        // today's vault: a P2WPKH script, no leaf use whatever the witness
+        let w = vault();
+        let mut t = VaultLedger::default();
+        let f = pay(vec![(w.clone(), 1_000)], vec![(Txid::all_zeros(), 0)]);
+        t.scan_tx(1, &f, &w, vec![]);
+        let mut s = pay(vec![(w.clone(), 900)], vec![(f.compute_txid(), 0)]);
+        s.input[0].witness = sb_shrincs::script::witness(&[], &[9u8; 548], &leaf, &control);
+        t.scan_tx(2, &s, &w, vec![]);
+        assert!(t.spends[0].leaf_uses.is_empty());
     }
 }

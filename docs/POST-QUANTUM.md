@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.56)
+# The post-quantum thread: a study before any code (draft v2.57)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -3666,7 +3666,30 @@ allowed depths stop there), checked byte for byte against the
 reference at `f1af5a7` for the three shapes `sb` will use; around it
 the signer with the refusal above, the leaf, the P2MR output, the
 branch's sighash (key version 3) and the witness, all against
-vectors from `reveal_check.py`. No wallet uses it yet.
+vectors from `reveal_check.py`. *Derivation (v2.57, from the auditor's reading of the signing-device
+pitfalls):* a wallet key's 48-byte seed is HKDF over the name *and* the
+tree's shape, so that one name under two prunings is two keys with no
+one-time key in common; the library's leaf keys depend on the seed and
+the leaf's place alone, so the binding has to be ours. The device model
+is **one wallet**: the operator wallet computes the whole key (no half
+of a root supplied from outside) and both halves sign deterministically
+(no randomizer to leak the seed). A split signing device or a hardware
+wallet is outside this model, and taking one on re-opens the device
+review the notes lay out — signing on two independent devices and
+comparing, and retiring a device after a few refusals, since refusals
+leak too. The disposition is conditional on the model, not a waiver.
+*And in the wallet (v2.57):* a profile
+whose boundary says `vault_scheme: shrincs` keys the vault with the
+operator wallet's SHRINCS keys (`sb vault-key`, `BOUNDARY.md` "The
+vault's scheme"); `sb payouts` reserves each leaf in the wallet file
+before it signs, refuses past the tree and refuses a counter below the
+stateful signatures the chain shows under the current key (the ledger
+reads them off the witnesses), and `--succeed --recover` is phase B's
+recovery, the stateless half once. Run end to end over the mock chain
+(`crates/sb-cli/tests/vault_pq_e2e.rs`): payout, the damaged counter
+refused, the recovery to the next key, the next key's first payout. Not
+yet run against a node of the rules from `sb` itself; the witness it
+makes is the one §5.1k's node accepted, by the crate's vectors.
 
 **The counter's loss (phase B).** K2 made six payouts from S2 and
 signed a seventh at counter 6 that was withheld, as a payment made
@@ -4417,6 +4440,12 @@ Machine's copy, arXiv directly):
 
 ## 8. Changelog
 
+* **v2.57** (26 December 2026) — the vault's key signer in `sb` (row 4
+  of §6.1): the boundary's `vault_scheme`, SHRINCS vault keys of the
+  operator wallet, payouts that reserve a leaf before signing, the
+  chain-read counter bound, the succession to the next key and the
+  recovery through the stateless half; the vault ledger records the leaf
+  each spend used. End to end over the mock chain.
 * **v2.56** (25 December 2026) — `crates/sb-shrincs`: SHRINCS in `sb`'s
   workspace on the published crate, pinned, with the signer's counter
   contract of §5.1k (an error at the tree's end, the stateless half on

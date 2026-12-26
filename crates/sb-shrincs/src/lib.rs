@@ -70,6 +70,8 @@ pub enum Error {
     Exhausted { counter: u64, leaves: u64 },
     #[error("the library answered counter {0} with a stateless signature; refused")]
     NotStateful(u64),
+    #[error("the library answered a stateless request with a stateful signature; refused")]
+    NotStateless,
     #[error("shrincs: {0}")]
     Lib(#[from] shrincs::Error),
 }
@@ -137,17 +139,38 @@ impl Key {
     }
 
     /// A key derived from a wallet's 32-byte seed: HKDF-SHA256 with `info`
-    /// expanded to the 48-byte seed. The wallets name their keys
-    /// `sb/v1/vault/shrincs/<n>` (the vault's `n`-th key) and
-    /// `sb/v1/htlc/shrincs/<hash>/<role>` (a swap's).
+    /// and the tree's description expanded to the 48-byte seed. The wallets
+    /// name their keys `sb/v1/vault/shrincs/<n>` (the vault's `n`-th key)
+    /// and `sb/v1/htlc/shrincs/<hash>/<role>` (a swap's).
+    ///
+    /// The structure is part of the derivation, not a convention beside
+    /// it: the library's one-time keys depend on the 48-byte seed and the
+    /// leaf's place alone, so two wallets that derived one seed under two
+    /// prunings would hold the same one-time keys under different roots
+    /// and could sign two values with one of them (a forgery at about
+    /// 2^29 hashes instead of 2^127). Here a different depth is a
+    /// different seed.
     pub fn derive(seed: &[u8; 32], info: &str, structure: Structure) -> Result<Self, Error> {
         let mut raw = [0u8; SEED_SIZE];
         Hkdf::<Sha256>::new(None, seed)
-            .expand(info.as_bytes(), &mut raw)
+            .expand(&Self::derivation_info(info, structure), &mut raw)
             .expect("48 bytes is within HKDF's bound");
         let key = Self::from_seed(&raw, structure);
         raw.zeroize();
         key
+    }
+
+    /// HKDF's info: `info` ‖ 0x00 ‖ the library's two-byte description of
+    /// the tree (its kind and depth, as the secret key carries it).
+    pub fn derivation_info(info: &str, structure: Structure) -> Vec<u8> {
+        let mut v = Vec::with_capacity(info.len() + 3);
+        v.extend_from_slice(info.as_bytes());
+        v.push(0);
+        // the library's own two-byte description of the tree ([shape,
+        // depth]; 0 is unbalanced), so that the binding follows it if a
+        // shape is ever added here
+        v.extend_from_slice(&structure.inner().to_bytes());
+        v
     }
 
     /// The 48-byte public key that goes in the leaf.
@@ -181,7 +204,11 @@ impl Key {
     /// reference's `opt_rand=None`).
     pub fn sign_stateless(&self, msg: &[u8], rand: Option<&[u8; 16]>) -> Result<Vec<u8>, Error> {
         let sig = shrincs::sign(msg, CTX, &self.secret, None, rand)?;
-        debug_assert!(sig.is_stateless());
+        if !sig.is_stateless() {
+            // a stateful signature here would be a leaf spent outside the
+            // counter's bookkeeping: refused, release build included
+            return Err(Error::NotStateless);
+        }
         Ok(sig.as_bytes().to_vec())
     }
 }
@@ -189,6 +216,27 @@ impl Key {
 /// Does `sig` sign `msg` under `pk` and [`CTX`]? Either half.
 pub fn verify(pk: &[u8; PUBLIC_KEY_SIZE], msg: &[u8], sig: &[u8]) -> bool {
     shrincs::verify(msg, sig, CTX, pk)
+}
+
+/// The byte length of the stateful signature `counter` makes under
+/// `structure` (the leaf's depth decides it: 531 bytes, the index's width
+/// and 16 bytes a level), or `None` past the last leaf.
+pub fn stateful_signature_len(structure: Structure, counter: u64) -> Option<usize> {
+    if counter >= structure.leaves() {
+        return None;
+    }
+    let depth = usize::from(structure.depth()).min(counter as usize + 1);
+    Some(531 + depth.div_ceil(8) + 16 * depth)
+}
+
+/// The virtual size a script-path input with a signature of `sig_len`
+/// bytes adds to a transaction under the branch: the input's 41 bytes and
+/// the witness (`[sig, 50-byte leaf, 1-byte control]` with its lengths) at
+/// a quarter. §5.1k measured 277 vB for a one-input, two-output payout at
+/// 548 bytes; this gives 193 for the input, and 11 + 31 + 43 for the rest.
+pub fn input_vbytes(sig_len: usize) -> u64 {
+    let witness = 1 + 3 + sig_len + 1 + 50 + 1 + 1;
+    41 + (witness as u64).div_ceil(4)
 }
 
 /// The depth of the leaf a stateful signature used, read from its first
@@ -273,6 +321,48 @@ mod tests {
         let again = Key::derive(&[7u8; 32], "sb/v1/vault/shrincs/0", Structure::vault()).unwrap();
         assert_eq!(a.public(), again.public());
         assert_eq!(a.secret, again.secret);
+        // the tree's shape is in the seed: one name under two depths is two
+        // keys with no one-time key in common (the first leaf's signature
+        // of a message differs beyond its index and path), and the info
+        // string cannot imitate the shape's bytes
+        let deep = Key::derive(&[7u8; 32], "sb/v1/vault/shrincs/0", Structure::htlc()).unwrap();
+        assert_ne!(a.public(), deep.public());
+        assert_ne!(a.secret[..48], deep.secret[..48]);
+        let spoof = Key::derive(
+            &[7u8; 32],
+            "sb/v1/vault/shrincs/0\u{0}\u{0}\u{1}",
+            Structure::vault(),
+        )
+        .unwrap();
+        assert_ne!(spoof.public(), deep.public());
+        assert_eq!(
+            Key::derivation_info("x", Structure::vault()),
+            [b'x', 0, 0, 15]
+        );
+    }
+
+    #[test]
+    fn sizes_follow_the_counter_as_measured() {
+        let s = Structure::vault();
+        // §5.1k's table: 548, 660 at counter 7, 677 at 8, 773 at 14 and 15
+        assert_eq!(stateful_signature_len(s, 0), Some(548));
+        assert_eq!(stateful_signature_len(s, 7), Some(660));
+        assert_eq!(stateful_signature_len(s, 8), Some(677));
+        assert_eq!(stateful_signature_len(s, 14), Some(773));
+        assert_eq!(stateful_signature_len(s, 15), Some(773));
+        assert_eq!(stateful_signature_len(s, 16), None);
+        let k = key();
+        for c in [0u64, 7, 8, 15] {
+            assert_eq!(
+                k.sign_stateful(b"m", c).unwrap().len(),
+                stateful_signature_len(s, c).unwrap()
+            );
+        }
+        assert_eq!(input_vbytes(548), 193);
+        assert_eq!(
+            input_vbytes(STATELESS_SIGNATURE_SIZE),
+            41 + 5834_u64.div_ceil(4)
+        );
     }
 
     #[test]

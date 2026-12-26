@@ -11,6 +11,7 @@ sb-primitives.workspace = true
 sb-core.workspace = true
 sb-circuit.workspace = true
 sb-common.workspace = true
+sb-shrincs.workspace = true
 ark-bls12-381.workspace = true
 ark-groth16.workspace = true
 rand.workspace = true

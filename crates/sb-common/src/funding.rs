@@ -95,6 +95,104 @@ pub struct Coin {
     pub index: u32,
 }
 
+/// How a coin is spent.
+pub enum Spender<'a> {
+    /// A key of the fee wallet (P2WPKH, ECDSA).
+    Funding { chain: Chain, index: u32 },
+    /// A leaf of a SHRINCS key under the drafted rules: the coin is on the
+    /// key's single-leaf P2MR output (`sb_shrincs::script::single_leaf_output`);
+    /// `counter` is the leaf reserved for it, or `None` for the stateless
+    /// half (the recovery path, `docs/POST-QUANTUM.md` §5.1k).
+    Shrincs {
+        key: &'a sb_shrincs::Key,
+        counter: Option<u64>,
+    },
+}
+
+impl Spender<'_> {
+    /// The input's share of the transaction's virtual size.
+    fn vbytes(&self) -> u64 {
+        match self {
+            Spender::Funding { .. } => 68,
+            Spender::Shrincs { key, counter } => sb_shrincs::input_vbytes(match counter {
+                Some(c) => sb_shrincs::stateful_signature_len(key.structure(), *c)
+                    .unwrap_or(sb_shrincs::STATELESS_SIGNATURE_SIZE),
+                None => sb_shrincs::STATELESS_SIGNATURE_SIZE,
+            }),
+        }
+    }
+}
+
+/// A coin and its spender, for [`FundingWallet::build_tx_spending`].
+pub struct Spendable<'a> {
+    pub utxo: Utxo,
+    pub spender: Spender<'a>,
+}
+
+/// The inputs a payment takes from a coin list, and what they add up to.
+pub struct Plan {
+    /// Indices into the coin list, in the order chosen.
+    pub inputs: Vec<usize>,
+    pub total: u64,
+    /// The fee at the planned size: inputs at their own sizes, the
+    /// outputs, a change output and the overhead.
+    pub fee: u64,
+}
+
+/// Choose the inputs that pay `outputs` at `fee_rate`: confirmed first,
+/// then largest first (the fewest inputs, so the fewest addresses tied
+/// together by one transaction), until the coins cover the outputs, the
+/// fee and a dust-sized change; every coin if they never do (the caller
+/// tells) and every coin when there is nothing to pay (a sweep). Public so that a signer with leaves to reserve can plan before
+/// it reserves exactly the leaves the payment will use.
+pub fn plan_inputs(coins: &[Spendable], outputs: &[TxOut], fee_rate: u64) -> Result<Plan> {
+    let target: u64 = outputs
+        .iter()
+        .try_fold(0u64, |a, o| a.checked_add(o.value.to_sat()))
+        .context("the outputs' values overflow")?;
+    // nothing to pay (no outputs, or a zero-value mark alone) is a sweep:
+    // every coin goes to the change, as a vault's succession moves all of
+    // it to the next script
+    let sweep = target == 0;
+    let out_bytes: u64 = outputs
+        .iter()
+        .map(|o| 9 + o.script_pubkey.len() as u64)
+        .sum();
+    let mut order: Vec<usize> = (0..coins.len()).collect();
+    order.sort_by(|&a, &b| {
+        let (a, b) = (&coins[a].utxo, &coins[b].utxo);
+        b.confirmed.cmp(&a.confirmed).then(b.value.cmp(&a.value))
+    });
+    let mut plan = Plan {
+        inputs: Vec::new(),
+        total: 0,
+        fee: 0,
+    };
+    let mut in_bytes = 0u64;
+    for i in order {
+        let c = &coins[i];
+        plan.inputs.push(i);
+        // the values come from a server: no sum of them is trusted to fit
+        plan.total = plan
+            .total
+            .checked_add(c.utxo.value)
+            .context("the coins' values overflow")?;
+        // P2WPKH input ≈ 68 vB, a SHRINCS input its signature's size
+        // (sb_shrincs::input_vbytes), change output 31 vB, overhead ≈ 11 vB
+        in_bytes += c.spender.vbytes();
+        let vbytes = 11 + in_bytes + out_bytes + 31;
+        plan.fee = vbytes.checked_mul(fee_rate).context("the fee overflows")?;
+        let need = target
+            .checked_add(plan.fee)
+            .and_then(|v| v.checked_add(DUST_LIMIT))
+            .context("the amount overflows")?;
+        if !sweep && plan.total >= need {
+            break;
+        }
+    }
+    Ok(plan)
+}
+
 /// The fee wallet: every key of both chains, derived on demand; the seed
 /// is erased when the wallet is dropped.
 #[derive(Zeroize, ZeroizeOnDrop)]
@@ -236,43 +334,39 @@ impl FundingWallet {
         fee_rate: u64,
         change: ScriptBuf,
     ) -> Result<(Transaction, bool)> {
+        let spendable: Vec<Spendable> = coins
+            .iter()
+            .map(|c| Spendable {
+                utxo: c.utxo.clone(),
+                spender: Spender::Funding {
+                    chain: c.chain,
+                    index: c.index,
+                },
+            })
+            .collect();
+        self.build_tx_spending(&spendable, st, outputs, fee_rate, change)
+    }
+
+    /// [`Self::build_tx_to`] over coins each with its own way of being
+    /// spent: a funding key, or a SHRINCS leaf of the vault's key under the
+    /// drafted rules (`docs/BOUNDARY.md` "Supply", the vault's scheme). The
+    /// inputs are chosen confirmed first, then largest first, as before;
+    /// the fee counts each input at its own size.
+    pub fn build_tx_spending(
+        &self,
+        coins: &[Spendable],
+        st: FundingState,
+        outputs: Vec<TxOut>,
+        fee_rate: u64,
+        change: ScriptBuf,
+    ) -> Result<(Transaction, bool)> {
         let target: u64 = outputs
             .iter()
             .try_fold(0u64, |a, o| a.checked_add(o.value.to_sat()))
             .context("the outputs' values overflow")?;
-        let out_bytes: u64 = outputs
-            .iter()
-            .map(|o| 9 + o.script_pubkey.len() as u64)
-            .sum();
-        // confirmed first, then largest first: the fewest inputs, so the
-        // fewest addresses tied together by one transaction
-        let mut sorted: Vec<&Coin> = coins.iter().collect();
-        sorted.sort_by(|a, b| {
-            b.utxo
-                .confirmed
-                .cmp(&a.utxo.confirmed)
-                .then(b.utxo.value.cmp(&a.utxo.value))
-        });
-        let mut inputs: Vec<&Coin> = Vec::new();
-        let mut total = 0u64;
-        let mut fee = 0u64;
-        for c in sorted {
-            inputs.push(c);
-            // the values come from a server: no sum of them is trusted to fit
-            total = total
-                .checked_add(c.utxo.value)
-                .context("the coins' values overflow")?;
-            // P2WPKH input ≈ 68 vB, change output 31 vB, overhead ≈ 11 vB
-            let vbytes = 11 + 68 * inputs.len() as u64 + out_bytes + 31;
-            fee = vbytes.checked_mul(fee_rate).context("the fee overflows")?;
-            let need = target
-                .checked_add(fee)
-                .and_then(|v| v.checked_add(DUST_LIMIT))
-                .context("the amount overflows")?;
-            if total >= need {
-                break;
-            }
-        }
+        let plan = plan_inputs(coins, &outputs, fee_rate)?;
+        let inputs: Vec<&Spendable> = plan.inputs.iter().map(|&i| &coins[i]).collect();
+        let (total, fee) = (plan.total, plan.fee);
         if inputs.is_empty() {
             bail!(
                 "funding address {} has no confirmed coins; fund it first",
@@ -310,23 +404,59 @@ impl FundingWallet {
         };
         let secp = Secp256k1::new();
         let mut cache = SighashCache::new(tx.clone());
+        // every prevout, for the SHRINCS inputs' message (BIP 341's is over all of them)
+        let prevouts: Vec<TxOut> = inputs
+            .iter()
+            .map(|c| {
+                Ok(TxOut {
+                    value: Amount::from_sat(c.utxo.value),
+                    script_pubkey: match &c.spender {
+                        Spender::Funding { chain, index } => {
+                            self.key(*chain, *index)?.address.script_pubkey()
+                        }
+                        Spender::Shrincs { key, .. } => {
+                            sb_shrincs::script::single_leaf_output(key.public())
+                        }
+                    },
+                })
+            })
+            .collect::<Result<_>>()?;
         for (i, c) in inputs.iter().enumerate() {
-            let key = self.key(c.chain, c.index)?;
-            let spk = key.address.script_pubkey();
-            let sighash = cache
-                .p2wpkh_signature_hash(
-                    i,
-                    &spk,
-                    Amount::from_sat(c.utxo.value),
-                    EcdsaSighashType::All,
-                )
-                .context("sighash")?;
-            let sig = secp.sign_ecdsa(&Message::from_digest(sighash.to_byte_array()), &key.sk);
-            let sig = bitcoin::ecdsa::Signature {
-                signature: sig,
-                sighash_type: EcdsaSighashType::All,
-            };
-            tx.input[i].witness = Witness::p2wpkh(&sig, &key.pk.0);
+            match &c.spender {
+                Spender::Funding { chain, index } => {
+                    let key = self.key(*chain, *index)?;
+                    let sighash = cache
+                        .p2wpkh_signature_hash(
+                            i,
+                            &prevouts[i].script_pubkey,
+                            Amount::from_sat(c.utxo.value),
+                            EcdsaSighashType::All,
+                        )
+                        .context("sighash")?;
+                    let sig =
+                        secp.sign_ecdsa(&Message::from_digest(sighash.to_byte_array()), &key.sk);
+                    let sig = bitcoin::ecdsa::Signature {
+                        signature: sig,
+                        sighash_type: EcdsaSighashType::All,
+                    };
+                    tx.input[i].witness = Witness::p2wpkh(&sig, &key.pk.0);
+                }
+                Spender::Shrincs { key, counter } => {
+                    let leaf = sb_shrincs::script::leaf(key.public());
+                    let leaf_hash = sb_shrincs::script::tapleaf_hash(&leaf);
+                    let msg = sb_shrincs::sighash::script_path(&tx, i, &prevouts, &leaf_hash);
+                    let sig = match counter {
+                        Some(c) => key.sign_stateful(&msg, *c)?,
+                        None => key.sign_stateless(&msg, None)?,
+                    };
+                    tx.input[i].witness = sb_shrincs::script::witness(
+                        &[],
+                        &sig,
+                        &leaf,
+                        &sb_shrincs::script::control_block(&[]),
+                    );
+                }
+            }
         }
         Ok((tx, used_change))
     }
@@ -824,5 +954,162 @@ mod tests {
             }
         );
         assert_eq!(pubs.broadcast(&tx).unwrap(), tx.compute_txid());
+    }
+
+    #[test]
+    fn a_shrincs_leaf_spends_a_vault_coin_under_the_drafted_rules() {
+        // a vault key of the drafted rules beside a funding coin: the plan
+        // counts each input at its size, the SHRINCS input is signed over
+        // the branch's script-path message and its witness has the branch's
+        // shape, the funding input as before
+        let wallet = FundingWallet::new([3u8; 32], bitcoin::Network::Regtest);
+        let key = sb_shrincs::Key::derive(
+            &[3u8; 32],
+            "sb/v1/vault/shrincs/0",
+            sb_shrincs::Structure::vault(),
+        )
+        .unwrap();
+        let vault = sb_shrincs::script::single_leaf_output(key.public());
+        let coins = vec![
+            Spendable {
+                utxo: utxo(1, 100_000, true),
+                spender: Spender::Shrincs {
+                    key: &key,
+                    counter: Some(3),
+                },
+            },
+            Spendable {
+                utxo: utxo(2, 40_000, true),
+                spender: Spender::Funding {
+                    chain: Chain::Receive,
+                    index: 0,
+                },
+            },
+        ];
+        let dest = ScriptBuf::from_bytes([vec![0x00, 0x14], vec![0xdd; 20]].concat());
+        let out = TxOut {
+            value: Amount::from_sat(120_000),
+            script_pubkey: dest,
+        };
+        let plan = plan_inputs(&coins, std::slice::from_ref(&out), 2).unwrap();
+        assert_eq!(
+            plan.inputs,
+            vec![0, 1],
+            "largest first, then the funding coin"
+        );
+        let sig_len = sb_shrincs::stateful_signature_len(key.structure(), 3).unwrap();
+        let vbytes = 11 + sb_shrincs::input_vbytes(sig_len) + 68 + (9 + 22) + 31;
+        assert_eq!(plan.fee, 2 * vbytes);
+        let (tx, change) = wallet
+            .build_tx_spending(&coins, FundingState::default(), vec![out], 2, vault.clone())
+            .unwrap();
+        assert!(change);
+        assert_eq!(tx.input.len(), 2);
+        // the SHRINCS input: [sig, leaf, control], the signature over the
+        // branch's message, stateful at counter 3 (leaf depth 4)
+        let w = &tx.input[0].witness;
+        let (sig, leaf) = sb_shrincs::script::leaf_of_witness(w).unwrap();
+        assert_eq!(leaf, sb_shrincs::script::leaf(key.public()));
+        assert_eq!(sig.len(), sig_len);
+        assert_eq!(sb_shrincs::leaf_depth(&sig), Some(4));
+        let prevouts = [
+            TxOut {
+                value: Amount::from_sat(100_000),
+                script_pubkey: vault.clone(),
+            },
+            TxOut {
+                value: Amount::from_sat(40_000),
+                script_pubkey: wallet
+                    .key(Chain::Receive, 0)
+                    .unwrap()
+                    .address
+                    .script_pubkey(),
+            },
+        ];
+        let msg = sb_shrincs::sighash::script_path(
+            &tx,
+            0,
+            &prevouts,
+            &sb_shrincs::script::tapleaf_hash(&leaf),
+        );
+        assert!(sb_shrincs::verify(key.public(), &msg, &sig));
+        assert!(!sb_shrincs::verify(key.public(), &[0u8; 32], &sig));
+        // the funding input as before, and the change to the vault
+        assert_eq!(tx.input[1].witness.len(), 2);
+        assert!(tx.output.iter().any(|o| o.script_pubkey == vault));
+        // the stateless half on request; an exhausted leaf is an error, not
+        // a stateless signature
+        let recovery = vec![Spendable {
+            utxo: utxo(1, 100_000, true),
+            spender: Spender::Shrincs {
+                key: &key,
+                counter: None,
+            },
+        }];
+        let out = TxOut {
+            value: Amount::from_sat(50_000),
+            script_pubkey: ScriptBuf::from_bytes([vec![0x00, 0x14], vec![0xee; 20]].concat()),
+        };
+        let (tx, _) = wallet
+            .build_tx_spending(
+                &recovery,
+                FundingState::default(),
+                vec![out.clone()],
+                1,
+                vault.clone(),
+            )
+            .unwrap();
+        let (sig, _) = sb_shrincs::script::leaf_of_witness(&tx.input[0].witness).unwrap();
+        assert_eq!(sig.len(), sb_shrincs::STATELESS_SIGNATURE_SIZE);
+        let past = vec![Spendable {
+            utxo: utxo(1, 100_000, true),
+            spender: Spender::Shrincs {
+                key: &key,
+                counter: Some(16),
+            },
+        }];
+        let err = wallet
+            .build_tx_spending(&past, FundingState::default(), vec![out], 1, vault)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("past the key's 16 leaves"), "{err}");
+    }
+
+    #[test]
+    fn nothing_to_pay_is_a_sweep_of_every_coin() {
+        let coins: Vec<Spendable> = (1..=3u8)
+            .map(|n| Spendable {
+                utxo: utxo(n, 10_000 * n as u64, n != 2),
+                spender: Spender::Funding {
+                    chain: Chain::Receive,
+                    index: 0,
+                },
+            })
+            .collect();
+        // a zero-value mark alone: every coin, confirmed first, largest first
+        let mark = TxOut {
+            value: Amount::ZERO,
+            script_pubkey: ScriptBuf::new_op_return([7u8; 4]),
+        };
+        let plan = plan_inputs(&coins, std::slice::from_ref(&mark), 1).unwrap();
+        assert_eq!(plan.inputs, vec![2, 0, 1]);
+        assert_eq!(plan.total, 60_000);
+        assert_eq!(
+            plan.fee,
+            11 + 3 * 68 + (9 + mark.script_pubkey.len() as u64) + 31
+        );
+        // no outputs at all: the same
+        assert_eq!(plan_inputs(&coins, &[], 1).unwrap().inputs, vec![2, 0, 1]);
+        // something to pay: the first coin that covers it
+        let pay = TxOut {
+            value: Amount::from_sat(1_000),
+            script_pubkey: ScriptBuf::new_op_return([7u8; 4]),
+        };
+        assert_eq!(
+            plan_inputs(&coins, std::slice::from_ref(&pay), 1)
+                .unwrap()
+                .inputs,
+            vec![2]
+        );
     }
 }

@@ -250,6 +250,10 @@ struct WalletFile {
     /// Next transparent funding change index.
     #[serde(default)]
     funding_change: u32,
+    /// The vault's SHRINCS key state, for an operator of a vault under the
+    /// drafted rules.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    vault_pq: Option<VaultPqState>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -307,6 +311,22 @@ pub struct Wallet {
     pub funding_receive: u32,
     /// Next transparent funding change index.
     pub funding_change: u32,
+    /// The state of the vault's SHRINCS key, for an operator wallet of a
+    /// vault under the drafted rules (`docs/BOUNDARY.md` "Supply").
+    pub vault_pq: Option<VaultPqState>,
+}
+
+/// The operator's state for a vault keyed by SHRINCS keys
+/// (`docs/POST-QUANTUM.md` §5.1k): which key the chain's current script is,
+/// and how many of its leaves this wallet has reserved. The counter is
+/// written before a signature is made and never moved back: a reserved leaf
+/// that signed nothing is a leaf lost, not a leaf reused.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VaultPqState {
+    /// The index of the current key (`sb/v1/vault/shrincs/<key_index>`).
+    pub key_index: u32,
+    /// Leaves of the current key reserved so far: the next counter to sign with.
+    pub counter: u64,
 }
 
 impl Wallet {
@@ -330,6 +350,7 @@ impl Wallet {
             next_address_index: 0,
             funding_receive: 0,
             funding_change: 0,
+            vault_pq: None,
         }
     }
 
@@ -412,6 +433,7 @@ impl Wallet {
         w.next_address_index = f.next_address_index;
         w.funding_receive = f.funding_receive;
         w.funding_change = f.funding_change;
+        w.vault_pq = f.vault_pq;
         Ok(w)
     }
 
@@ -448,6 +470,7 @@ impl Wallet {
             next_address_index: self.next_address_index,
             funding_receive: self.funding_receive,
             funding_change: self.funding_change,
+            vault_pq: self.vault_pq.clone(),
         }
     }
 
@@ -474,6 +497,17 @@ impl Wallet {
         let tmp = path.with_extension("tmp");
         write_private(&tmp, text.as_bytes())?;
         std::fs::rename(tmp, path)?;
+        // the rename is durable once the directory is: a counter reserved
+        // here (a SHRINCS leaf) must survive a crash that follows the
+        // signature it covers
+        if let Some(dir) = path.parent() {
+            let d = std::fs::File::open(if dir.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                dir
+            })?;
+            d.sync_all()?;
+        }
         Ok(())
     }
 
@@ -1047,7 +1081,10 @@ fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         use std::os::unix::fs::OpenOptionsExt;
         o.mode(0o600);
     }
-    o.open(path)?.write_all(bytes)
+    let mut f = o.open(path)?;
+    f.write_all(bytes)?;
+    // flushed to the device before the rename makes it the file
+    f.sync_all()
 }
 
 /// What the wallet has scanned, bound in order: a digest over every
@@ -1090,6 +1127,7 @@ mod private_branches {
             next_address_index: 0,
             funding_receive: 0,
             funding_change: 0,
+            vault_pq: None,
         };
         assert!(matches!(
             Wallet::from_body(body, None),

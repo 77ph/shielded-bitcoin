@@ -42,6 +42,7 @@ fn mint_pay_change_persist_reorg() {
         boundary: Some(DevBoundary {
             vault_script_hex: "51".into(),
             operator_address: None,
+            vault_scheme: None,
         }),
         swap: None,
         carrier: Default::default(),

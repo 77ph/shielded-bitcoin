@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS sb_vault_spends (
     PRIMARY KEY (deployment, idx));
 CREATE TABLE IF NOT EXISTS sb_vault_flags (
     deployment text PRIMARY KEY, partial boolean NOT NULL);
+ALTER TABLE sb_vault_outputs ADD COLUMN IF NOT EXISTS script bytea NOT NULL DEFAULT '\\x';
 ";
 
 pub struct PgStore {
@@ -224,7 +225,7 @@ impl StateStore for PgStore {
         }
         let mut vault = VaultLedger::default();
         for row in self.client.query(
-            "SELECT height, txid, vout, value, spent_at FROM sb_vault_outputs WHERE deployment = $1 ORDER BY idx",
+            "SELECT height, txid, vout, value, spent_at, script FROM sb_vault_outputs WHERE deployment = $1 ORDER BY idx",
             &[d],
         )? {
             vault.outputs.push(VaultOutput {
@@ -233,6 +234,10 @@ impl StateStore for PgStore {
                 vout: row.get::<_, i32>(2) as u32,
                 value: row.get::<_, i64>(3) as u64,
                 spent_at: row.get::<_, Option<i32>>(4).map(|h| h as u32),
+                // rows written before the column carry an empty script
+                // (a vault under today's scheme, whose script the ledger
+                // did not need)
+                script: row.get::<_, &[u8]>(5).to_vec(),
             });
         }
         for row in self.client.query(
@@ -366,7 +371,7 @@ impl StateStore for PgStore {
         for (idx, o) in state.vault.outputs.iter().enumerate() {
             if o.height == cp.height {
                 tx.execute(
-                    "INSERT INTO sb_vault_outputs (deployment, idx, height, txid, vout, value, spent_at) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+                    "INSERT INTO sb_vault_outputs (deployment, idx, height, txid, vout, value, spent_at, script) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
                     &[
                         &d,
                         &(idx as i32),
@@ -375,6 +380,7 @@ impl StateStore for PgStore {
                         &(o.vout as i32),
                         &(o.value as i64),
                         &o.spent_at.map(|h| h as i32),
+                        &o.script.as_slice(),
                     ],
                 )?;
             } else if o.spent_at == Some(cp.height) {

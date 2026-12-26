@@ -37,6 +37,7 @@ fn a_mint_pays_the_vault_once_and_exactly() {
         boundary: Some(DevBoundary {
             vault_script_hex: "51".into(),
             operator_address: None,
+            vault_scheme: None,
         }),
         swap: None,
         carrier: Default::default(),
