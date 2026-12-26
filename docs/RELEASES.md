@@ -12,7 +12,7 @@ The prefix is `shbtc`. The command line keeps its program's name, `sb`.
 |---|---|---|
 | crates.io | `shbtc` | the command line `sb` (`crates/sb-cli`) |
 | crates.io | `shbtc-cli` | the same program under its folder's name |
-| crates.io | `shbtc-primitives`, `shbtc-core`, `shbtc-common`, `shbtc-circuit`, `shbtc-indexer`, `shbtc-wallet`, `shbtc-ceremony` | the libraries of the paper's family, `crates/sb-<part>` |
+| crates.io | `shbtc-primitives`, `shbtc-core`, `shbtc-shrincs`, `shbtc-common`, `shbtc-circuit`, `shbtc-indexer`, `shbtc-wallet`, `shbtc-ceremony` | the libraries of the paper's family, `crates/sb-<part>` |
 | crates.io | `shbtc-halo2-primitives`, `shbtc-halo2-core`, `shbtc-halo2-circuit`, `shbtc-halo2-indexer`, `shbtc-halo2-wallet`, `shbtc-halo2-cli`, `shbtc-halo2-replay` | variant A's libraries, `variants/a-halo2/crates/sba-<part>` |
 | crates.io | `shbtc-vesta-ecc` | the Vesta port of `halo2_gadgets`' ECC chip (`experiments/vesta-ecc`) |
 | crates.io | `shbtc-halo2-proofs` | the modified `halo2_proofs` 0.3.5 (`experiments/halo2_proofs-patched`) |
