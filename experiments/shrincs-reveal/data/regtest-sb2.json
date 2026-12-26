@@ -1,0 +1,105 @@
+{
+ "node": "/Satoshi:32.99.0/",
+ "vault_address": "bcrt1zmek2je7r849gzap4pvrwn9ww06sm4kdc0a970ecgej87apz4nn3qv0kxgy",
+ "vault_leaf_0": {
+  "input": "ffc358d3cc695a5cc517f942a180bf35982bf11988c8c3d5a468802b61fa86a8:0",
+  "vsize": 234,
+  "mempool": true,
+  "reason": "",
+  "txid": "3ad01af43b6467333ed77fb0e6ec66cf1778182f6c5f042588ecf13ca097ca04"
+ },
+ "vault_leaf_14": {
+  "input": "1edd08cc7e8815c986bbf03f5ad7ab746524f54d9dae516acee693bda9f53b49:1",
+  "vsize": 290,
+  "mempool": true,
+  "reason": "",
+  "txid": "cb1a4908e08a679325a01c250ec00c0a2fb5dc007dbf709f226b14ac5e1c94a1"
+ },
+ "vault_leaf_15": {
+  "input": "54bdb520dfa506503dbdc71e23672c488146067377415490ec2bf18b99d3bd03:1",
+  "vsize": 290,
+  "mempool": true,
+  "reason": "",
+  "txid": "2d11a01007315dff9fe4c92e600d7929887966f105d3372d1d802b099bd5607c"
+ },
+ "vault_stateless": {
+  "input": "04bdf2fa06c629feaf98491e2e026fdfbd3ebb05208559316f651ee0a7ee6063:1",
+  "vsize": 1541,
+  "mempool": true,
+  "reason": "",
+  "txid": "0de7ea904bcfe3330d2d1b42dcf004b3bbde42332fbf7335cec2e81e7e649bcb"
+ },
+ "vault_signature_on_other_coin": {
+  "mempool": false,
+  "reason": "mempool-script-verify-flag-failed (Invalid SHRINCS signature)"
+ },
+ "vault_control_bit_cleared": {
+  "mempool": false,
+  "reason": "mempool-script-verify-flag-failed (The lowest bit of the first byte of a P2MR control block must be set)"
+ },
+ "vault_leaf_1": {
+  "mempool": true,
+  "reason": "",
+  "txid": "2ca5c741debc6cfaaf19535524bec01980f88f1a52436e30e5a324de590f3e89"
+ },
+ "htlc_address": "bcrt1ztx0atzdljnsxuvynyvmageqln7t0498jzy0slyc0frjsqvtmaywq8mgplz",
+ "htlc_claim": {
+  "input": "48fc9b49236f8765770a147f39aedb6a3343e325e7144572b14d32b86f55174c:0",
+  "vsize": 259,
+  "mempool": true,
+  "reason": "",
+  "txid": "041f2737f608fd1521950720240e4c0fdb4dac460de55a89a81ded1f0acf8cba"
+ },
+ "htlc_refund_early": {
+  "mempool": false,
+  "reason": "non-final"
+ },
+ "htlc_refund_at_height": {
+  "input": "2d62da1e06a8f868405349fe7a00dbf9f7ad6f171e4af116dadd28f2ee781b7a:0",
+  "vsize": 243,
+  "mempool": true,
+  "reason": "",
+  "txid": "f8046b30d8f4163ce0727a087f8fb720c2da102c6b5334f0703c7b2c3299ed3f"
+ },
+ "htlc_claim_stateless": {
+  "input": "c7046d7d03b9786f5013eccd341e2f741e7dd1c7cff107348bd5ec1330a66448:1",
+  "vsize": 1566,
+  "mempool": true,
+  "reason": "",
+  "txid": "bc7dc05034b5cf3fe0fb816d45a36c04d79d4a08e57b7906417708063af980c0"
+ },
+ "carrier_three_pairs_three_addresses": true,
+ "carrier_commit": {
+  "vsize": 153,
+  "mempool": true,
+  "reason": "",
+  "address": "bcrt1z64p5x8mqe2zsz2fuhlmmcgd6hjhsz5thhhyl5hfk3nj4q923w5vsh73apx",
+  "txid": "0cce5f59fb1cdb974eed2a299e357808fefdda803f9ddf97ed4ba782d672d9e5"
+ },
+ "carrier_reveal": {
+  "vsize": 412,
+  "mempool": true,
+  "reason": "",
+  "txid": "d465324442fa3d06d46d711ef79c2ecf590d0ea52649a7179201e6ee43209a66",
+  "confirmations": 1,
+  "envelope_read_back": true
+ },
+ "carrier_signature_on_other_message": {
+  "mempool": false,
+  "reason": "mempool-script-verify-flag-failed (Invalid SHRINCS signature)"
+ },
+ "carrier_control_bit_cleared": {
+  "mempool": false,
+  "reason": "mempool-script-verify-flag-failed (The lowest bit of the first byte of a P2MR control block must be set)"
+ },
+ "carrier_other_pairs_reveal": {
+  "mempool": false,
+  "reason": "mempool-script-verify-flag-failed (Witness program hash mismatch)"
+ },
+ "carrier_second_pair_reveal": {
+  "mempool": true,
+  "reason": "",
+  "txid": "a899810ece826ca721fbde9e8cd00f5fc74d1133c56c61713829b43f9f82921c"
+ },
+ "height": 151
+}

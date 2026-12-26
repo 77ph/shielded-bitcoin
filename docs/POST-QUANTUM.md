@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.58)
+# The post-quantum thread: a study before any code (draft v2.59)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -3727,6 +3727,32 @@ signature from the witness's first element, the same position in every
 shape the branch makes, and the wallet save's directory fsync error is
 propagated rather than swallowed.
 
+*And the reveal key in the wallet (v2.59, row 3 of §6.1):* a deployment
+whose carrier is `witness-shrincs` (`docs/WITNESS-CARRIER.md` §9)
+publishes every envelope as §5.1f's pair: the commit to the P2MR
+output of the single leaf `<key> OP_CHECKSHRINCS OP_FALSE OP_IF …
+OP_ENDIF`, the reveal signed once with the key's first leaf. The key
+is §5.1e's rule in the fee wallet: derived for the pair from everything
+that fixes the reveal's message apart from the key (the envelope, the
+reveal's outputs, memo, change and fee rate, and the commit as built
+with a zero key, or a random identifier when another wallet funds the
+commit), `sb/v1/carrier/shrincs/<salt>` of a two-leaf tree, so one key
+meets one message and keeps no counter; the outbox entry records what
+the key was derived for and what it signed, and `publish --reveal`
+rebuilds the reveal from the record only (a changed field, a second
+reveal or another message is refused). The relayer publishes pairs the
+same way; family A reads the carrier and does not publish it. End to
+end over the mock chain (`crates/sb-cli/tests/carrier_pq_e2e.rs`: a
+mint's pair 442 vB, a 700-byte transfer's 565; the other two carriers'
+deployments see nothing). On the node (`regtest_sb.py`, 26 December
+2026, `data/regtest-sb2.json`): three pairs of one envelope from three
+coins gave three keys and three commit addresses; the publisher's own
+commit (153 vB) and reveal (412 vB, the figure §5.1f measured for the
+experiment's) were accepted and mined, the envelope read back out of
+the witness; refused: the reveal's signature over another message
+("Invalid SHRINCS signature"), its control bit cleared, and another
+pair's reveal on its commit ("Witness program hash mismatch").
+
 **The counter's loss (phase B).** K2 made six payouts from S2 and
 signed a seventh at counter 6 that was withheld, as a payment made
 and not confirmed before a restore. Both that payout and a second
@@ -4363,7 +4389,7 @@ version of the study that moves a row says so in the changelog.
 |---|---|---|---|
 | 1 | Does the witness carrier fit Bitcoin's next output type? | yes for both families, on the drafts; **a node built from one draft mined the reveal** (regtest), and since 13 December the draft's own relay rule passes it between nodes | §5.1d, §5.1f |
 | 2 | What does a signature cost the carrier and the boundary? | computed; the reveal's SHRINCS rows measured against the reference; **the P-521 and hybrid rows measured on SHRINCSnet (a public test network running the draft)** under a draft of 22 December that fixes the encoding: the inputs within half a vbyte of the estimates, the reveals 12 vB above for the output script's size | §5.1d, §5.1e, §5.1j |
-| 3 | How does a reveal key keep its state? | it keeps none: one key, one message, by derivation; run in the experiment, not in the wallet | §5.1e |
+| 3 | How does a reveal key keep its state? | it keeps none: one key, one message, by derivation; run in the experiment (§5.1e) and **in the wallet** (v2.59: `carrier: witness-shrincs`, the key derived per pair in the fee wallet, the entry's record and its refusals), the wallet's own pair accepted by a regtest node of the rules | §5.1e, §5.1k |
 | 4 | How does the vault's key keep its state, one key signing every payout? | analysed and **run on a regtest node**: a key of 16 leaves signs 16 payouts (277–333 vB against 141 today) and hands the vault on through the change; the stateless half moves the coins once after a restore, and a withheld payout cannot follow; the ledger's rule for the chain of scripts **in `sb`** (v2.52: the succession mark, `sb payouts --succeed`); **the signer itself in `sb`** (v2.57: `vault_scheme: shrincs`, leaf reservation before signing, the chain-read counter bound, succession and recovery), its payouts accepted by a regtest node of the rules (v2.58) | §5.1d, §5.1h, §5.1k |
 | 5 | Does variant B have a carrier? | **yes under P2MR with OP_CHECKSHRINCS**: a 123.5 KB batch envelope relayed and mined on regtest; no under a script limit of 10 000 bytes, where a reveal over several inputs is not designed | §5.1g, §5.1d |
 | 6 | Is there a hash-based zero-knowledge proof within the footprint gate? | not one per transfer (69 KB at best); **yes for a batch of two or more under one recursive proof**, 2.4–15 KB per transfer measured | §4.0, §4.0a |
@@ -4476,6 +4502,13 @@ Machine's copy, arXiv directly):
 
 ## 8. Changelog
 
+* **v2.59** (26 December 2026) — the reveal key in `sb` (row 3 of
+  §6.1): the carrier `witness-shrincs`, §5.1f's pair published by the
+  wallet with a key derived for the pair under §5.1e's rule (one key,
+  one message, no counter), the entry's record and the refusals that
+  keep it so, the relayer; `WITNESS-CARRIER.md` §9. End to end over the
+  mock chain, and the wallet's own commit and reveal accepted by a
+  regtest node of the drafted rules at §5.1f's sizes.
 * **v2.58** (26 December 2026) — the swap's HTLC keys in `sb` (row 10
   of §6.1): the swap section's `htlc_scheme`, the P2MR HTLC of two
   SHRINCS leaves with a key per swap and party, the agreement's scheme

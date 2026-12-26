@@ -165,7 +165,7 @@ fn check_pair(shared: &Shared) -> (bitcoin::Transaction, bitcoin::Transaction) {
     );
     // the signature verifies under the leaf's key over the branch's message
     let pk: [u8; 48] = leaf_bytes[1..49].try_into().unwrap();
-    let msg = sb_shrincs::sighash::script_path(&reveal, 0, &[out.clone()], &root);
+    let msg = sb_shrincs::sighash::script_path(&reveal, 0, std::slice::from_ref(out), &root);
     assert!(sb_shrincs::verify(&pk, &msg, &sig));
     (commit, reveal)
 }
@@ -255,7 +255,7 @@ fn carrier_under_the_drafted_rules_end_to_end() {
     // §5.1d/§5.1e: the stateful reveal of a small envelope is a few hundred
     // vB; the 89-byte mint's pair stays well under today's OP_RETURN-free
     // bound of a kilobyte
-    assert!(mint_vb < 600, "{mint_vb} vB for the mint's pair");
+    assert!(mint_vb < 500, "{mint_vb} vB for the mint's pair");
     let (commit, _) = check_pair(&shared);
     assert!(
         bitcoin::Address::from_script(
@@ -303,9 +303,10 @@ fn carrier_under_the_drafted_rules_end_to_end() {
         "700-byte envelope as a pair under the drafted rules: {send_vb} vB (mint {mint_vb} vB)"
     );
     // §5.1f's node mined the 700-byte reveal at 412 vB and the commit at
-    // 165; the fake node's pair, with a 548-byte signature and a change
-    // output, is of that order
-    assert!(send_vb < 800, "{send_vb} vB");
+    // 165, and regtest_sb.py the publisher's own at 412 + 153; the fake
+    // node's pair, with a 548-byte signature and a change output, is 565
+    // (the mint's 442)
+    assert!(send_vb < 650, "{send_vb} vB");
     check_pair(&shared);
     shared.mine(6);
     cli.ok(&["sync"]);
