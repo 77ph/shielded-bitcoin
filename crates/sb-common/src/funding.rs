@@ -143,17 +143,22 @@ pub struct Plan {
 /// then largest first (the fewest inputs, so the fewest addresses tied
 /// together by one transaction), until the coins cover the outputs, the
 /// fee and a dust-sized change; every coin if they never do (the caller
-/// tells) and every coin when there is nothing to pay (a sweep). Public so that a signer with leaves to reserve can plan before
-/// it reserves exactly the leaves the payment will use.
-pub fn plan_inputs(coins: &[Spendable], outputs: &[TxOut], fee_rate: u64) -> Result<Plan> {
+/// tells), and every coin with `sweep` (a vault's succession with nothing
+/// to pay moves all of it to the next script). The caller says so: outputs
+/// that add up to nothing are no sign of it, an OP_RETURN transfer's
+/// carrier being one, and that payment takes one coin. Public so that a
+/// signer with leaves to reserve can plan before it reserves exactly the
+/// leaves the payment will use.
+pub fn plan_inputs(
+    coins: &[Spendable],
+    outputs: &[TxOut],
+    fee_rate: u64,
+    sweep: bool,
+) -> Result<Plan> {
     let target: u64 = outputs
         .iter()
         .try_fold(0u64, |a, o| a.checked_add(o.value.to_sat()))
         .context("the outputs' values overflow")?;
-    // nothing to pay (no outputs, or a zero-value mark alone) is a sweep:
-    // every coin goes to the change, as a vault's succession moves all of
-    // it to the next script
-    let sweep = target == 0;
     let out_bytes: u64 = outputs
         .iter()
         .map(|o| 9 + o.script_pubkey.len() as u64)
@@ -344,14 +349,15 @@ impl FundingWallet {
                 },
             })
             .collect();
-        self.build_tx_spending(&spendable, st, outputs, fee_rate, change)
+        self.build_tx_spending(&spendable, st, outputs, fee_rate, change, false)
     }
 
     /// [`Self::build_tx_to`] over coins each with its own way of being
     /// spent: a funding key, or a SHRINCS leaf of the vault's key under the
     /// drafted rules (`docs/BOUNDARY.md` "Supply", the vault's scheme). The
     /// inputs are chosen confirmed first, then largest first, as before;
-    /// the fee counts each input at its own size.
+    /// the fee counts each input at its own size. With `sweep` every coin
+    /// is spent ([`plan_inputs`]).
     pub fn build_tx_spending(
         &self,
         coins: &[Spendable],
@@ -359,12 +365,13 @@ impl FundingWallet {
         outputs: Vec<TxOut>,
         fee_rate: u64,
         change: ScriptBuf,
+        sweep: bool,
     ) -> Result<(Transaction, bool)> {
         let target: u64 = outputs
             .iter()
             .try_fold(0u64, |a, o| a.checked_add(o.value.to_sat()))
             .context("the outputs' values overflow")?;
-        let plan = plan_inputs(coins, &outputs, fee_rate)?;
+        let plan = plan_inputs(coins, &outputs, fee_rate, sweep)?;
         let inputs: Vec<&Spendable> = plan.inputs.iter().map(|&i| &coins[i]).collect();
         let (total, fee) = (plan.total, plan.fee);
         if inputs.is_empty() {
@@ -991,7 +998,7 @@ mod tests {
             value: Amount::from_sat(120_000),
             script_pubkey: dest,
         };
-        let plan = plan_inputs(&coins, std::slice::from_ref(&out), 2).unwrap();
+        let plan = plan_inputs(&coins, std::slice::from_ref(&out), 2, false).unwrap();
         assert_eq!(
             plan.inputs,
             vec![0, 1],
@@ -1001,7 +1008,14 @@ mod tests {
         let vbytes = 11 + sb_shrincs::input_vbytes(sig_len) + 68 + (9 + 22) + 31;
         assert_eq!(plan.fee, 2 * vbytes);
         let (tx, change) = wallet
-            .build_tx_spending(&coins, FundingState::default(), vec![out], 2, vault.clone())
+            .build_tx_spending(
+                &coins,
+                FundingState::default(),
+                vec![out],
+                2,
+                vault.clone(),
+                false,
+            )
             .unwrap();
         assert!(change);
         assert_eq!(tx.input.len(), 2);
@@ -1057,6 +1071,7 @@ mod tests {
                 vec![out.clone()],
                 1,
                 vault.clone(),
+                false,
             )
             .unwrap();
         let (sig, _) = sb_shrincs::script::leaf_of_witness(&tx.input[0].witness).unwrap();
@@ -1069,14 +1084,14 @@ mod tests {
             },
         }];
         let err = wallet
-            .build_tx_spending(&past, FundingState::default(), vec![out], 1, vault)
+            .build_tx_spending(&past, FundingState::default(), vec![out], 1, vault, false)
             .unwrap_err()
             .to_string();
         assert!(err.contains("past the key's 16 leaves"), "{err}");
     }
 
     #[test]
-    fn nothing_to_pay_is_a_sweep_of_every_coin() {
+    fn a_sweep_is_every_coin_and_only_when_asked_for() {
         let coins: Vec<Spendable> = (1..=3u8)
             .map(|n| Spendable {
                 utxo: utxo(n, 10_000 * n as u64, n != 2),
@@ -1086,12 +1101,12 @@ mod tests {
                 },
             })
             .collect();
-        // a zero-value mark alone: every coin, confirmed first, largest first
+        // a sweep under a zero-value mark: every coin, confirmed first, largest first
         let mark = TxOut {
             value: Amount::ZERO,
             script_pubkey: ScriptBuf::new_op_return([7u8; 4]),
         };
-        let plan = plan_inputs(&coins, std::slice::from_ref(&mark), 1).unwrap();
+        let plan = plan_inputs(&coins, std::slice::from_ref(&mark), 1, true).unwrap();
         assert_eq!(plan.inputs, vec![2, 0, 1]);
         assert_eq!(plan.total, 60_000);
         assert_eq!(
@@ -1099,14 +1114,25 @@ mod tests {
             11 + 3 * 68 + (9 + mark.script_pubkey.len() as u64) + 31
         );
         // no outputs at all: the same
-        assert_eq!(plan_inputs(&coins, &[], 1).unwrap().inputs, vec![2, 0, 1]);
+        assert_eq!(
+            plan_inputs(&coins, &[], 1, true).unwrap().inputs,
+            vec![2, 0, 1]
+        );
+        // the same mark without the sweep (an OP_RETURN transfer's carrier
+        // is such an output): the first coin that covers the fee
+        assert_eq!(
+            plan_inputs(&coins, std::slice::from_ref(&mark), 1, false)
+                .unwrap()
+                .inputs,
+            vec![2]
+        );
         // something to pay: the first coin that covers it
         let pay = TxOut {
             value: Amount::from_sat(1_000),
             script_pubkey: ScriptBuf::new_op_return([7u8; 4]),
         };
         assert_eq!(
-            plan_inputs(&coins, std::slice::from_ref(&pay), 1)
+            plan_inputs(&coins, std::slice::from_ref(&pay), 1, false)
                 .unwrap()
                 .inputs,
             vec![2]
