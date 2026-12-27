@@ -3690,7 +3690,9 @@ recovery, the stateless half once. Run end to end over the mock chain
 refused, the recovery to the next key, the next key's first payout; the
 first run of that test on the server found the succession with nothing
 pending moving one coin where its text promised all, and the input
-planner now sweeps every coin when there is nothing to pay (v2.58). The
+planner now sweeps every coin for that succession (v2.58; the caller
+asks for the sweep, since an OP_RETURN transfer's outputs add up to
+nothing as well and must take one coin). The
 product's own payout is accepted by a regtest node of the rules in "On
 the node" below.
 *And the swap's HTLC (v2.58, row 10 of §6.1):* a deployment whose swap

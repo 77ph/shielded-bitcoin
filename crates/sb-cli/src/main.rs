@@ -931,6 +931,9 @@ impl Ctx {
                 "this wallet holds no coins on the vault's scripts; the vault must be one of the operator wallet's funding addresses (or, under the drafted rules, one of its SHRINCS vault keys)"
             );
         }
+        // nothing to pay is the succession that no payout took: every coin
+        // moves to the next script
+        let sweep = outputs.is_empty();
         let change = match &next {
             Some(n) => {
                 if chain.contains(n) {
@@ -957,7 +960,7 @@ impl Ctx {
         // plan first, then reserve exactly the leaves the payment uses, in
         // the wallet file before anything is signed (docs/POST-QUANTUM.md
         // §5.1k: a reserved leaf is never reused, signed or not)
-        let plan = funding::plan_inputs(&coins, &outputs, fee_rate)?;
+        let plan = funding::plan_inputs(&coins, &outputs, fee_rate, sweep)?;
         let mut chosen: Vec<funding::Spendable> = Vec::new();
         if pq {
             let leaves = sb_shrincs::Structure::vault().leaves();
@@ -1054,7 +1057,8 @@ impl Ctx {
                 });
             }
         }
-        let (tx, _) = funding.build_tx_spending(&chosen, st, outputs, fee_rate, change.clone())?;
+        let (tx, _) =
+            funding.build_tx_spending(&chosen, st, outputs, fee_rate, change.clone(), sweep)?;
         if next.is_some()
             && tx
                 .output
