@@ -4,7 +4,9 @@
 //! is a P2MR script, a payout spends it with a stateful leaf and reserves
 //! the leaf in the wallet before signing, a succession hands the vault to
 //! the next key, and a wallet whose counter is behind what the chain shows
-//! refuses to sign until it recovers through the stateless half.
+//! refuses to sign until it recovers through the stateless half; the
+//! recovery counts from the key the chain shows, not the wallet's; a
+//! signed succession waiting for its block is told from a damaged state.
 //!
 //! The mock chain validates no script: the witness's acceptance by a node
 //! of the drafted rules is the crate `sb-shrincs`'s vectors and the regtest
@@ -226,6 +228,12 @@ fn a_shrincs_vault_pays_succeeds_and_recovers() {
     withdraw(&cli, &shared, &mut salt, "alice", "3000", &alice_funding);
     let listed = cli.ok(&["payouts", "--name", "operator", "--no-broadcast"]);
     assert!(listed.contains("1 pending"), "{listed}");
+    // a copy of the wallet from before the payment: its files, as a
+    // backup would hold them
+    let wallet_path = dir.join("wallets").join("operator.json");
+    let state_path = dir.join("wallets").join("operator.vault-pq.json");
+    let stale_wallet = std::fs::read(&wallet_path).unwrap();
+    let stale_state = std::fs::read(&state_path).ok();
     let paid = cli.ok(&["payouts", "--name", "operator", "--fee-rate", "1"]);
     assert!(paid.contains("paid in"), "{paid}");
     let state = cli.ok(&["vault-key", "--name", "operator"]);
@@ -233,8 +241,37 @@ fn a_shrincs_vault_pays_succeeds_and_recovers() {
         state.contains("key 0 is current, 1 of its leaves reserved"),
         "{state}"
     );
+    // the payment waits for its block; the copy from before it, restored
+    // now, knows nothing of it and would pay the same burn again with
+    // the same leaf. The mempool shows the leaf used: the copy refuses
+    // and is sent to the recovery (the second pass of the review)
+    let live_wallet = std::fs::read(&wallet_path).unwrap();
+    let live_state = std::fs::read(&state_path).unwrap();
+    std::fs::write(&wallet_path, &stale_wallet).unwrap();
+    match &stale_state {
+        Some(b) => std::fs::write(&state_path, b).unwrap(),
+        None => std::fs::remove_file(&state_path).unwrap(),
+    }
+    cli.fails(
+        &["payouts", "--name", "operator", "--fee-rate", "1"],
+        "in blocks or in the mempool",
+    );
+    assert_eq!(
+        shared.utxos(&script_of(&alice_funding)).len(),
+        1,
+        "nothing was signed"
+    );
+    std::fs::write(&wallet_path, &live_wallet).unwrap();
+    std::fs::write(&state_path, &live_state).unwrap();
     salt += 1;
     shared.mine(salt);
+    // the payment is in a block the ledger has not read: the counter
+    // bound reads the blocks from the ledger, so a run before the sync
+    // is refused rather than trusted
+    cli.fails(
+        &["payouts", "--name", "operator", "--fee-rate", "1"],
+        "run `sb sync` first (the vault key's counter",
+    );
     cli.ok(&["sync"]);
     assert!(
         shared
@@ -248,13 +285,18 @@ fn a_shrincs_vault_pays_succeeds_and_recovers() {
 
     // the chain shows one stateful signature under key 0; a wallet whose
     // counter is behind that refuses to sign (§5.1k phase B) and recovers
-    // through the stateless half to key 1
-    let wallet_path = dir.join("wallets").join("operator.json");
+    // through the stateless half to key 1. The key's state is a file of its
+    // own beside the wallet, which only the payout path writes
+    let wallet_json: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(dir.join("wallets").join("operator.json")).unwrap(),
+    )
+    .unwrap();
+    assert!(wallet_json.get("vault_pq").is_none(), "{wallet_json}");
     let mut w: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(&wallet_path).unwrap()).unwrap();
-    assert_eq!(w["vault_pq"]["counter"], 1);
-    w["vault_pq"]["counter"] = serde_json::json!(0);
-    std::fs::write(&wallet_path, serde_json::to_string_pretty(&w).unwrap()).unwrap();
+        serde_json::from_str(&std::fs::read_to_string(&state_path).unwrap()).unwrap();
+    assert_eq!(w["counter"], 1);
+    w["counter"] = serde_json::json!(0);
+    std::fs::write(&state_path, serde_json::to_string_pretty(&w).unwrap()).unwrap();
     withdraw(&cli, &shared, &mut salt, "alice", "2000", &alice_funding);
     cli.fails(
         &["payouts", "--name", "operator", "--fee-rate", "1"],
@@ -300,19 +342,54 @@ fn a_shrincs_vault_pays_succeeds_and_recovers() {
         state.contains("key 1 is current, 0 of its leaves reserved"),
         "{state}"
     );
-    // the retired key cannot be driven back into its leaves: a wallet
-    // whose state still names key 0 is refused, whatever its counter
-    let mut w: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(&wallet_path).unwrap()).unwrap();
-    assert_eq!(w["vault_pq"]["key_index"], 1);
-    w["vault_pq"] = serde_json::json!({ "key_index": 0, "counter": 0 });
-    std::fs::write(&wallet_path, serde_json::to_string_pretty(&w).unwrap()).unwrap();
+    // the retired key cannot be driven back into its leaves: a wallet copy
+    // from before the succession, whose state still names key 0, is
+    // refused whatever its counter, and its recovery counts from the key
+    // the chain shows (key 1), not from its own state: to key 2
+    let w: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&state_path).unwrap()).unwrap();
+    assert_eq!(w["key_index"], 1);
+    std::fs::write(
+        &state_path,
+        serde_json::to_string_pretty(&serde_json::json!({ "key_index": 0, "counter": 0 })).unwrap(),
+    )
+    .unwrap();
     cli.fails(
         &["payouts", "--name", "operator", "--fee-rate", "1"],
         "the counter cannot be trusted",
     );
-    w["vault_pq"] = serde_json::json!({ "key_index": 1, "counter": 0 });
-    std::fs::write(&wallet_path, serde_json::to_string_pretty(&w).unwrap()).unwrap();
+    let key2 = cli.ok(&["vault-key", "--name", "operator", "--index", "2"]);
+    let vault2 = field(&key2, "script:").to_string();
+    let handed = cli.ok(&[
+        "payouts",
+        "--name",
+        "operator",
+        "--fee-rate",
+        "1",
+        "--succeed",
+        "--recover",
+    ]);
+    assert!(
+        handed.contains("SHRINCS vault key 2") && handed.contains("handed on in"),
+        "{handed}"
+    );
+    // until its block, the state waits on the signed succession: a run
+    // meanwhile is told so, not told to recover
+    let state = cli.ok(&["vault-key", "--name", "operator"]);
+    assert!(
+        state.contains("key 2 is current, 0 of its leaves reserved")
+            && state.contains("succession pending in"),
+        "{state}"
+    );
+    cli.fails(
+        &["payouts", "--name", "operator", "--fee-rate", "1"],
+        "is not in a block yet",
+    );
+    salt += 1;
+    shared.mine(salt);
+    cli.ok(&["sync"]);
+    assert!(shared.utxos(&script_hex(&vault1)).is_empty());
+    assert!(!shared.utxos(&script_hex(&vault2)).is_empty());
 
     // the pending withdrawal waited for the next key, which pays it with
     // its first leaf; a mint now pays the chain's current script
@@ -329,7 +406,7 @@ fn a_shrincs_vault_pays_succeeds_and_recovers() {
     );
     let state = cli.ok(&["vault-key", "--name", "operator"]);
     assert!(
-        state.contains("key 1 is current, 1 of its leaves reserved"),
+        state.contains("key 2 is current, 1 of its leaves reserved") && !state.contains("pending"),
         "{state}"
     );
     let m = cli.ok(&[
@@ -346,11 +423,45 @@ fn a_shrincs_vault_pays_succeeds_and_recovers() {
     shared.mine(salt);
     assert!(
         shared
-            .utxos(&script_hex(&vault1))
+            .utxos(&script_hex(&vault2))
             .iter()
             .any(|(_, v, _)| *v == 1_000),
         "the deposit pays the chain's current script"
     );
     cli.ok(&["sync"]);
+    assert!(cli.ok(&["status"]).contains(": backed"));
+
+    // a succession with nothing pending and a healthy state: every coin
+    // moves to key 3 (one leaf each), none stays on the retired key
+    let key3 = cli.ok(&["vault-key", "--name", "operator", "--index", "3"]);
+    let vault3 = field(&key3, "script:").to_string();
+    let handed = cli.ok(&[
+        "payouts",
+        "--name",
+        "operator",
+        "--fee-rate",
+        "1",
+        "--succeed",
+    ]);
+    assert!(
+        handed.contains("SHRINCS vault key 3") && handed.contains("handed on in"),
+        "{handed}"
+    );
+    cli.fails(
+        &["payouts", "--name", "operator", "--fee-rate", "1"],
+        "is not in a block yet",
+    );
+    salt += 1;
+    shared.mine(salt);
+    cli.ok(&["sync"]);
+    assert!(shared.utxos(&script_hex(&vault2)).is_empty());
+    assert_eq!(shared.utxos(&script_hex(&vault3)).len(), 1);
+    let listed = cli.ok(&["payouts", "--name", "operator", "--fee-rate", "1"]);
+    assert!(listed.contains("0 pending"), "{listed}");
+    let state = cli.ok(&["vault-key", "--name", "operator"]);
+    assert!(
+        state.contains("key 3 is current, 0 of its leaves reserved") && !state.contains("pending"),
+        "{state}"
+    );
     assert!(cli.ok(&["status"]).contains(": backed"));
 }

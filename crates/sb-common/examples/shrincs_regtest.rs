@@ -114,7 +114,13 @@ fn main() -> Result<()> {
                 value: Amount::from_sat(1_000),
                 script_pubkey: to.clone(),
             }];
-            let plan = sb_common::funding::plan_inputs(&coins, &probe, FEE_RATE, false)?;
+            let plan = sb_common::funding::plan_inputs(
+                &coins,
+                &probe,
+                FEE_RATE,
+                &ScriptBuf::new(),
+                false,
+            )?;
             let outputs = vec![TxOut {
                 value: Amount::from_sat(value.checked_sub(plan.fee).context("fee")?),
                 script_pubkey: to,

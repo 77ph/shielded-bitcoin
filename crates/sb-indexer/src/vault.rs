@@ -104,6 +104,12 @@ pub struct LeafUse {
     #[serde(with = "hexbytes::bytes")]
     pub script: Vec<u8>,
     pub depth: u8,
+    /// The counter the signature's leaf index names
+    /// (`sb_shrincs::counter_of_signature`): exact where the depth alone
+    /// would leave the last two leaves undecided. Absent in a ledger from
+    /// before the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub counter: Option<u64>,
 }
 
 /// A burn an output of a vault spend paid exactly.
@@ -235,6 +241,20 @@ impl VaultLedger {
         self.unspent_index(op).is_some()
     }
 
+    /// The vault's unspent outputs on `script`, as the replayed blocks
+    /// show them: what a signer with one-time leaves asks the node about
+    /// before it signs (`docs/POST-QUANTUM.md` §5.1k).
+    pub fn unspent_of(&self, script: &Script) -> Vec<OutPoint> {
+        self.outputs
+            .iter()
+            .filter(|o| o.spent_at.is_none() && o.script.as_slice() == script.as_bytes())
+            .map(|o| OutPoint {
+                txid: bitcoin::Txid::from_byte_array(o.txid),
+                vout: o.vout,
+            })
+            .collect()
+    }
+
     /// How many stateful SHRINCS signatures the chain shows under `script`
     /// (a vault under the drafted rules): a lower bound on the counter of
     /// the key behind it, which a signer that has lost its state reads
@@ -254,19 +274,22 @@ impl VaultLedger {
 
     /// The least counter a wallet may sign with next under `script`, from
     /// the chain alone: one past the highest counter any stateful
-    /// signature there can have used (a leaf's depth names its counter, the
-    /// deepest leaf one of two: the higher is taken), and at least the
-    /// number of such signatures. A wallet whose counter is below this
-    /// has a history the chain contradicts — a restored copy — and must
-    /// not sign statefully under the key again.
+    /// signature there used (read off the signature's leaf index; for a
+    /// use recorded before that was read, the higher of the two counters
+    /// its depth can mean), and at least the number of such signatures. A
+    /// wallet whose counter is below this has a history the chain
+    /// contradicts — a restored copy — and must not sign statefully under
+    /// the key again.
     pub fn stateful_bound(&self, script: &Script, structure: sb_shrincs::Structure) -> u64 {
-        let by_depth = self
+        let by_leaf = self
             .leaf_uses_of(script)
-            .filter_map(|u| sb_shrincs::counters_of_depth(structure, u.depth))
-            .map(|(_, hi)| hi + 1)
+            .filter_map(|u| match u.counter {
+                Some(c) => Some(c + 1),
+                None => sb_shrincs::counters_of_depth(structure, u.depth).map(|(_, hi)| hi + 1),
+            })
             .max()
             .unwrap_or(0);
-        by_depth.max(self.stateful_uses(script))
+        by_leaf.max(self.stateful_uses(script))
     }
 
     fn unspent_index(&self, op: &OutPoint) -> Option<usize> {
@@ -387,6 +410,10 @@ impl VaultLedger {
                         leaf_uses.push(LeafUse {
                             script: script.clone(),
                             depth,
+                            counter: sb_shrincs::counter_of_signature(
+                                sb_shrincs::Structure::vault(),
+                                &sig,
+                            ),
                         });
                     }
                 }
@@ -890,11 +917,13 @@ mod tests {
             vec![
                 LeafUse {
                     script: v.to_bytes(),
-                    depth: 1
+                    depth: 1,
+                    counter: Some(0)
                 },
                 LeafUse {
                     script: v.to_bytes(),
-                    depth: 8
+                    depth: 8,
+                    counter: Some(7)
                 }
             ]
         );
@@ -906,17 +935,38 @@ mod tests {
         let other = ScriptBuf::from_bytes(vec![0x51]);
         assert_eq!(l.stateful_uses(&other), 0);
         assert_eq!(l.stateful_bound(&other, shape), 0);
-        // the deepest leaf is one of two counters: the higher is assumed,
-        // which leaves the key exhausted
+        // the deepest leaf is one of two counters: the signature's index
+        // tells them apart, so an honest wallet at its last leaf (counter 15
+        // after 14's spend) is not refused; a use recorded without the index
+        // (a ledger from before the field) falls back to the higher
         let mut spend2 = pay(vec![(v.clone(), 58_000)], vec![(spend.compute_txid(), 0)]);
         spend2.input[0].witness = sb_shrincs::script::witness(
+            &[],
+            &key.sign_stateful(b"m", 14).unwrap(),
+            &leaf,
+            &control,
+        );
+        l.scan_tx(3, &spend2, &v, vec![]);
+        assert_eq!(l.spends[1].leaf_uses[0].counter, Some(14));
+        assert_eq!(l.stateful_bound(&v, shape), 15);
+        let mut spend3 = pay(vec![(v.clone(), 57_000)], vec![(spend2.compute_txid(), 0)]);
+        spend3.input[0].witness = sb_shrincs::script::witness(
             &[],
             &key.sign_stateful(b"m", 15).unwrap(),
             &leaf,
             &control,
         );
-        l.scan_tx(3, &spend2, &v, vec![]);
+        l.scan_tx(4, &spend3, &v, vec![]);
         assert_eq!(l.stateful_bound(&v, shape), 16);
+        l.spends[2].leaf_uses[0].counter = None;
+        assert_eq!(l.stateful_bound(&v, shape), 16);
+        l.spends[1].leaf_uses[0].counter = None;
+        l.spends[2].leaf_uses.clear();
+        assert_eq!(
+            l.stateful_bound(&v, shape),
+            16,
+            "depth 15 alone names 14 or 15"
+        );
         // today's vault: a P2WPKH script, no leaf use whatever the witness
         let w = vault();
         let mut t = VaultLedger::default();

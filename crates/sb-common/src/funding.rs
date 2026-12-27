@@ -143,16 +143,18 @@ pub struct Plan {
 /// then largest first (the fewest inputs, so the fewest addresses tied
 /// together by one transaction), until the coins cover the outputs, the
 /// fee and a dust-sized change; every coin if they never do (the caller
-/// tells), and every coin with `sweep` (a vault's succession with nothing
-/// to pay moves all of it to the next script). The caller says so: outputs
-/// that add up to nothing are no sign of it, an OP_RETURN transfer's
-/// carrier being one, and that payment takes one coin. Public so that a
-/// signer with leaves to reserve can plan before it reserves exactly the
-/// leaves the payment will use.
+/// tells), and every coin with `sweep` (a vault's succession moves all of
+/// it to the next script). The caller says so: outputs that add up to
+/// nothing are no sign of it, an OP_RETURN transfer's carrier being one,
+/// and that payment takes one coin. The fee counts a change output paying
+/// `change` (a P2WPKH's 31 vB, a P2MR's 43). Public so that a signer with
+/// leaves to reserve can plan before it reserves exactly the leaves the
+/// payment will use.
 pub fn plan_inputs(
     coins: &[Spendable],
     outputs: &[TxOut],
     fee_rate: u64,
+    change: &bitcoin::Script,
     sweep: bool,
 ) -> Result<Plan> {
     let target: u64 = outputs
@@ -183,9 +185,10 @@ pub fn plan_inputs(
             .checked_add(c.utxo.value)
             .context("the coins' values overflow")?;
         // P2WPKH input ≈ 68 vB, a SHRINCS input its signature's size
-        // (sb_shrincs::input_vbytes), change output 31 vB, overhead ≈ 11 vB
+        // (sb_shrincs::input_vbytes), the change output at its script's
+        // size, overhead ≈ 11 vB
         in_bytes += c.spender.vbytes();
-        let vbytes = 11 + in_bytes + out_bytes + 31;
+        let vbytes = 11 + in_bytes + out_bytes + 9 + change.len() as u64;
         plan.fee = vbytes.checked_mul(fee_rate).context("the fee overflows")?;
         let need = target
             .checked_add(plan.fee)
@@ -385,7 +388,7 @@ impl FundingWallet {
             .iter()
             .try_fold(0u64, |a, o| a.checked_add(o.value.to_sat()))
             .context("the outputs' values overflow")?;
-        let plan = plan_inputs(coins, &outputs, fee_rate, sweep)?;
+        let plan = plan_inputs(coins, &outputs, fee_rate, &change, sweep)?;
         let inputs: Vec<&Spendable> = plan.inputs.iter().map(|&i| &coins[i]).collect();
         let (total, fee) = (plan.total, plan.fee);
         if inputs.is_empty() {
@@ -508,6 +511,21 @@ pub trait Publisher {
         addresses.iter().map(|a| self.utxos(a)).collect()
     }
     fn broadcast(&self, tx: &Transaction) -> Result<Txid>;
+    /// Every transaction this node knows — in a block or in its mempool —
+    /// that spends one of `outpoints` (each of them must be asked about: a
+    /// signer with one-time leaves reads this before it signs, so that a
+    /// spend another copy of the wallet signed is seen whether it waits in
+    /// the mempool or sits in a block the wallet's own ledger has not read;
+    /// `docs/POST-QUANTUM.md` §5.1k), and any others the backend lists for
+    /// `address`. May return more than the spenders; the caller filters.
+    /// An answer the backend cannot give completely — an outpoint it shows
+    /// spent whose spender it cannot return included — is an error, never
+    /// a shorter list.
+    fn spenders_seen(&self, address: &Address, outpoints: &[OutPoint]) -> Result<Vec<Transaction>>;
+}
+
+fn tx_from_hex(hex: &str) -> Result<Transaction> {
+    bitcoin::consensus::deserialize(&hex::decode(hex.trim()).context("tx hex")?).context("tx bytes")
 }
 
 /// Esplora HTTP (`/address/:addr/utxo`, `POST /tx`).
@@ -561,6 +579,45 @@ impl Publisher for EsploraPublisher {
         let txid = resp.into_string()?;
         txid.trim().parse().context("txid")
     }
+
+    /// `/tx/:txid/outspend/:vout` for every outpoint (exact, one answer
+    /// each, confirmed or not), plus `/address/:addr/txs/mempool` (which
+    /// Esplora caps, so it is the extra, not the ground); `/tx/:txid/hex`
+    /// for each spender.
+    fn spenders_seen(&self, address: &Address, outpoints: &[OutPoint]) -> Result<Vec<Transaction>> {
+        let mut txids: Vec<String> = Vec::new();
+        for o in outpoints {
+            let url = format!("{}/tx/{}/outspend/{}", self.base, o.txid, o.vout);
+            let v: serde_json::Value =
+                crate::net::json(crate::net::get(&url).context("esplora outspend")?)?;
+            let spent = v["spent"].as_bool().context("outspend: spent")?;
+            if !spent {
+                continue;
+            }
+            let txid = v["txid"].as_str().context("outspend: txid")?;
+            if !txids.iter().any(|t| t == txid) {
+                txids.push(txid.to_string());
+            }
+        }
+        let url = format!("{}/address/{}/txs/mempool", self.base, address);
+        let list: Vec<serde_json::Value> =
+            crate::net::json(crate::net::get(&url).context("esplora mempool")?)?;
+        for t in list {
+            let txid = t["txid"].as_str().context("txid")?;
+            if !txids.iter().any(|x| x == txid) {
+                txids.push(txid.to_string());
+            }
+        }
+        let mut out = Vec::new();
+        for txid in txids {
+            let url = format!("{}/tx/{}/hex", self.base, txid);
+            let hex = crate::net::get(&url)
+                .context("esplora tx hex")?
+                .into_string()?;
+            out.push(tx_from_hex(&hex)?);
+        }
+        Ok(out)
+    }
 }
 
 /// Electrum server: `listunspent` by scripthash and `transaction.broadcast`.
@@ -588,6 +645,32 @@ impl Publisher for ElectrumPublisher {
         self.electrum
             .broadcast(tx)
             .map_err(|e| anyhow!("electrum broadcast: {e}"))
+    }
+
+    /// `scripthash.get_history` (every transaction of the script the
+    /// server knows, in blocks and in its mempool), then `transaction.get`
+    /// for each.
+    fn spenders_seen(
+        &self,
+        address: &Address,
+        _outpoints: &[OutPoint],
+    ) -> Result<Vec<Transaction>> {
+        let txids = self
+            .electrum
+            .history_txids(&address.script_pubkey())
+            .map_err(|e| anyhow!("electrum get_history: {e}"))?;
+        let mut out = Vec::new();
+        for txid in txids {
+            let hex = self
+                .electrum
+                .call(
+                    "blockchain.transaction.get",
+                    serde_json::json!([txid.to_string()]),
+                )
+                .map_err(|e| anyhow!("electrum transaction.get: {e}"))?;
+            out.push(tx_from_hex(hex.as_str().context("tx hex")?)?);
+        }
+        Ok(out)
     }
 }
 
@@ -643,6 +726,77 @@ impl Publisher for RpcPublisher {
             .call("sendrawtransaction", serde_json::json!([hex]))
             .map_err(|e| anyhow!("sendrawtransaction: {e}"))?;
         res.as_str().context("txid")?.parse().context("txid")
+    }
+
+    /// `gettxout` for every outpoint (spent, in a block or in the mempool,
+    /// when the node has no entry), `gettxspendingprevout` for the mempool's
+    /// spenders and `getrawtransaction` for each; an outpoint the node
+    /// shows spent with no mempool spender sits in a block this wallet's
+    /// ledger has not read, or on another fork, and is an error.
+    fn spenders_seen(
+        &self,
+        _address: &Address,
+        outpoints: &[OutPoint],
+    ) -> Result<Vec<Transaction>> {
+        if outpoints.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut gone: Vec<OutPoint> = Vec::new();
+        for o in outpoints {
+            let res = self
+                .rpc
+                .call(
+                    "gettxout",
+                    serde_json::json!([o.txid.to_string(), o.vout, true]),
+                )
+                .map_err(|e| anyhow!("gettxout: {e}"))?;
+            if res.is_null() {
+                gone.push(*o);
+            }
+        }
+        let asked: Vec<serde_json::Value> = outpoints
+            .iter()
+            .map(|o| serde_json::json!({"txid": o.txid.to_string(), "vout": o.vout}))
+            .collect();
+        let res = self
+            .rpc
+            .call("gettxspendingprevout", serde_json::json!([asked]))
+            .map_err(|e| anyhow!("gettxspendingprevout: {e}"))?;
+        let answers = res
+            .as_array()
+            .context("gettxspendingprevout: not an array")?;
+        if answers.len() != outpoints.len() {
+            bail!(
+                "gettxspendingprevout answered for {} of {} outpoints",
+                answers.len(),
+                outpoints.len()
+            );
+        }
+        let mut seen: Vec<String> = Vec::new();
+        let mut out = Vec::new();
+        for (o, r) in outpoints.iter().zip(answers) {
+            let txid = match &r["spendingtxid"] {
+                serde_json::Value::Null => {
+                    if gone.contains(o) {
+                        bail!(
+                            "the node shows {o} spent in a block this wallet's ledger has not read (or on another fork): run `sb sync` and run again"
+                        );
+                    }
+                    continue;
+                }
+                v => v.as_str().context("gettxspendingprevout: spendingtxid")?,
+            };
+            if seen.iter().any(|s| s == txid) {
+                continue;
+            }
+            seen.push(txid.to_string());
+            let hex = self
+                .rpc
+                .call("getrawtransaction", serde_json::json!([txid]))
+                .map_err(|e| anyhow!("getrawtransaction: {e}"))?;
+            out.push(tx_from_hex(hex.as_str().context("tx hex")?)?);
+        }
+        Ok(out)
     }
 }
 
@@ -718,6 +872,13 @@ mod tests {
         fn broadcast(&self, tx: &Transaction) -> Result<Txid> {
             self.1.borrow_mut().push(tx.clone());
             Ok(tx.compute_txid())
+        }
+        fn spenders_seen(
+            &self,
+            _address: &Address,
+            _outpoints: &[OutPoint],
+        ) -> Result<Vec<Transaction>> {
+            Ok(self.1.borrow().clone())
         }
     }
 
@@ -1012,14 +1173,15 @@ mod tests {
             value: Amount::from_sat(120_000),
             script_pubkey: dest,
         };
-        let plan = plan_inputs(&coins, std::slice::from_ref(&out), 2, false).unwrap();
+        let plan = plan_inputs(&coins, std::slice::from_ref(&out), 2, &vault, false).unwrap();
         assert_eq!(
             plan.inputs,
             vec![0, 1],
             "largest first, then the funding coin"
         );
         let sig_len = sb_shrincs::stateful_signature_len(key.structure(), 3).unwrap();
-        let vbytes = 11 + sb_shrincs::input_vbytes(sig_len) + 68 + (9 + 22) + 31;
+        // the change is the vault's P2MR output, 43 vB
+        let vbytes = 11 + sb_shrincs::input_vbytes(sig_len) + 68 + (9 + 22) + 43;
         assert_eq!(plan.fee, 2 * vbytes);
         let (tx, change) = wallet
             .build_tx_spending(
@@ -1120,7 +1282,8 @@ mod tests {
             value: Amount::ZERO,
             script_pubkey: ScriptBuf::new_op_return([7u8; 4]),
         };
-        let plan = plan_inputs(&coins, std::slice::from_ref(&mark), 1, true).unwrap();
+        let change = ScriptBuf::new_p2wpkh(&bitcoin::WPubkeyHash::from_byte_array([9u8; 20]));
+        let plan = plan_inputs(&coins, std::slice::from_ref(&mark), 1, &change, true).unwrap();
         assert_eq!(plan.inputs, vec![2, 0, 1]);
         assert_eq!(plan.total, 60_000);
         assert_eq!(
@@ -1129,13 +1292,13 @@ mod tests {
         );
         // no outputs at all: the same
         assert_eq!(
-            plan_inputs(&coins, &[], 1, true).unwrap().inputs,
+            plan_inputs(&coins, &[], 1, &change, true).unwrap().inputs,
             vec![2, 0, 1]
         );
         // the same mark without the sweep (an OP_RETURN transfer's carrier
         // is such an output): the first coin that covers the fee
         assert_eq!(
-            plan_inputs(&coins, std::slice::from_ref(&mark), 1, false)
+            plan_inputs(&coins, std::slice::from_ref(&mark), 1, &change, false)
                 .unwrap()
                 .inputs,
             vec![2]
@@ -1146,7 +1309,7 @@ mod tests {
             script_pubkey: ScriptBuf::new_op_return([7u8; 4]),
         };
         assert_eq!(
-            plan_inputs(&coins, std::slice::from_ref(&pay), 1, false)
+            plan_inputs(&coins, std::slice::from_ref(&pay), 1, &change, false)
                 .unwrap()
                 .inputs,
             vec![2]

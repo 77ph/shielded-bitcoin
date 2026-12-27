@@ -13,6 +13,6 @@ pub use builder::{
 pub use payout::{PaidPayout, PendingPayout};
 pub use scan::{ReceivedNote, SentNote, scan_incoming, scan_outgoing};
 pub use wallet::{
-    HtlcLeafUse, K_WALLET, NoteRecord, PayoutRecord, SentRecord, SwapRecord, VaultPqState, Wallet,
-    WalletError, anchor_for,
+    HtlcLeafUse, K_WALLET, NoteRecord, PayoutRecord, PendingSuccession, SentRecord, SwapRecord,
+    VaultPqState, Wallet, WalletError, anchor_for, load_vault_pq, save_vault_pq, vault_pq_path,
 };

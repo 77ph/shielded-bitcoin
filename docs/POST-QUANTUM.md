@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.60)
+# The post-quantum thread: a study before any code (draft v2.61)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -3694,7 +3694,78 @@ planner now sweeps every coin for that succession (v2.58; the caller
 asks for the sweep, since an OP_RETURN transfer's outputs add up to
 nothing as well and must take one coin). The
 product's own payout is accepted by a regtest node of the rules in "On
-the node" below.
+the node" below. *The review of that build (26 December; v2.61):* the
+counter lived in the wallet file, which every command saves, so a
+`send` that loaded before a payout reserved a leaf wrote the old counter
+back; the recovery counted the next key from the wallet's state, so a
+copy from before a succession could not recover; the chain-read bound
+took the higher of the two counters the deepest leaf can mean and
+refused an honest wallet at its last leaf; a succession's signed bytes
+were not kept, so between its signature and its block the wallet was
+told to recover; leaves were reserved before the checks that could
+still refuse; a succession riding on a payout left the other coins on
+the retired key. Since v2.61 the state is a file of its own written only
+by the payout path under its lock and never lower; the recovery counts
+from the key the chain shows; the ledger reads the counter off the
+signature's leaf index (`counter_of_signature`), exact to the leaf;
+the succession is kept with its bytes and sent again, and a run before
+its block is told to wait; every check comes before the reservation;
+every succession moves every coin (`BOUNDARY.md` "The vault's scheme").
+A reorganisation that drops a confirmed succession's block leaves the
+chain at the old key and the state at the new; the next run meets the
+mismatch, and the recovery sweeps the old key to the new one through
+the stateless half, so the old key's leaves are never used again at
+the cost of one stateless sweep (the auditor's question on the pass);
+if the state had already moved past the dropped succession's key, the
+recovery moves the coins to the state's key and its counter stands,
+since that key's leaves may be on the chain. *The second pass of the
+review (27 December):* the chain-read bound counted the blocks' spends
+only, so a copy of the wallet from before a payout — a backup restored,
+a standby started — met the same counter while the payout waited for
+its block, and would have signed the same leaf over another message;
+the files cannot tell two copies apart, but the network can: the bound
+now counts the mempool's spends of the key as well, and the copy is
+refused and sent to the recovery. The focused pass on that fix found
+the bound still the maximum of two readings that could each fall
+short — the blocks' half read from a ledger that may be behind the
+node, the mempool's half from a query keyed on the coins this run
+would spend (Core RPC) or on a capped address list (Esplora) — and a
+guard against a one-time leaf's reuse must fail closed, so the bound
+is now built to be complete or to refuse: the payout path first
+requires the ledger's last block to be the chain source's at that
+height, by hash, and the chain source's tip no higher (`run sb sync
+first` otherwise; the hash, because a fork of equal height could hold
+the spend); the question to the publisher's node is asked about every
+unspent output of the key's script the ledger shows (`unspent_of`),
+not the coins of this run, and it counts every spend that node knows,
+in its mempool or in its blocks, since the publisher may be another
+node than the chain source (a light client's indexer and its full
+node; `--publish-via`) and a spend confirmed there before the ledger
+read it must count; Core RPC answers with `gettxout` (gone: spent
+somewhere) and `gettxspendingprevout` (the mempool's spender), and an
+output gone with no mempool spender is an error — a block the ledger
+has not read, or another fork — rather than a smaller count; Esplora
+answers with `/tx/:txid/outspend/:vout` for each (exact, one answer
+each, confirmed or not) and the capped `/address/:a/txs/mempool` only
+as an extra; Electrum with `get_history`, blocks and mempool alike; an
+answer a backend cannot give completely is an error, never a shorter
+list (`spenders_seen`); and the chain source's tip is read again after
+the publisher, by height and hash, so a block that arrived between the
+ledger's check and the publisher's reading — which could carry the
+spend the mempool no longer holds — refuses the run rather than
+slipping between the two halves. The fourth round of the pass found
+the second node (the publisher) and the equal-height fork; both are in
+the paragraph above.
+What remains is a copy whose node has not seen the spend — a
+partition, or a transaction never relayed — which is the operator's
+network, not the wallet's files. The payout lock is
+an OS lock (`flock`) released with the process, so a run that died
+leaves nothing to remove and two runs cannot both read a counter
+before either writes it. The e2e now runs the recovery from a copy
+that names the retired key (to the key after the chain's), a copy from
+before a payout against the mempool, a run against a ledger behind the
+node, a run between a succession's signature and its block, and the
+sweep of a succession with nothing pending.
 *And the swap's HTLC (v2.58, row 10 of §6.1):* a deployment whose swap
 section says `htlc_scheme: shrincs` makes the Bitcoin HTLC the P2MR
 output of §5.1i's two leaves, with a SHRINCS key per swap and party
@@ -4415,7 +4486,7 @@ version of the study that moves a row says so in the changelog.
 | 1 | Does the witness carrier fit Bitcoin's next output type? | yes for both families, on the drafts; **a node built from one draft mined the reveal** (regtest), and since 13 December the draft's own relay rule passes it between nodes | §5.1d, §5.1f |
 | 2 | What does a signature cost the carrier and the boundary? | computed; the reveal's SHRINCS rows measured against the reference; **the P-521 and hybrid rows measured on SHRINCSnet (a public test network running the draft)** under a draft of 22 December that fixes the encoding: the inputs within half a vbyte of the estimates, the reveals 12 vB above for the output script's size | §5.1d, §5.1e, §5.1j |
 | 3 | How does a reveal key keep its state? | it keeps none: one key, one message, by derivation; run in the experiment (§5.1e) and **in the wallet** (v2.59: `carrier: witness-shrincs`, the key derived per pair in the fee wallet, the entry's record and its refusals), the wallet's own pair accepted by a regtest node of the rules | §5.1e, §5.1k |
-| 4 | How does the vault's key keep its state, one key signing every payout? | analysed and **run on a regtest node**: a key of 16 leaves signs 16 payouts (277–333 vB against 141 today) and hands the vault on through the change; the stateless half moves the coins once after a restore, and a withheld payout cannot follow; the ledger's rule for the chain of scripts **in `sb`** (v2.52: the succession mark, `sb payouts --succeed`); **the signer itself in `sb`** (v2.57: `vault_scheme: shrincs`, leaf reservation before signing, the chain-read counter bound, succession and recovery), its payouts accepted by a regtest node of the rules (v2.58) | §5.1d, §5.1h, §5.1k |
+| 4 | How does the vault's key keep its state, one key signing every payout? | analysed and **run on a regtest node**: a key of 16 leaves signs 16 payouts (277–333 vB against 141 today) and hands the vault on through the change; the stateless half moves the coins once after a restore, and a withheld payout cannot follow; the ledger's rule for the chain of scripts **in `sb`** (v2.52: the succession mark, `sb payouts --succeed`); **the signer itself in `sb`** (v2.57: `vault_scheme: shrincs`, leaf reservation before signing, the chain-read counter bound, succession and recovery; v2.61, after review: the state in its own file, never lowered; the bound exact to the leaf; the recovery from the chain's key; the signed succession kept; checks before reservation; every succession a full sweep), its payouts accepted by a regtest node of the rules (v2.58) | §5.1d, §5.1h, §5.1k |
 | 5 | Does variant B have a carrier? | **yes under P2MR with OP_CHECKSHRINCS**: a 123.5 KB batch envelope relayed and mined on regtest; no under a script limit of 10 000 bytes, where a reveal over several inputs is not designed | §5.1g, §5.1d |
 | 6 | Is there a hash-based zero-knowledge proof within the footprint gate? | not one per transfer (69 KB at best); **yes for a batch of two or more under one recursive proof**, 2.4–15 KB per transfer measured | §4.0, §4.0a |
 | 7 | What does one replay step cost in a hash-based system? | **a pool runs end to end, through blocks** (sizes read against note 000012's hash-based ledgers in §5.5): a maker writes envelopes, a node carries them under P2MR and SHRINCS, a follower with no secret builds the steps from what the blocks give back and ends in the maker's state; 4–10 s a step, a 125 KB client proof; with burns, the sums minted and burned, heights and the aggregator's fee note inside the step; the vault's rule over the log is not run | §4.0b–§4.0e |
@@ -4527,6 +4598,17 @@ Machine's copy, arXiv directly):
 
 ## 8. Changelog
 
+* **v2.61** (27 December 2026) — the vault's key signer in `sb` after
+  the review of its first build (row 4 of §6.1): the key's state in a
+  file of its own, written only under the payout lock and never lower
+  than it holds; the ledger's counter bound read off the signature's
+  leaf index (`sb_shrincs::counter_of_signature`), so the last leaf is
+  not refused; the recovery's next key counted from the chain's current
+  key; the signed succession kept with its bytes and sent again, a run
+  before its block told to wait; every refusal and deferral before the
+  leaf reservation; every succession a sweep of every coin; the change
+  output counted at its script's size in the fee; BOUNDARY "The vault's
+  scheme". End to end over the mock chain.
 * **v2.60** (27 December 2026) — the swap's HTLC keys in `sb` keep no
   counter (row 10 of §6.1, after the review of the first build): the
   agreement fixes both spends' fee rate, the one stateful leaf signs the

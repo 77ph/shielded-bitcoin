@@ -305,6 +305,10 @@ pub enum WalletError {
     WrongPassphrase,
     #[error("no unspent locked note (or sent locked note) with that lock")]
     NoSuchLockedNote,
+    #[error(
+        "the vault key's file holds key {key_index} at counter {counter}, past this run's state: another run reserved leaves meanwhile; run again"
+    )]
+    StaleVaultState { key_index: u32, counter: u64 },
 }
 
 impl From<CryptoError> for WalletError {
@@ -354,6 +358,66 @@ pub struct VaultPqState {
     pub key_index: u32,
     /// Leaves of the current key reserved so far: the next counter to sign with.
     pub counter: u64,
+    /// A succession this wallet signed and the chain has not shown yet:
+    /// sent again at each run and kept until the chain's current script
+    /// is this key's, so that the gap between a signature and its block
+    /// is told from a real mismatch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_succession: Option<PendingSuccession>,
+}
+
+/// The signed succession a [`VaultPqState`] waits on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingSuccession {
+    pub txid: String,
+    pub tx_hex: String,
+    /// The key the vault is handed from.
+    pub from_index: u32,
+}
+
+/// The vault key's state lives in a file of its own beside the wallet
+/// (`<name>.vault-pq.json`; a key index and a counter are no secret), so
+/// that no other command's save of the wallet writes an older counter back
+/// over a reserved leaf: only the payout path writes it, and never lower.
+pub fn vault_pq_path(wallet_path: &Path) -> std::path::PathBuf {
+    wallet_path.with_extension("vault-pq.json")
+}
+
+/// The state in its file, `None` when there is none yet.
+pub fn load_vault_pq(wallet_path: &Path) -> Result<Option<VaultPqState>, WalletError> {
+    match std::fs::read_to_string(vault_pq_path(wallet_path)) {
+        Ok(text) => Ok(Some(serde_json::from_str(&text)?)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Write the state, durably (the file flushed, renamed into place, the
+/// directory flushed), and never lower than the file holds: a state whose
+/// `(key_index, counter)` is below the file's is another run's past, and
+/// writing it would hand a reserved leaf back.
+pub fn save_vault_pq(wallet_path: &Path, state: &VaultPqState) -> Result<(), WalletError> {
+    let path = vault_pq_path(wallet_path);
+    if let Some(on_disk) = load_vault_pq(wallet_path)?
+        && (on_disk.key_index, on_disk.counter) > (state.key_index, state.counter)
+    {
+        return Err(WalletError::StaleVaultState {
+            key_index: on_disk.key_index,
+            counter: on_disk.counter,
+        });
+    }
+    let tmp = path.with_extension("tmp");
+    write_private(&tmp, serde_json::to_string_pretty(state)?.as_bytes())?;
+    std::fs::rename(&tmp, &path)?;
+    if let Some(dir) = path.parent() {
+        let d = std::fs::File::open(if dir.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            dir
+        })?;
+        d.sync_all()?;
+    }
+    Ok(())
 }
 
 impl Wallet {

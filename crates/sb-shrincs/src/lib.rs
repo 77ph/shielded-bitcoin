@@ -280,9 +280,73 @@ pub fn counters_of_depth(structure: Structure, depth: u8) -> Option<(u64, u64)> 
     }
 }
 
+/// The leaf index a stateful signature names: after its first byte (the
+/// height) and the 16-byte randomizer, `ceil(depth / 8)` bytes big-endian,
+/// as the reference's wire format lays them out. `None` for the stateless
+/// half or a signature too short to hold them.
+pub fn leaf_index(sig: &[u8]) -> Option<u64> {
+    let depth = usize::from(leaf_depth(sig)?);
+    let size = depth.div_ceil(8);
+    if size > 8 {
+        return None;
+    }
+    let bytes = sig.get(1 + 16..1 + 16 + size)?;
+    let mut padded = [0u8; 8];
+    padded[8 - size..].copy_from_slice(bytes);
+    Some(u64::from_be_bytes(padded))
+}
+
+/// The counter a stateful signature under an unbalanced tree used, read
+/// from its leaf's depth and index: a leaf above the tree's depth is
+/// counter `depth - 1`, and at the tree's depth the index tells the last
+/// two apart (index 1 is counter `d - 1`, index 0 is counter `d`), where
+/// [`counters_of_depth`] alone can only name both. What the ledger reads
+/// off a witness so that an honest wallet at its last leaf is not refused.
+pub fn counter_of_signature(structure: Structure, sig: &[u8]) -> Option<u64> {
+    let depth = leaf_depth(sig)?;
+    let index = leaf_index(sig)?;
+    let d = structure.depth();
+    if depth == 0 || depth > d {
+        return None;
+    }
+    match (depth == d, index) {
+        (true, 1) => Some(u64::from(d) - 1),
+        (true, 0) => Some(u64::from(d)),
+        (false, 1) => Some(u64::from(depth) - 1),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_signature_names_its_counter() {
+        // every counter of the vault's tree reads back, the last two told
+        // apart by the leaf index where the depth alone names both
+        let k = key();
+        for c in 0..16u64 {
+            let sig = k.sign_stateful(&[2u8; 32], c).unwrap();
+            assert_eq!(counter_of_signature(k.structure(), &sig), Some(c), "{c}");
+            let (lo, hi) = counters_of_depth(k.structure(), leaf_depth(&sig).unwrap()).unwrap();
+            assert!((lo..=hi).contains(&c));
+        }
+        assert_eq!(
+            counter_of_signature(k.structure(), &k.sign_stateless(&[2u8; 32], None).unwrap()),
+            None
+        );
+        let h = Key::derive(&[8u8; 32], "sb/v1/htlc/shrincs/x/x", Structure::htlc()).unwrap();
+        for c in 0..2u64 {
+            let sig = h.sign_stateful(&[3u8; 32], c).unwrap();
+            assert_eq!(counter_of_signature(h.structure(), &sig), Some(c));
+        }
+        // read against another shape, the depth is past the tree
+        assert_eq!(
+            counter_of_signature(Structure::htlc(), &k.sign_stateful(&[2u8; 32], 5).unwrap()),
+            None
+        );
+    }
 
     fn key() -> Key {
         Key::derive(&[7u8; 32], "sb/v1/vault/shrincs/0", Structure::vault()).unwrap()

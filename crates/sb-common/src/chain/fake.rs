@@ -146,6 +146,45 @@ impl Shared {
         json!({"confirmed": false})
     }
 
+    /// Every transaction that pays `script` or spends an output of it,
+    /// with its height (`None`: in the mempool).
+    fn txs_touching(&self, script: &ScriptBuf) -> Vec<(Transaction, Option<u32>)> {
+        let chain = self.chain.lock().unwrap();
+        let mempool = self.mempool.lock().unwrap();
+        let start = chain.start_height();
+        let mut all: Vec<(Transaction, Option<u32>)> = Vec::new();
+        for (i, b) in chain.blocks().iter().enumerate() {
+            for t in &b.txdata {
+                all.push((t.clone(), Some(start + i as u32)));
+            }
+        }
+        for t in mempool.iter() {
+            all.push((t.clone(), None));
+        }
+        let outputs_of: HashSet<OutPoint> = all
+            .iter()
+            .flat_map(|(t, _)| {
+                let txid = t.compute_txid();
+                t.output
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, o)| o.script_pubkey == *script)
+                    .map(move |(vout, _)| OutPoint {
+                        txid,
+                        vout: vout as u32,
+                    })
+            })
+            .collect();
+        all.into_iter()
+            .filter(|(t, _)| {
+                t.output.iter().any(|o| o.script_pubkey == *script)
+                    || t.input
+                        .iter()
+                        .any(|i| outputs_of.contains(&i.previous_output))
+            })
+            .collect()
+    }
+
     fn find_tx(&self, txid: &Txid) -> Option<Transaction> {
         let chain = self.chain.lock().unwrap();
         chain
@@ -322,6 +361,72 @@ fn esplora(s: &Shared, path: &str) -> (u16, &'static str, Vec<u8>) {
                 .collect();
             (200, "application/json", serde_json::to_vec(&list).unwrap())
         }
+        ["address", addr, "txs", "mempool"] => {
+            drop(chain);
+            let script = addr
+                .parse::<bitcoin::Address<bitcoin::address::NetworkUnchecked>>()
+                .map(|a| a.assume_checked().script_pubkey())
+                .unwrap_or_default();
+            let list: Vec<Value> = s
+                .txs_touching(&script)
+                .into_iter()
+                .filter(|(_, h)| h.is_none())
+                .map(|(t, _)| json!({"txid": t.compute_txid().to_string()}))
+                .collect();
+            (200, "application/json", serde_json::to_vec(&list).unwrap())
+        }
+        ["tx", txid, "outspend", vout] => {
+            drop(chain);
+            let op = txid
+                .parse::<Txid>()
+                .ok()
+                .zip(vout.parse::<u32>().ok())
+                .map(|(txid, vout)| OutPoint { txid, vout });
+            let v = match op {
+                Some(op) => {
+                    let spender = {
+                        let chain = s.chain.lock().unwrap();
+                        let start = chain.start_height();
+                        let mut found: Option<(Transaction, usize, Option<u32>)> = None;
+                        for (i, b) in chain.blocks().iter().enumerate() {
+                            for t in &b.txdata {
+                                if let Some(vin) =
+                                    t.input.iter().position(|i| i.previous_output == op)
+                                {
+                                    found = Some((t.clone(), vin, Some(start + i as u32)));
+                                }
+                            }
+                        }
+                        if found.is_none() {
+                            for t in s.mempool.lock().unwrap().iter() {
+                                if let Some(vin) =
+                                    t.input.iter().position(|i| i.previous_output == op)
+                                {
+                                    found = Some((t.clone(), vin, None));
+                                }
+                            }
+                        }
+                        found
+                    };
+                    match spender {
+                        Some((t, vin, h)) => {
+                            json!({"spent": true, "txid": t.compute_txid().to_string(), "vin": vin,
+                            "status": {"confirmed": h.is_some(), "block_height": h}})
+                        }
+                        None => json!({"spent": false}),
+                    }
+                }
+                None => json!({"spent": false}),
+            };
+            (200, "application/json", serde_json::to_vec(&v).unwrap())
+        }
+        ["tx", txid, "hex"] => {
+            drop(chain);
+            match txid.parse::<Txid>().ok().and_then(|t| s.find_tx(&t)) {
+                Some(tx) => text(hex::encode(serialize(&tx))),
+                None => (404, "text/plain", b"Transaction not found".to_vec()),
+            }
+        }
         ["tx", txid, "status"] => {
             drop(chain);
             let v = txid
@@ -461,6 +566,82 @@ fn rpc(s: &Shared, req: &Value) -> (u16, Value) {
             match hash.and_then(|h| chain.block(&h).ok()) {
                 Some(b) => ok(json!(hex::encode(serialize(&b)))),
                 None => err(-5, "Block not found"),
+            }
+        }
+        Some("gettxout") => {
+            drop(chain);
+            // Core: null once the output is spent, in a block or (with the
+            // third argument) in the mempool
+            let op = params
+                .first()
+                .and_then(|v| v.as_str())
+                .and_then(|t| t.parse::<Txid>().ok())
+                .zip(params.get(1).and_then(|v| v.as_u64()))
+                .map(|(txid, vout)| OutPoint {
+                    txid,
+                    vout: vout as u32,
+                });
+            let v = match op.and_then(|op| {
+                s.find_tx(&op.txid)
+                    .and_then(|t| t.output.get(op.vout as usize).cloned())
+                    .map(|o| (op, o))
+            }) {
+                Some((op, o)) => {
+                    let unspent = s.utxos(&o.script_pubkey).iter().any(|(u, _, _)| *u == op);
+                    if unspent {
+                        json!({"value": o.value.to_btc(), "scriptPubKey": {"hex": hex::encode(o.script_pubkey.as_bytes())}})
+                    } else {
+                        Value::Null
+                    }
+                }
+                None => Value::Null,
+            };
+            ok(v)
+        }
+        Some("gettxspendingprevout") => {
+            drop(chain);
+            let asked = params
+                .first()
+                .and_then(|v| v.as_array())
+                .cloned()
+                .unwrap_or_default();
+            let mempool = s.mempool.lock().unwrap();
+            let answers: Vec<Value> = asked
+                .iter()
+                .map(|a| {
+                    let op = a["txid"]
+                        .as_str()
+                        .and_then(|t| t.parse::<Txid>().ok())
+                        .zip(a["vout"].as_u64())
+                        .map(|(txid, vout)| OutPoint {
+                            txid,
+                            vout: vout as u32,
+                        });
+                    let spender = op.and_then(|op| {
+                        mempool
+                            .iter()
+                            .find(|t| t.input.iter().any(|i| i.previous_output == op))
+                            .map(|t| t.compute_txid().to_string())
+                    });
+                    match spender {
+                        Some(txid) => {
+                            json!({"txid": a["txid"], "vout": a["vout"], "spendingtxid": txid})
+                        }
+                        None => json!({"txid": a["txid"], "vout": a["vout"]}),
+                    }
+                })
+                .collect();
+            ok(Value::Array(answers))
+        }
+        Some("getrawtransaction") => {
+            drop(chain);
+            let txid = params
+                .first()
+                .and_then(|v| v.as_str())
+                .and_then(|t| t.parse::<Txid>().ok());
+            match txid.and_then(|t| s.find_tx(&t)) {
+                Some(tx) => ok(json!(hex::encode(serialize(&tx)))),
+                None => err(-5, "No such mempool or blockchain transaction"),
             }
         }
         Some("scantxoutset") => {
@@ -697,6 +878,35 @@ fn electrum_one(s: &Shared, req: &Value) -> Value {
                 Some(tx) => ok(json!(hex::encode(serialize(&tx)))),
                 None => err("No such mempool or blockchain transaction"),
             }
+        }
+        Some("blockchain.scripthash.get_history") => {
+            drop(chain);
+            let want = params
+                .first()
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let scripts: Vec<ScriptBuf> = {
+                let chain = s.chain.lock().unwrap();
+                chain
+                    .blocks()
+                    .iter()
+                    .flat_map(|b| b.txdata.iter())
+                    .chain(s.mempool.lock().unwrap().iter())
+                    .flat_map(|t| t.output.iter().map(|o| o.script_pubkey.clone()))
+                    .collect()
+            };
+            let list: Vec<Value> = scripts
+                .iter()
+                .find(|sc| scripthash(sc) == want)
+                .map(|sc| {
+                    s.txs_touching(sc)
+                        .into_iter()
+                        .map(|(t, h)| json!({"tx_hash": t.compute_txid().to_string(), "height": h.unwrap_or(0)}))
+                        .collect()
+                })
+                .unwrap_or_default();
+            ok(Value::Array(list))
         }
         Some("blockchain.scripthash.listunspent") => {
             drop(chain);
