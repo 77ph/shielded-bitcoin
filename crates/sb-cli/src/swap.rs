@@ -614,6 +614,7 @@ pub fn run_swap(ctx: &Ctx, cmd: SwapCmd) -> Result<()> {
                 spend_txid: None,
                 htlc_fee_rate,
                 since: None,
+                htlc_leaf0: None,
             });
             w.save(&ctx.wallet_path(&name))?;
             println!("offer written to {} (hash {hash})", out.display());
@@ -682,6 +683,7 @@ pub fn run_swap(ctx: &Ctx, cmd: SwapCmd) -> Result<()> {
                 spend_txid: None,
                 htlc_fee_rate: a.htlc_fee_rate,
                 since: None,
+                htlc_leaf0: None,
             });
             w.save(&ctx.wallet_path(&name))?;
             println!(
