@@ -3758,7 +3758,15 @@ the second node (the publisher) and the equal-height fork; both are in
 the paragraph above.
 What remains is a copy whose node has not seen the spend — a
 partition, or a transaction never relayed — which is the operator's
-network, not the wallet's files. The payout lock is
+network, not the wallet's files. That residual is one node's, so the
+program refuses to sign a stateful payout when `--publish-via` makes
+the publisher a node other than the chain source (the mempool half of
+the bound would be that node's view alone); `payouts
+--accept-publisher-view` records that the operator accepts it and
+makes nothing safer, a recovery (the stateless half) and a listing
+(`--no-broadcast`) are not refused, and the default, one node for both,
+has no such gap. The auditor's pass asked for this refusal after the
+fourth round. The payout lock is
 an OS lock (`flock`) released with the process, so a run that died
 leaves nothing to remove and two runs cannot both read a counter
 before either writes it. The e2e now runs the recovery from a copy

@@ -209,7 +209,11 @@ completely as a refusal, so a copy of the wallet from
 before a payout (a backup restored, a standby started), whether that
 payout waits in the mempool or sits in a block the copy has not read,
 is refused rather than signing the same leaf again; a copy whose node
-has not seen the spend is the operator's network to answer for. The ledger's rules above are the
+has not seen the spend is the operator's network to answer for, and
+since the mempool half of that bound is one node's view, a run whose
+publisher (`--publish-via`) is not the chain source's node is refused
+unless `payouts --accept-publisher-view` records that the operator
+accepts that view, which makes nothing safer. The ledger's rules above are the
 same whatever the scheme; the scheme decides only who signs and how.
 
 The rule gates the two places value moves:

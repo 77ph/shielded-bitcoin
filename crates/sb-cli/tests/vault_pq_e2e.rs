@@ -228,14 +228,63 @@ fn a_shrincs_vault_pays_succeeds_and_recovers() {
     withdraw(&cli, &shared, &mut salt, "alice", "3000", &alice_funding);
     let listed = cli.ok(&["payouts", "--name", "operator", "--no-broadcast"]);
     assert!(listed.contains("1 pending"), "{listed}");
+    // the publisher's node is not the chain source: the mempool half of the
+    // leaf-reuse bound would be that one node's view, so a stateful payout
+    // is refused unless the operator records the acceptance; a listing
+    // signs nothing and is not; the same node under a second spec is the
+    // chain source still
+    let via = format!("rpc:{}:user:pass", http.rpc_url());
+    cli.fails(
+        &[
+            "--publish-via",
+            &via,
+            "payouts",
+            "--name",
+            "operator",
+            "--fee-rate",
+            "1",
+        ],
+        "only as complete as the publisher's node's view",
+    );
+    let listed = cli.ok(&[
+        "--publish-via",
+        &via,
+        "payouts",
+        "--name",
+        "operator",
+        "--no-broadcast",
+    ]);
+    assert!(listed.contains("1 pending"), "{listed}");
+    let same = cli.ok(&[
+        "--publish-via",
+        &cli.chain,
+        "payouts",
+        "--name",
+        "operator",
+        "--no-broadcast",
+    ]);
+    assert!(same.contains("1 pending"), "{same}");
+    assert!(!same.contains("WARNING"), "{same}");
     // a copy of the wallet from before the payment: its files, as a
     // backup would hold them
     let wallet_path = dir.join("wallets").join("operator.json");
     let state_path = dir.join("wallets").join("operator.vault-pq.json");
     let stale_wallet = std::fs::read(&wallet_path).unwrap();
     let stale_state = std::fs::read(&state_path).ok();
-    let paid = cli.ok(&["payouts", "--name", "operator", "--fee-rate", "1"]);
+    // the acceptance recorded: the payout signs on the publisher's node's
+    // view, under the warning
+    let paid = cli.ok(&[
+        "--publish-via",
+        &via,
+        "payouts",
+        "--name",
+        "operator",
+        "--fee-rate",
+        "1",
+        "--accept-publisher-view",
+    ]);
     assert!(paid.contains("paid in"), "{paid}");
+    assert!(paid.contains("WARNING: the mempool half"), "{paid}");
     let state = cli.ok(&["vault-key", "--name", "operator"]);
     assert!(
         state.contains("key 0 is current, 1 of its leaves reserved"),

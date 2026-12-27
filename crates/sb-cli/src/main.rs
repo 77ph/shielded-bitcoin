@@ -359,6 +359,13 @@ enum Cmd {
         /// pending is paid (docs/POST-QUANTUM.md §5.1k, the recovery path).
         #[arg(long, requires = "succeed")]
         recover: bool,
+        /// Sign a vault under the drafted rules although `--publish-via` names a node
+        /// other than the chain source: the mempool half of the key's leaf-reuse bound
+        /// is then that one node's view, and a spend it has not seen lets a copy of this
+        /// wallet sign a one-time leaf again. The flag records that you accept this; it
+        /// makes nothing safer (docs/POST-QUANTUM.md §5.1k, what remains).
+        #[arg(long)]
+        accept_publisher_view: bool,
     },
     /// Operator of a vault under the drafted rules: the single-leaf P2MR script of this
     /// wallet's SHRINCS vault key (the first for `profile-new --vault-script`, the next for a
@@ -533,6 +540,22 @@ impl Ctx {
             return Ok(Box::new(BitcoinCoreRpc::new(parts[2], parts[1], parts[0])));
         }
         bail!("unknown chain spec {spec:?}")
+    }
+
+    /// Whether the publisher is the chain source's own node: no `--publish-via`,
+    /// or one naming the full source `--chain` reads (for `light:<url>|<full>`,
+    /// that full source). The vault key's counter bound asks the publisher's
+    /// node about the mempool, so a second node is a second view of the chain.
+    pub(crate) fn publisher_is_chain_node(&self) -> bool {
+        let full = match self.chain.strip_prefix("light:") {
+            Some(rest) => rest.split_once('|').map(|(_, f)| f),
+            None => Some(self.chain.as_str()),
+        };
+        match (self.publish_via.as_deref(), full) {
+            (None, _) => true,
+            (Some(via), Some(f)) => via == f,
+            (Some(_), None) => false,
+        }
     }
 
     /// UTXO lookup and broadcast through the same backend as `--chain` (for
@@ -2736,6 +2759,7 @@ fn main() -> Result<()> {
             no_broadcast,
             succeed,
             recover,
+            accept_publisher_view,
         } => {
             let boundary = ctx
                 .deployment
@@ -2792,6 +2816,22 @@ fn main() -> Result<()> {
                         ledger_tip.hash
                     );
                 }
+            }
+            // the counter bound's mempool half is the publisher's node's view:
+            // a second node (`--publish-via`) is a second view of the chain,
+            // and a spend it has not seen is a leaf a copy may sign again.
+            // Only the stateful half is at stake: a recovery signs with the
+            // stateless half, a listing signs nothing
+            if pq && !recover && !no_broadcast && !ctx.publisher_is_chain_node() {
+                let note = "the mempool half of the vault key's leaf-reuse bound is only as complete as the publisher's node's view, and `--publish-via` makes that a node other than the chain source: a partition, or a spend that never reached it, lets a restored or standby copy of this wallet sign a one-time leaf again";
+                if !accept_publisher_view {
+                    bail!(
+                        "{note}; drop `--publish-via`, point it at the chain source, or pass `--accept-publisher-view`, which records that you accept this and makes nothing safer"
+                    );
+                }
+                eprintln!(
+                    "WARNING: {note}; `--accept-publisher-view` given: the run signs on that node's view, and the flag makes nothing safer"
+                );
             }
             // the backing rule (docs/BOUNDARY.md, "Supply"): what the vault
             // holds on the chain, less what this wallet signed and the chain

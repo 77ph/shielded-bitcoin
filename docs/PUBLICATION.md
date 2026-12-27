@@ -84,6 +84,12 @@ wallet syncs from sees its sync pattern; the node it broadcasts through
 sees its carriers; with two routes no single backend sees both (an
 observer of both backends, or of the network between, still does).
 Without the option the chain source does both, as before.
+A vault under the drafted rules (`docs/POST-QUANTUM.md` §5.1k) reads
+its key's leaf-reuse bound partly from the publisher's node, so
+`sb payouts` with a publisher other than the chain source refuses to
+sign unless `--accept-publisher-view` records that the operator
+accepts that one node's view of the mempool; the flag makes nothing
+safer.
 
 ### 2.3 Delayed publication
 
