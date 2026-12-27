@@ -1,8 +1,11 @@
-//! The swap protocol end to end through the `sb` binary on the fake node
-//! (`docs/SWAP.md` §9, §14): a completed swap out, a double refund, and
-//! the refusals that keep the mixed endings impossible. The fake node
-//! does not validate scripts; the HTLC paths proper are checked on the
-//! private signet (RUNS.md).
+//! The swap protocol end to end through the `sb` binary on the fake node,
+//! with the HTLC keyed by SHRINCS leaves (`docs/SWAP.md` §9 step 3, §14):
+//! a completed swap out, a double refund, the refusals that keep the
+//! mixed endings impossible, and the keys' rule of §5.1h (one leaf, one
+//! fixed spend; the stateless half for a second output or another fee).
+//! The fake node does not validate scripts; the HTLC paths proper are
+//! checked on a regtest node of the drafted rules
+//! (`experiments/shrincs-reveal/regtest_sb.py`).
 
 mod common;
 
@@ -220,6 +223,8 @@ fn a_shrincs_htlc_swap_completes_and_a_second_one_refunds() {
         &(t + 40).to_string(),
         "--t-htlc",
         &(t + 20).to_string(),
+        "--htlc-fee-rate",
+        "1",
         "--out",
         &p("offer1.json"),
     ]);
@@ -229,6 +234,10 @@ fn a_shrincs_htlc_swap_completes_and_a_second_one_refunds() {
             serde_json::from_str(&std::fs::read_to_string(dir.join("offer1.json")).unwrap())
                 .unwrap();
         assert_eq!(v["htlc_scheme"], "shrincs");
+        assert_eq!(
+            v["htlc_fee_rate"], 1,
+            "the agreement fixes both spends' fee"
+        );
         assert_eq!(
             v["btc_pk_x"].as_str().unwrap().len(),
             96,
@@ -250,6 +259,23 @@ fn a_shrincs_htlc_swap_completes_and_a_second_one_refunds() {
                 &p("o.json"),
             ],
             "HTLC scheme is P2WSH, this deployment's is shrincs",
+        );
+        // and one that fixes no fee rate for the spends
+        let mut nofee = v.clone();
+        nofee.as_object_mut().unwrap().remove("htlc_fee_rate");
+        std::fs::write(p("nofee.json"), serde_json::to_string(&nofee).unwrap()).unwrap();
+        cli.fails(
+            &[
+                "swap",
+                "accept",
+                "--name",
+                "lp",
+                "--in",
+                &p("nofee.json"),
+                "--out",
+                &p("o.json"),
+            ],
+            "fixes the fee rate of both spends",
         );
     }
     cli.fails(
@@ -375,9 +401,24 @@ fn a_shrincs_htlc_swap_completes_and_a_second_one_refunds() {
         ],
         "does not hash",
     );
-    // alice claims the HTLC, revealing the secret
-    let alice_receive =
-        field(&cli.ok(&["address", "--name", "alice"]), "funding address:").to_string();
+    // alice claims the HTLC, revealing the secret. The stateful spend is
+    // the fixed one: the agreement's fee rate, to the wallet's first
+    // receive address; another rate is a child's or the stateless half's
+    cli.fails(
+        &[
+            "htlc",
+            "claim",
+            "--name",
+            "alice",
+            "--hash",
+            &h1,
+            "--outpoint",
+            &outpoint,
+            "--fee-rate",
+            "3",
+        ],
+        "pays the agreement's fee rate, 1 sat/vB, not 3",
+    );
     cli.fails(
         &[
             "htlc",
@@ -403,21 +444,26 @@ fn a_shrincs_htlc_swap_completes_and_a_second_one_refunds() {
         "--fee-rate",
         "1",
     ]);
-    assert!(claimed.contains("preimage is now on chain"), "{claimed}");
+    assert!(
+        claimed.contains("preimage is now on chain") && !claimed.contains("stateless"),
+        "{claimed}"
+    );
     shared.mine(7);
     assert!(shared.utxos(&htlc_script).is_empty());
     // the claim's fee is the P2MR witness's: a 548-byte signature, the
-    // secret, the leaf and the control block (under 300 vB at 1 sat/vB)
+    // secret, the leaf and the control block, 259 vB at 1 sat/vB; the
+    // coin is at the wallet's first receive address, as in every copy of
+    // the wallet
     assert!(
         shared
-            .utxos(&script_of(&alice_receive))
+            .utxos(&script_of(&alice_funding))
             .iter()
-            .any(|(_, v, _)| (9_700..9_900).contains(v)),
+            .any(|(_, v, _)| *v == 10_000 - 259),
         "{:?}",
-        shared.utxos(&script_of(&alice_receive))
+        shared.utxos(&script_of(&alice_funding))
     );
-    // the claim used leaf 0 of alice's key for this swap; the witness on
-    // chain has the P2MR claim shape
+    // the record keeps no counter: the agreement's fee rate and the height
+    // the wallet first saw the swap at are all the key's rule needs
     {
         let w: serde_json::Value = serde_json::from_str(
             &std::fs::read_to_string(dir.join("wallets").join("alice.json")).unwrap(),
@@ -429,7 +475,9 @@ fn a_shrincs_htlc_swap_completes_and_a_second_one_refunds() {
             .iter()
             .find(|r| r["hash"] == h1.as_str())
             .unwrap();
-        assert_eq!(rec["htlc_sigs"], 1, "{rec}");
+        assert!(rec.get("htlc_sigs").is_none(), "{rec}");
+        assert_eq!(rec["htlc_fee_rate"], 1, "{rec}");
+        assert!(rec["since"].as_u64().is_some(), "{rec}");
     }
     // lp reads the preimage from the chain and claims the note
     cli.ok(&["sync"]);
@@ -478,6 +526,8 @@ fn a_shrincs_htlc_swap_completes_and_a_second_one_refunds() {
         &(t + 16).to_string(),
         "--t-htlc",
         &(t + 6).to_string(),
+        "--htlc-fee-rate",
+        "1",
         "--out",
         &p("offer2.json"),
     ]);
@@ -527,6 +577,18 @@ fn a_shrincs_htlc_swap_completes_and_a_second_one_refunds() {
         shared.mine(102);
     }
     cli.ok(&["sync"]);
+    // a second output to the HTLC's script (anyone can pay one): two
+    // messages for one key, so the refund takes the key's stateless half
+    // (5 777 bytes, 1 566 vB) and the leaf stays unused
+    let htlc2_script = script_of(
+        cli.ok(&["htlc", "address", "--name", "lp", "--hash", &h2])
+            .lines()
+            .next()
+            .unwrap()
+            .trim(),
+    );
+    shared.fund(&htlc2_script, 600);
+    shared.mine(106);
     let refunded = cli.ok(&[
         "htlc",
         "refund",
@@ -537,11 +599,13 @@ fn a_shrincs_htlc_swap_completes_and_a_second_one_refunds() {
         "--fee-rate",
         "1",
     ]);
-    assert!(refunded.contains("HTLC refunded"), "{refunded}");
+    assert!(
+        refunded.contains("HTLC refunded") && refunded.contains("2 outputs to the HTLC's script"),
+        "{refunded}"
+    );
     // "HTLC refunded in <txid> (<sat> sat to <address>)": the refund, less
-    // the P2MR witness's fee (a 548-byte signature, the leaf and the
-    // control block, under 300 vB at 1 sat/vB), at the wallet's current
-    // receive address
+    // the stateless witness's fee (1 550 vB at 1 sat/vB), at the wallet's
+    // first receive address
     let inside = refunded
         .split_once('(')
         .and_then(|(_, r)| r.split_once(')'))
@@ -551,7 +615,8 @@ fn a_shrincs_htlc_swap_completes_and_a_second_one_refunds() {
         .split_once(" sat to ")
         .unwrap_or_else(|| panic!("{refunded}"));
     let sats: u64 = sats.trim().parse().unwrap();
-    assert!((7_700..7_900).contains(&sats), "{refunded}");
+    assert_eq!(sats, 8_000 - 1_550, "{refunded}");
+    assert_eq!(script_of(to.trim()), script_of(&lp_funding));
     shared.mine(103);
     assert!(
         shared

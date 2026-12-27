@@ -161,10 +161,12 @@ impl Htlc {
 
 /// The HTLC of a swap under the drafted rules: the two paths of [`Htlc`]
 /// as two leaves of one P2MR output, each keyed by a SHRINCS key of the
-/// HTLC shape (two leaves: a spend and one fee bump; a third signature is
-/// the key's stateless half). The witness of a path is `[sig, (secret,)
-/// leaf, 0xc1 ‖ sibling]`, as `experiments/shrincs-reveal/regtest_htlc.py`
-/// had a node of the rules accept it.
+/// HTLC shape. The keys keep no counter (`docs/POST-QUANTUM.md` §5.1h):
+/// each key's one stateful leaf signs the one spend that the agreement
+/// and the funding fix, and every other signature is the key's stateless
+/// half. The witness of a path is `[sig, (secret,) leaf, 0xc1 ‖ sibling]`,
+/// as `experiments/shrincs-reveal/regtest_htlc.py` had a node of the
+/// rules accept it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HtlcPq {
     pub hash: [u8; 32],
@@ -225,28 +227,38 @@ impl HtlcPq {
         sb_shrincs::script::p2mr_address(&self.root(), network)
     }
 
-    /// The fee of a one-input one-output spend at `fee_rate` sat/vB, for a
-    /// signature of `sig_len` bytes: the input at its witness's size, the
-    /// output a P2WPKH.
-    pub fn spend_fee(&self, sig_len: usize, claim: bool, fee_rate: u64) -> u64 {
+    /// The virtual size of a one-input one-output spend with a signature
+    /// of `sig_len` bytes: the input at its witness's size (the signature,
+    /// the secret for a claim, the leaf, the control block of one sibling,
+    /// each with its length prefix, and the item count), the output a
+    /// P2WPKH. The node of the rules measured 259, 243 and 1 566 vB for the
+    /// claim, the refund and the stateless claim (`regtest-sb.json`); the
+    /// unit test holds this to those.
+    pub fn spend_vbytes(&self, sig_len: usize, claim: bool) -> u64 {
         let leaf = if claim {
             self.claim_leaf().len()
         } else {
             self.refund_leaf().len()
         };
-        // the witness beyond the signature: (secret,) leaf, control block
-        // of one sibling, and the items' length prefixes
-        let extra = if claim { 33 } else { 0 } + leaf + 1 + 33 + 1 + 1;
-        let vbytes = sb_shrincs::input_vbytes(sig_len) + extra.div_ceil(4) as u64 + 10 + 31;
-        vbytes * fee_rate
+        let witness = 1 + (3 + sig_len) + if claim { 1 + 32 } else { 0 } + (1 + leaf) + (1 + 33);
+        // 41 non-witness bytes of the input, 10 of the transaction, 31 of
+        // the output
+        41 + (witness as u64).div_ceil(4) + 10 + 31
+    }
+
+    /// The fee of that spend at `fee_rate` sat/vB.
+    pub fn spend_fee(&self, sig_len: usize, claim: bool, fee_rate: u64) -> u64 {
+        self.spend_vbytes(sig_len, claim) * fee_rate
     }
 
     /// Spend the HTLC output `outpoint` of `value` to `to`: the claim path
     /// with `secret`, or the refund path (`secret = None`, lock time set to
     /// the timeout). `key` is the claim or refund key respectively, and
     /// `counter` its leaf to sign with (`None`: the stateless half). The
-    /// caller reserves the counter in its record before calling, as the
-    /// vault's payouts do (`docs/POST-QUANTUM.md` §5.1k).
+    /// caller decides the leaf: the one stateful leaf goes to the one
+    /// spend the agreement fixes, and only while the chain shows one
+    /// output to this HTLC (`docs/POST-QUANTUM.md` §5.1h; `sb`'s rule is
+    /// in `swap.rs`).
     #[allow(clippy::too_many_arguments)]
     pub fn spend(
         &self,
@@ -413,6 +425,41 @@ pub fn find_preimage(
         }
         Ok(None)
     }
+}
+
+/// Every output paying `script` in blocks `from..=tip`, in chain order,
+/// spent or not, each with its height. What a SHRINCS HTLC key's holder
+/// reads before using the key's one stateful leaf: with one output there
+/// is one spend to sign, with two there are two messages and the
+/// stateless half signs both (`docs/POST-QUANTUM.md` §5.1h).
+pub fn outputs_to(
+    chain: &dyn ChainSource,
+    script: &ScriptBuf,
+    from: u32,
+) -> Result<Vec<(u32, OutPoint)>> {
+    let tip = chain.tip()?.height;
+    let mut found = Vec::new();
+    for h in from..=tip {
+        let Some(hash) = chain.block_hash(h)? else {
+            bail!("chain source has no block at height {h} (tip {tip}); try again");
+        };
+        let block = chain.block(&hash)?;
+        for tx in &block.txdata {
+            let txid = tx.compute_txid();
+            for (vout, out) in tx.output.iter().enumerate() {
+                if out.script_pubkey == *script {
+                    found.push((
+                        h,
+                        OutPoint {
+                            txid,
+                            vout: vout as u32,
+                        },
+                    ));
+                }
+            }
+        }
+    }
+    Ok(found)
 }
 
 /// Parse `txid:vout`.
@@ -582,6 +629,16 @@ mod tests {
             claim_tx.output[0].value.to_sat(),
             20_000 - htlc.spend_fee(548, true, 2)
         );
+        // the size estimate is the transaction's own, and the node's
+        // measurements (`regtest-sb.json`: claim 259, refund 243, stateless
+        // claim 1 566 vB)
+        assert_eq!(htlc.spend_vbytes(548, true), claim_tx.vsize() as u64);
+        assert_eq!(htlc.spend_vbytes(548, true), 259);
+        assert_eq!(htlc.spend_vbytes(548, false), 243);
+        assert_eq!(
+            htlc.spend_vbytes(sb_shrincs::STATELESS_SIGNATURE_SIZE, true),
+            1_566
+        );
         let prevout = TxOut {
             value: Amount::from_sat(20_000),
             script_pubkey: spk.clone(),
@@ -606,6 +663,10 @@ mod tests {
         assert_eq!(w[1], htlc.refund_leaf().to_bytes());
         assert_eq!(w[2][0], 0xc1);
         assert_eq!(refund_tx.lock_time, LockTime::from_height(150).unwrap());
+        assert_eq!(
+            htlc.spend_vbytes(sb_shrincs::STATELESS_SIGNATURE_SIZE, false),
+            refund_tx.vsize() as u64
+        );
         assert_eq!(
             refund_tx.input[0].sequence,
             Sequence::ENABLE_RBF_NO_LOCKTIME

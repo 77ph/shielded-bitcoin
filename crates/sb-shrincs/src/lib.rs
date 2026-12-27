@@ -27,8 +27,10 @@
 //!   script-path message with key version 3 and the context
 //!   `bitcoin/tapscript`, the witness `[signature, leaf, control block]`.
 //!
-//! Nothing here reaches the product's wallets yet; see `docs/FEE-VAULT.md`
-//! and `docs/SWAP.md` for where the keys go.
+//! The product's wallets use this for the vault's keys (`docs/BOUNDARY.md`,
+//! "The vault's scheme"), the swap's HTLC keys (`docs/SWAP.md` §9 step 3)
+//! and the witness carrier's reveal key (`docs/WITNESS-CARRIER.md` §9);
+//! the fee vault's authorisation stays BIP 340 (`docs/FEE-VAULT.md`).
 
 #![forbid(unsafe_code)]
 
