@@ -347,33 +347,39 @@ fn own_btc_pk(ctx: &Ctx, w: &sb_wallet::Wallet, hash: &str, role: &str) -> Resul
 
 /// How a SHRINCS HTLC key signs (`docs/POST-QUANTUM.md` §5.1h; `SWAP.md`
 /// §9 step 3). The key keeps no counter. Its one stateful leaf signs the
-/// one spend the agreement fixes: the recorded HTLC output, the whole
-/// value less the agreement's fee rate, to this wallet's first receive
-/// address; and only while the chain shows exactly one output to the
-/// HTLC's script since the wallet first saw the swap. A restored copy of
-/// the wallet that has the record signs the same bytes; a second output
-/// to the script is a second message, and the stateless half signs it.
-/// `--stateless` takes that half outright, for any fee rate.
-struct PqSpend {
-    counter: Option<u64>,
-    fee_rate: u64,
+/// one spend the agreement fixes: the HTLC output, the whole value less
+/// the agreement's fee rate, to this wallet's first receive address. The
+/// leaf is used for that spend only when the chain, read from the height
+/// the wallet first saw the swap at, shows exactly one output to the
+/// HTLC's script, that one, buried by the deployment's anchor depth (a
+/// shallower funding can still be replaced, and the replacement would be
+/// a second message); and what it signs is written into the swap record
+/// before the signature, so that the leaf signs that message again and
+/// no other, whatever the chain shows afterwards. A second output to the
+/// script, another fee rate, another destination, or any message after
+/// the recorded one is the stateless half's (`--stateless` takes it
+/// outright, for any fee rate). A restored copy of the wallet that has
+/// the record signs the same bytes; a copy without the leaf's record
+/// signs once, which is the one time that record would have allowed.
+enum Leaf {
+    /// Counter 0, at the agreement's fee rate.
+    Stateful,
+    /// The stateless half, at this fee rate.
+    Stateless(u64),
 }
 
-fn pq_spend_rule(
+fn pq_leaf_rule(
     ctx: &Ctx,
     r: &SwapRecord,
     htlc: &HtlcPq,
     outpoint: bitcoin::OutPoint,
     fee_rate: Option<u64>,
     stateless: bool,
-) -> Result<PqSpend> {
+) -> Result<Leaf> {
     let agreed = r.htlc_fee_rate;
     if stateless {
         eprintln!("signing with the key's stateless half (5 777 bytes), as asked");
-        return Ok(PqSpend {
-            counter: None,
-            fee_rate: fee_rate.or(agreed).unwrap_or(2),
-        });
+        return Ok(Leaf::Stateless(fee_rate.or(agreed).unwrap_or(2)));
     }
     let Some(agreed) = agreed else {
         bail!(
@@ -388,22 +394,44 @@ fn pq_spend_rule(
             fee_rate.unwrap_or_default()
         );
     }
-    // the chain's reading: one output to the script, and it is this one
+    // the record's word first: a leaf that signed already signs its one
+    // message again (below) and nothing else
+    if let Some(used) = &r.htlc_leaf0
+        && used.outpoint != outpoint.to_string()
+    {
+        eprintln!(
+            "the key's leaf signed the spend of {} already; this is another message, so the \
+             stateless half signs (5 777 bytes)",
+            used.outpoint
+        );
+        return Ok(Leaf::Stateless(agreed));
+    }
+    // then the chain's: one output to the script, this one, buried by the
+    // anchor depth
     let chain = ctx.chain_source()?;
     let from = match r.since {
         Some(h) => h,
         None => idx_from_height(ctx)?,
     };
+    let tip = chain.tip()?.height;
     let outputs = sb_common::htlc::outputs_to(chain.as_ref(), &htlc.script_pubkey(), from)?;
     match outputs.as_slice() {
         [] => bail!(
             "the chain shows no confirmed output to the HTLC since height {from}; wait for the \
              funding's block, or sign with `--stateless`"
         ),
-        [(_, only)] if *only == outpoint => Ok(PqSpend {
-            counter: Some(0),
-            fee_rate: agreed,
-        }),
+        [(h, only)] if *only == outpoint => {
+            let depth = tip.saturating_sub(*h) + 1;
+            let need = ctx.deployment.anchor_depth;
+            if depth < need {
+                bail!(
+                    "the funding is {depth} block(s) deep; the key's one leaf waits for the anchor \
+                     depth, {need} (a shallower funding can still be replaced, and the replacement \
+                     would be a second message), or `--stateless` signs now"
+                );
+            }
+            Ok(Leaf::Stateful)
+        }
         [(_, only)] => bail!(
             "the chain's one output to the HTLC is {only}, not {outpoint}; the key's leaf signs \
              that one, or `--stateless` signs this one"
@@ -414,22 +442,21 @@ fn pq_spend_rule(
                  the stateless half signs (5 777 bytes)",
                 many.len()
             );
-            Ok(PqSpend {
-                counter: None,
-                fee_rate: agreed,
-            })
+            Ok(Leaf::Stateless(agreed))
         }
     }
 }
 
 /// Spend a swap's HTLC with this wallet's key of the deployment's scheme:
 /// the claim path with the secret, the refund path without. Under
-/// `shrincs` the leaf and the fee follow [`pq_spend_rule`], and the
-/// destination is the wallet's first receive address.
+/// `shrincs` the leaf and the fee follow [`pq_leaf_rule`], the destination
+/// is the wallet's first receive address, and the leaf's one message is
+/// written to the swap record before it is signed.
 #[allow(clippy::too_many_arguments)]
 fn spend_htlc(
     ctx: &Ctx,
-    w: &sb_wallet::Wallet,
+    w: &mut sb_wallet::Wallet,
+    name: &str,
     r: &SwapRecord,
     htlc: &AnyHtlc,
     outpoint: bitcoin::OutPoint,
@@ -450,20 +477,55 @@ fn spend_htlc(
             Ok((tx, to))
         }
         AnyHtlc::Shrincs(h) => {
-            let rule = pq_spend_rule(ctx, r, h, outpoint, fee_rate, stateless)?;
             // the fixed spend's destination: the first receive address, the
             // same in every copy of the wallet
             let to = fw.receive_address(crate::funding::FundingState::default())?;
             let key = htlc_pq_key(ctx, w, &r.hash, &r.role)?;
-            let tx = h.spend(
-                outpoint,
-                value,
-                &key,
-                rule.counter,
-                secret,
-                &to,
-                rule.fee_rate,
-            )?;
+            let claim = secret.is_some();
+            let (counter, tx, msg) = match pq_leaf_rule(ctx, r, h, outpoint, fee_rate, stateless)? {
+                Leaf::Stateless(rate) => {
+                    let (tx, msg) = h.unsigned(
+                        outpoint,
+                        value,
+                        sb_shrincs::STATELESS_SIGNATURE_SIZE,
+                        claim,
+                        &to,
+                        rate,
+                    )?;
+                    (None, tx, msg)
+                }
+                Leaf::Stateful => {
+                    let agreed = r.htlc_fee_rate.expect("the rule checked it");
+                    let sig_len = sb_shrincs::stateful_signature_len(key.structure(), 0)
+                        .expect("counter 0 is in the tree");
+                    let (tx, msg) = h.unsigned(outpoint, value, sig_len, claim, &to, agreed)?;
+                    let this = sb_wallet::HtlcLeafUse {
+                        outpoint: outpoint.to_string(),
+                        message: hex::encode(msg),
+                    };
+                    match &r.htlc_leaf0 {
+                        // the recorded message again: the same bytes
+                        Some(used) if *used == this => {}
+                        // the same output, another message (the agreement's
+                        // terms cannot change, so this is a damaged record):
+                        // the leaf signs nothing new
+                        Some(used) => bail!(
+                            "the key's leaf signed another message over {outpoint} (recorded \
+                             {}); the stateless half signs this one: `--stateless`",
+                            used.message
+                        ),
+                        // the record first, then the signature
+                        None => {
+                            w.swap_mut(&r.hash)
+                                .ok_or_else(|| anyhow!("no swap {}", r.hash))?
+                                .htlc_leaf0 = Some(this);
+                            w.save(&ctx.wallet_path(name))?;
+                        }
+                    }
+                    (Some(0), tx, msg)
+                }
+            };
+            let tx = h.signed(tx, &msg, &key, counter, secret)?;
             Ok((tx, to))
         }
     }
@@ -1029,7 +1091,8 @@ pub fn run_htlc(ctx: &Ctx, cmd: HtlcCmd) -> Result<()> {
             let value = coin.value;
             let (tx, to) = spend_htlc(
                 ctx,
-                &w,
+                &mut w,
+                &name,
                 &r,
                 &htlc,
                 outpoint,
@@ -1079,7 +1142,7 @@ pub fn run_htlc(ctx: &Ctx, cmd: HtlcCmd) -> Result<()> {
                 })?;
             let value = coin.value;
             let (tx, to) = spend_htlc(
-                ctx, &w, &r, &htlc, outpoint, value, None, fee_rate, stateless,
+                ctx, &mut w, &name, &r, &htlc, outpoint, value, None, fee_rate, stateless,
             )?;
             let txid = publisher.broadcast(&tx)?;
             {

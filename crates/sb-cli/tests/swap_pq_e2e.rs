@@ -419,6 +419,26 @@ fn a_shrincs_htlc_swap_completes_and_a_second_one_refunds() {
         ],
         "pays the agreement's fee rate, 1 sat/vB, not 3",
     );
+    // one block deep, the funding can still be replaced by a reorg, and
+    // the replacement would be a second message for the one leaf: the leaf
+    // waits for the anchor depth (3), the stateless half would sign now
+    cli.fails(
+        &[
+            "htlc",
+            "claim",
+            "--name",
+            "alice",
+            "--hash",
+            &h1,
+            "--outpoint",
+            &outpoint,
+            "--fee-rate",
+            "1",
+        ],
+        "deep; the key's one leaf waits for the anchor depth, 3",
+    );
+    shared.mine(61);
+    shared.mine(62);
     cli.fails(
         &[
             "htlc",
@@ -478,6 +498,10 @@ fn a_shrincs_htlc_swap_completes_and_a_second_one_refunds() {
         assert!(rec.get("htlc_sigs").is_none(), "{rec}");
         assert_eq!(rec["htlc_fee_rate"], 1, "{rec}");
         assert!(rec["since"].as_u64().is_some(), "{rec}");
+        // and what the leaf signed, written before the signature: the
+        // output and the message; the leaf signs nothing else from now on
+        assert_eq!(rec["htlc_leaf0"]["outpoint"], outpoint.as_str(), "{rec}");
+        assert_eq!(rec["htlc_leaf0"]["message"].as_str().unwrap().len(), 64);
     }
     // lp reads the preimage from the chain and claims the note
     cli.ok(&["sync"]);

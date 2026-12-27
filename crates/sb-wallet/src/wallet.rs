@@ -145,6 +145,23 @@ pub struct SwapRecord {
     /// at the check): where its reading of the HTLC's history starts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub since: Option<u32>,
+    /// What the HTLC key's one stateful leaf signed, written before the
+    /// signature: the output and the message. The leaf signs that message
+    /// again and no other, whatever the chain shows afterwards (a reorg
+    /// that replaces the funding is a second output and a second message:
+    /// the stateless half's).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub htlc_leaf0: Option<HtlcLeafUse>,
+}
+
+/// The one use of a SHRINCS HTLC key's stateful leaf (`docs/SWAP.md` §9
+/// step 3).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HtlcLeafUse {
+    /// `txid:vout` of the HTLC output spent.
+    pub outpoint: String,
+    /// The signed message, hex: the spend's script-path sighash.
+    pub message: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

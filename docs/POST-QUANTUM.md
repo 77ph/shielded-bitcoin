@@ -3709,12 +3709,19 @@ agreement fixes the fee rate of both spends (`htlc_fee_rate`), the
 record keeps that and the height the wallet first saw the swap at, and
 the one stateful leaf signs the one spend they fix — the HTLC output,
 its whole value less that fee, to the signer's first receive address —
-only while the chain, read from that height, shows exactly one output
-to the HTLC's script. A second output (anyone can pay one), another
-fee or another destination is another message, and the stateless half
-signs it (`--stateless`); a fee is raised with a child. A restored
-wallet that has the record signs the same bytes, and nothing it signs
-depends on what its files say about past signatures. The size estimate
+only when the chain, read from that height, shows exactly one output
+to the HTLC's script, buried by the anchor depth: the auditor's pass on
+the first cut found the bare chain read not robust to a reorganisation
+(the funder replaces a one-block-deep funding, the claimer re-claims the
+replacement, the same leaf signs a second message), so the leaf waits
+for the depth the shielded side already trusts, and what it signs — the
+output and the message — is written into the swap record before the
+signature, after which the leaf signs that message again and no other.
+A second output (anyone can pay one), another fee, another destination
+or any later message is the stateless half's (`--stateless`); a fee is
+raised with a child. A restored wallet that has the record signs the
+same bytes; a copy without the leaf's record signs once, the one time
+the record would have allowed. The size estimate
 now matches the node's (259, 243 and 1 566 vB; it was 14 vB over). End
 to end over the mock chain (`crates/sb-cli/tests/swap_pq_e2e.rs`): a
 completed swap, a refund that meets a second output and takes the
@@ -4523,7 +4530,9 @@ Machine's copy, arXiv directly):
 * **v2.60** (27 December 2026) — the swap's HTLC keys in `sb` keep no
   counter (row 10 of §6.1, after the review of the first build): the
   agreement fixes both spends' fee rate, the one stateful leaf signs the
-  one fixed spend while the chain shows one output to the HTLC, the
+  one fixed spend when the chain shows one output to the HTLC buried by
+  the anchor depth, and the record binds the leaf to that one message
+  before the signature (the auditor's reorganisation case), the
   stateless half signs anything else (`--stateless`); the record's
   counter is gone, the size estimate matches the node's three figures,
   a deployment file with an unknown `vault_scheme` or `htlc_scheme`, or

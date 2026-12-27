@@ -252,53 +252,36 @@ impl HtlcPq {
         self.spend_vbytes(sig_len, claim) * fee_rate
     }
 
-    /// Spend the HTLC output `outpoint` of `value` to `to`: the claim path
-    /// with `secret`, or the refund path (`secret = None`, lock time set to
-    /// the timeout). `key` is the claim or refund key respectively, and
-    /// `counter` its leaf to sign with (`None`: the stateless half). The
-    /// caller decides the leaf: the one stateful leaf goes to the one
-    /// spend the agreement fixes, and only while the chain shows one
-    /// output to this HTLC (`docs/POST-QUANTUM.md` §5.1h; `sb`'s rule is
-    /// in `swap.rs`).
-    #[allow(clippy::too_many_arguments)]
-    pub fn spend(
+    /// The unsigned spend of the HTLC output `outpoint` of `value` to `to`
+    /// (the claim path when `claim`, else the refund path with the lock
+    /// time at the timeout), its fee for a signature of `sig_len` bytes at
+    /// `fee_rate`, and the message that signature covers: BIP 341's
+    /// script-path sighash over the path's leaf. What a signer records
+    /// before it signs with its one stateful leaf (`docs/SWAP.md` §9 step 3).
+    pub fn unsigned(
         &self,
         outpoint: OutPoint,
         value: u64,
-        key: &sb_shrincs::Key,
-        counter: Option<u64>,
-        secret: Option<[u8; 32]>,
+        sig_len: usize,
+        claim: bool,
         to: &Address,
         fee_rate: u64,
-    ) -> Result<Transaction> {
-        let expected = match secret {
-            Some(_) => &self.claim_pk,
-            None => &self.refund_pk,
-        };
-        if key.public() != expected {
-            bail!("this wallet does not hold the key of that path");
-        }
-        let sig_len = match counter {
-            Some(c) => sb_shrincs::stateful_signature_len(key.structure(), c)
-                .ok_or_else(|| anyhow!("counter {c} is past the key's leaves"))?,
-            None => sb_shrincs::STATELESS_SIGNATURE_SIZE,
-        };
-        let fee = self.spend_fee(sig_len, secret.is_some(), fee_rate);
+    ) -> Result<(Transaction, [u8; 32])> {
+        let fee = self.spend_fee(sig_len, claim, fee_rate);
         if value < fee + DUST_LIMIT {
             bail!("HTLC value {value} does not cover the fee {fee} plus dust");
         }
-        let (leaf, sibling) = {
-            let (c, r) = self.leaf_hashes();
-            match secret {
-                Some(_) => (self.claim_leaf(), r),
-                None => (self.refund_leaf(), c),
-            }
+        let leaf = if claim {
+            self.claim_leaf()
+        } else {
+            self.refund_leaf()
         };
-        let mut tx = Transaction {
+        let tx = Transaction {
             version: Version::TWO,
-            lock_time: match secret {
-                Some(_) => LockTime::ZERO,
-                None => LockTime::from_height(self.timeout).context("timeout height")?,
+            lock_time: if claim {
+                LockTime::ZERO
+            } else {
+                LockTime::from_height(self.timeout).context("timeout height")?
             },
             input: vec![TxIn {
                 previous_output: outpoint,
@@ -321,17 +304,70 @@ impl HtlcPq {
             std::slice::from_ref(&prevout),
             &sb_shrincs::script::tapleaf_hash(&leaf),
         );
-        let sig = match counter {
-            Some(c) => key.sign_stateful(&msg, c)?,
-            None => key.sign_stateless(&msg, None)?,
+        Ok((tx, msg))
+    }
+
+    /// Sign the unsigned spend from [`Self::unsigned`] over `msg`: the
+    /// claim path with `secret`, the refund path without; `key` the path's
+    /// key, `counter` its leaf (`None`: the stateless half). The caller
+    /// decides the leaf (`docs/POST-QUANTUM.md` §5.1h; `sb`'s rule is in
+    /// `swap.rs`), and has recorded what it signs before this is called.
+    pub fn signed(
+        &self,
+        mut tx: Transaction,
+        msg: &[u8; 32],
+        key: &sb_shrincs::Key,
+        counter: Option<u64>,
+        secret: Option<[u8; 32]>,
+    ) -> Result<Transaction> {
+        let expected = match secret {
+            Some(_) => &self.claim_pk,
+            None => &self.refund_pk,
         };
-        debug_assert_eq!(sig.len(), sig_len);
+        if key.public() != expected {
+            bail!("this wallet does not hold the key of that path");
+        }
+        let (leaf, sibling) = {
+            let (c, r) = self.leaf_hashes();
+            match secret {
+                Some(_) => (self.claim_leaf(), r),
+                None => (self.refund_leaf(), c),
+            }
+        };
+        let sig = match counter {
+            Some(c) => key.sign_stateful(msg, c)?,
+            None => key.sign_stateless(msg, None)?,
+        };
         let control = sb_shrincs::script::control_block(&[sibling]);
         let above: Vec<&[u8]> = match &secret {
             Some(s) => vec![&s[..]],
             None => vec![],
         };
         tx.input[0].witness = sb_shrincs::script::witness(&above, &sig, &leaf, &control);
+        Ok(tx)
+    }
+
+    /// [`Self::unsigned`] then [`Self::signed`] in one call, for a signer
+    /// that records nothing (the example on the regtest node, the tests).
+    #[allow(clippy::too_many_arguments)]
+    pub fn spend(
+        &self,
+        outpoint: OutPoint,
+        value: u64,
+        key: &sb_shrincs::Key,
+        counter: Option<u64>,
+        secret: Option<[u8; 32]>,
+        to: &Address,
+        fee_rate: u64,
+    ) -> Result<Transaction> {
+        let sig_len = match counter {
+            Some(c) => sb_shrincs::stateful_signature_len(key.structure(), c)
+                .ok_or_else(|| anyhow!("counter {c} is past the key's leaves"))?,
+            None => sb_shrincs::STATELESS_SIGNATURE_SIZE,
+        };
+        let (tx, msg) = self.unsigned(outpoint, value, sig_len, secret.is_some(), to, fee_rate)?;
+        let tx = self.signed(tx, &msg, key, counter, secret)?;
+        debug_assert_eq!(tx.input[0].witness[0].len(), sig_len);
         Ok(tx)
     }
 
