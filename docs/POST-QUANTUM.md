@@ -3738,8 +3738,12 @@ key's script the ledger shows (`unspent_of`), not the coins of this
 run; Core RPC answers it with `gettxspendingprevout` over those
 outpoints, Esplora with `/tx/:txid/outspend/:vout` for each (exact, one
 answer each) and the capped `/address/:a/txs/mempool` only as an extra,
-Electrum with `get_history`; and an answer the backend cannot give
-completely is an error, never a shorter list (`unconfirmed_spenders`).
+Electrum with `get_history`; an answer the backend cannot give
+completely is an error, never a shorter list (`unconfirmed_spenders`);
+and the node's tip is read again after the mempool, so a block that
+arrived between the ledger's check and the mempool's reading — which
+could carry the spend the mempool no longer holds — refuses the run
+rather than slipping between the two halves.
 What remains is a copy whose node has not seen the spend — a
 partition, or a transaction never relayed — which is the operator's
 network, not the wallet's files. The payout lock is

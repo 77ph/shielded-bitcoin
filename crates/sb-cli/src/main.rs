@@ -912,6 +912,7 @@ impl Ctx {
         name: &str,
         first: &bitcoin::ScriptBuf,
         ledger: &sb_indexer::vault::VaultLedger,
+        ledger_height: u32,
         mut outputs: Vec<bitcoin::TxOut>,
         fee_rate: u64,
         next: Option<bitcoin::ScriptBuf>,
@@ -1089,7 +1090,18 @@ impl Ctx {
                     &sb_shrincs::script::p2mr_root(&current).expect("a P2MR output"),
                     self.btc_network(),
                 );
-                unconfirmed_leaf_bound(publisher.as_ref(), cur_key, &addr, &spent)?
+                let bound = unconfirmed_leaf_bound(publisher.as_ref(), cur_key, &addr, &spent)?;
+                // the node's tip again, after the mempool was read: a block
+                // that arrived meanwhile may hold the spend the mempool no
+                // longer does, and the ledger has not read it; then the two
+                // halves together are not the whole, and the run refuses
+                let node = self.chain_source()?.tip()?.height;
+                if node != ledger_height {
+                    bail!(
+                        "a block arrived while the vault key's counter was being checked (the ledger is at height {ledger_height}, the node at {node}): run `sb sync` and run again"
+                    );
+                }
+                bound
             };
             let shown = confirmed.max(in_mempool);
             let stateful = plan
@@ -2932,6 +2944,7 @@ fn main() -> Result<()> {
                     &name,
                     &vault,
                     &idx.state.vault,
+                    tip,
                     vec![out],
                     fee_rate,
                     next.clone(),
@@ -3004,6 +3017,7 @@ fn main() -> Result<()> {
                     &name,
                     &vault,
                     &idx.state.vault,
+                    tip,
                     vec![],
                     fee_rate,
                     Some(n),
