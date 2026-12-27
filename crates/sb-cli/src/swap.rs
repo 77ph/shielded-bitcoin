@@ -390,7 +390,10 @@ fn pq_spend_rule(
     }
     // the chain's reading: one output to the script, and it is this one
     let chain = ctx.chain_source()?;
-    let from = r.since.unwrap_or_else(|| idx_from_height(ctx));
+    let from = match r.since {
+        Some(h) => h,
+        None => idx_from_height(ctx)?,
+    };
     let outputs = sb_common::htlc::outputs_to(chain.as_ref(), &htlc.script_pubkey(), from)?;
     match outputs.as_slice() {
         [] => bail!(

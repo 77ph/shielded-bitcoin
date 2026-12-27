@@ -242,8 +242,9 @@ impl HtlcPq {
         };
         let witness = 1 + (3 + sig_len) + if claim { 1 + 32 } else { 0 } + (1 + leaf) + (1 + 33);
         // 41 non-witness bytes of the input, 10 of the transaction, 31 of
-        // the output
-        41 + (witness as u64).div_ceil(4) + 10 + 31
+        // the output; the witness and the segwit marker and flag at a
+        // quarter, rounded up once
+        41 + 10 + 31 + (witness as u64 + 2).div_ceil(4)
     }
 
     /// The fee of that spend at `fee_rate` sat/vB.

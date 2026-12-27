@@ -604,7 +604,7 @@ fn a_shrincs_htlc_swap_completes_and_a_second_one_refunds() {
         "{refunded}"
     );
     // "HTLC refunded in <txid> (<sat> sat to <address>)": the refund, less
-    // the stateless witness's fee (1 550 vB at 1 sat/vB), at the wallet's
+    // the stateless witness's fee (1 551 vB at 1 sat/vB), at the wallet's
     // first receive address
     let inside = refunded
         .split_once('(')
@@ -615,7 +615,7 @@ fn a_shrincs_htlc_swap_completes_and_a_second_one_refunds() {
         .split_once(" sat to ")
         .unwrap_or_else(|| panic!("{refunded}"));
     let sats: u64 = sats.trim().parse().unwrap();
-    assert_eq!(sats, 8_000 - 1_550, "{refunded}");
+    assert_eq!(sats, 8_000 - 1_551, "{refunded}");
     assert_eq!(script_of(to.trim()), script_of(&lp_funding));
     shared.mine(103);
     assert!(
