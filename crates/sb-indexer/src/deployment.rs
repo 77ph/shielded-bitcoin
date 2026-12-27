@@ -303,6 +303,34 @@ impl Deployment {
         }
         if let Some(b) = &d.boundary {
             check_vault_script(&b.vault_script_hex)?;
+            // the scheme names how the vault's scripts are keyed, and the
+            // script shows it: the two must agree, and an unknown scheme
+            // is an error, not today's rules
+            match b.vault_scheme.as_deref() {
+                None | Some(DevBoundary::SCHEME_SHRINCS) => {}
+                Some(other) => {
+                    return Err(DeploymentError::Invalid(format!(
+                        "vault_scheme {other:?} is not known (absent or \"shrincs\")"
+                    )));
+                }
+            }
+            if b.vault_is_shrincs() != is_p2mr_hex(&b.vault_script_hex) {
+                return Err(DeploymentError::Invalid(if b.vault_is_shrincs() {
+                    "vault_scheme shrincs needs a P2MR vault script (OP_2 <32 bytes>)".into()
+                } else {
+                    "a P2MR vault script needs vault_scheme shrincs".into()
+                }));
+            }
+        }
+        if let Some(sw) = &d.swap {
+            match sw.htlc_scheme.as_deref() {
+                None | Some(SwapDeployment::HTLC_SCHEME_SHRINCS) => {}
+                Some(other) => {
+                    return Err(DeploymentError::Invalid(format!(
+                        "htlc_scheme {other:?} is not known (absent or \"shrincs\")"
+                    )));
+                }
+            }
         }
         if d.batch.as_ref().is_some_and(|b| b.n == 0) {
             return Err(DeploymentError::Invalid(
@@ -492,6 +520,11 @@ fn check_vault_script(hex_script: &str) -> Result<(), DeploymentError> {
     Ok(())
 }
 
+/// Is the hex script a P2MR output (`OP_2 <32 bytes>`, the drafted rules)?
+fn is_p2mr_hex(hex_script: &str) -> bool {
+    hex::decode(hex_script).is_ok_and(|s| s.len() == 34 && s[0] == 0x52 && s[1] == 0x20)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -630,6 +663,60 @@ mod tests {
                 matches!(r, Err(DeploymentError::Invalid(_))) == (bad.len() != 4),
                 "{bad:?}: {r:?}"
             );
+        }
+    }
+
+    #[test]
+    fn a_scheme_is_known_and_agrees_with_its_script() {
+        let mut d = Deployment {
+            profile: sb_core::PROFILE_VERSION.into(),
+            name: "regtest-dev".into(),
+            network: Network::Regtest,
+            activation_height: 100,
+            const_salt: Deployment::derive_const_salt("regtest-dev"),
+            transfer_vk_sha256: [0u8; 32],
+            setup: Setup::InsecureSeed { seed: [1u8; 32] },
+            window_w: 100,
+            anchor_depth: 3,
+            batch: None,
+            k_min: 1,
+            boundary: None,
+            swap: None,
+            carrier: Default::default(),
+        };
+        let p2wpkh = "0014".to_string() + &"11".repeat(20);
+        let p2mr = "5220".to_string() + &"22".repeat(32);
+        let loads = |d: &Deployment| Deployment::from_json(&d.to_json()).is_ok();
+        for (script, scheme, ok) in [
+            (&p2wpkh, None, true),
+            (&p2mr, Some("shrincs"), true),
+            // a P2MR script under today's rules, and the scheme over a
+            // P2WPKH script: the file says two things
+            (&p2mr, None, false),
+            (&p2wpkh, Some("shrincs"), false),
+            // a scheme the reader does not know is not today's rules
+            (&p2wpkh, Some("shrinks"), false),
+            (&p2mr, Some("sphincs"), false),
+        ] {
+            d.boundary = Some(DevBoundary {
+                vault_script_hex: script.clone(),
+                operator_address: None,
+                vault_scheme: scheme.map(str::to_owned),
+            });
+            assert_eq!(loads(&d), ok, "{script} {scheme:?}");
+        }
+        d.boundary = None;
+        for (scheme, ok) in [
+            (None, true),
+            (Some("shrincs"), true),
+            (Some("p2wsh"), false),
+        ] {
+            d.swap = Some(SwapDeployment {
+                vk_sha256: [0u8; 32],
+                setup: Setup::InsecureSeed { seed: [1u8; 32] },
+                htlc_scheme: scheme.map(str::to_owned),
+            });
+            assert_eq!(loads(&d), ok, "{scheme:?}");
         }
     }
 }

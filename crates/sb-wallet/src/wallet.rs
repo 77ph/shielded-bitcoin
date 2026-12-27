@@ -135,15 +135,33 @@ pub struct SwapRecord {
     pub htlc_outpoint: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spend_txid: Option<String>,
-    /// Signatures made so far with this swap's SHRINCS HTLC key (a
-    /// deployment whose HTLC scheme is `shrincs`): the next counter to
-    /// sign with, reserved before the signature, never moved back.
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub htlc_sigs: u64,
+    /// Under a SHRINCS HTLC (`docs/SWAP.md` §9 step 3): the fee rate the
+    /// agreement fixes for both parties' spends. The keys keep no counter;
+    /// the one stateful leaf signs the one spend the agreement and the
+    /// funding fix, and that spend's fee is this rate.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub htlc_fee_rate: Option<u64>,
+    /// The chain height this wallet first saw the swap at (X at the lock, Y
+    /// at the check): where its reading of the HTLC's history starts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<u32>,
+    /// What the HTLC key's one stateful leaf signed, written before the
+    /// signature: the output and the message. The leaf signs that message
+    /// again and no other, whatever the chain shows afterwards (a reorg
+    /// that replaces the funding is a second output and a second message:
+    /// the stateless half's).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub htlc_leaf0: Option<HtlcLeafUse>,
 }
 
-fn is_zero(n: &u64) -> bool {
-    *n == 0
+/// The one use of a SHRINCS HTLC key's stateful leaf (`docs/SWAP.md` §9
+/// step 3).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HtlcLeafUse {
+    /// `txid:vout` of the HTLC output spent.
+    pub outpoint: String,
+    /// The signed message, hex: the spend's script-path sighash.
+    pub message: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

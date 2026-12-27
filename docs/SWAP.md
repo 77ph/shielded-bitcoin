@@ -265,12 +265,27 @@ Steps, with what each party checks **before locking its own leg**:
    OP_EQUALVERIFY <P_X> OP_CHECKSHRINCS` and `<T_htlc>
    OP_CHECKLOCKTIMEVERIFY OP_DROP <P_Y> OP_CHECKSHRINCS` — where `P_X`
    and `P_Y` are 48-byte SHRINCS keys each party derives for this swap
-   alone (`sb/v1/htlc/shrincs/<H>/<role>`, two leaves: the spend and one
-   fee bump, then the key's stateless half), the agreement carries the
-   scheme, and `accept` refuses an offer of the other scheme. Only a node
-   of those rules accepts such an HTLC; the protocol, the timeouts and
-   the endings below are the same, and Y reads `s` off the claim's
-   witness in the same place (its second item).
+   alone (`sb/v1/htlc/shrincs/<H>/<role>`), the agreement carries the
+   scheme and the fee rate of both spends (`htlc_fee_rate`), and
+   `accept` refuses an offer of the other scheme or without the rate.
+   The keys keep no counter (`POST-QUANTUM.md` §5.1h): each key's one
+   stateful leaf signs one fixed spend — the HTLC output, its whole
+   value less the agreed rate, to the signer's first receive address —
+   and only when the chain shows one output to the HTLC's script since
+   the signer first saw the swap (X at its lock, Y at its check), buried
+   by the deployment's anchor depth (a shallower funding can still be
+   replaced by a reorganisation, and the replacement would be a second
+   message); what the leaf signs, the output and the message, is written
+   into the swap record before the signature, and the leaf signs that
+   message again and no other, whatever the chain shows afterwards. A
+   restored wallet that has the record signs the same bytes. A second
+   output to the script (anyone can pay one), another fee rate, another
+   destination, or any message after the recorded one is another
+   message, and the key's stateless half signs it (5 777 bytes; `htlc
+   claim|refund --stateless`); a fee is raised with a child transaction. Only a node of those rules accepts
+   such an HTLC; the protocol, the timeouts and the endings below are
+   the same, and Y reads `s` off the claim's witness in the same place
+   (its second item).
 4. **X checks the HTLC, then claims it.** X verifies on chain the script,
    amount and `T_htlc`, then spends it with `s` before `T_htlc`. `s` is
    now public.
@@ -383,9 +398,14 @@ the extension.
 
 The optional `"htlc_scheme": "shrincs"` in the same section keys the
 Bitcoin HTLC with SHRINCS leaves (§9 step 3; `sb profile-new
---htlc-scheme shrincs`); absent, the P2WSH HTLC with secp256k1 keys. A
-wallet's HTLC key then reserves its leaf in the swap record before it
-signs, as the vault's payouts do (`BOUNDARY.md`, "The vault's scheme").
+--htlc-scheme shrincs`); absent, the P2WSH HTLC with secp256k1 keys. Any
+other value is refused when the file loads, as is a `vault_scheme` the
+reader does not know or one that disagrees with the vault script. The
+HTLC keys keep no counter: the swap record holds the agreement's fee rate
+and the height the wallet first saw the swap at, and the one stateful
+leaf signs the one spend those fix (§9 step 3), unlike the vault's key,
+which keeps a counter against the chain's reading (`BOUNDARY.md`, "The
+vault's scheme").
 
 ## 13. Costs (measured)
 

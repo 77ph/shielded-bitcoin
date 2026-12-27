@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.59)
+# The post-quantum thread: a study before any code (draft v2.60)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -3698,12 +3698,35 @@ the node" below.
 *And the swap's HTLC (v2.58, row 10 of §6.1):* a deployment whose swap
 section says `htlc_scheme: shrincs` makes the Bitcoin HTLC the P2MR
 output of §5.1i's two leaves, with a SHRINCS key per swap and party
-(`sb/v1/htlc/shrincs/<H>/<role>`, two leaves then the stateless half;
-`SWAP.md` §9 step 3, §12); the agreement carries the scheme, each spend
-reserves its leaf in the swap record before signing, and Y reads the
-preimage off the P2MR witness as off the P2WSH one. End to end over the
-mock chain (`crates/sb-cli/tests/swap_pq_e2e.rs`): a completed swap and
-a refunded one; the leaves' bytes asserted against `regtest_htlc.py`'s.
+(`sb/v1/htlc/shrincs/<H>/<role>`; `SWAP.md` §9 step 3, §12); the
+agreement carries the scheme, and Y reads the preimage off the P2MR
+witness as off the P2WSH one. The first build gave the keys a counter in
+the swap record, the review of it (26 December) showed what §5.1h had
+said: nothing makes that counter safe (a restored copy signs leaf 0
+again while the first spend is unconfirmed; the preimage is public by
+then). *Since v2.60 the keys keep none*, as §5.1h decided: the
+agreement fixes the fee rate of both spends (`htlc_fee_rate`), the
+record keeps that and the height the wallet first saw the swap at, and
+the one stateful leaf signs the one spend they fix — the HTLC output,
+its whole value less that fee, to the signer's first receive address —
+only when the chain, read from that height, shows exactly one output
+to the HTLC's script, buried by the anchor depth: the auditor's pass on
+the first cut found the bare chain read not robust to a reorganisation
+(the funder replaces a one-block-deep funding, the claimer re-claims the
+replacement, the same leaf signs a second message), so the leaf waits
+for the depth the shielded side already trusts, and what it signs — the
+output and the message — is written into the swap record before the
+signature, after which the leaf signs that message again and no other.
+A second output (anyone can pay one), another fee, another destination
+or any later message is the stateless half's (`--stateless`); a fee is
+raised with a child. A restored wallet that has the record signs the
+same bytes; a copy without the leaf's record signs once, the one time
+the record would have allowed. The size estimate
+now matches the node's (259, 243 and 1 566 vB; it was 14 vB over). End
+to end over the mock chain (`crates/sb-cli/tests/swap_pq_e2e.rs`): a
+completed swap, a refund that meets a second output and takes the
+stateless half, the refusals of another fee and of an offer without
+the rate; the leaves' bytes asserted against `regtest_htlc.py`'s.
 
 *On the node (v2.58):* the mock chain validates no script, and the
 first server run of the HTLC test caught nothing when the witness
@@ -4398,7 +4421,7 @@ version of the study that moves a row says so in the changelog.
 | 7 | What does one replay step cost in a hash-based system? | **a pool runs end to end, through blocks** (sizes read against note 000012's hash-based ledgers in §5.5): a maker writes envelopes, a node carries them under P2MR and SHRINCS, a follower with no secret builds the steps from what the blocks give back and ends in the maker's state; 4–10 s a step, a 125 KB client proof; with burns, the sums minted and burned, heights and the aggregator's fee note inside the step; the vault's rule over the log is not run | §4.0b–§4.0e |
 | 8 | Can today's notes be claimed after a change of proof system? | analysed: yes in both families, the swap's locked notes excepted | §1.2 |
 | 9 | What replaces note encryption and addresses on 255-bit curves? | analysed as sizes, and priced in the batch: 1 643 vB a transfer at 32 with ML-KEM-768, a floor of 705; **designed and run for one transfer**: a viewing key, a hiding commitment, the note through ML-KEM-768 with the value's mask tied to the commitment in the relation, a payer's disclosure; the relation runs in the batch and the cycle with no growth of a table; **the ciphertexts through blocks, a wallet finding its notes with a viewing key**: 4 615–4 705 vB a transfer at 8; addresses do not diversify | §4.1, §4.1a, §4.1b |
-| 10 | The swap's hash-locked legs and the fee vault's authorisation keys under another signature scheme | analysed: the HTLC's refund key is the reveal's case, its claim key signs one fixed spend; the authorisation is off chain and takes the stateless scheme; **the HTLC run on the regtest node**: claim 259 vB, refund 243 vB; **the authorisation's scheme is a named slot in `sb`** (v2.53: `scheme` in a draw, a reclaim and the account, the key committed through a hash, the cap 32 KiB; BIP 340 the one scheme) and the slot's message is signed with the reference's stateless half in §5.1l; **the HTLC keys in `sb`** (v2.58: `htlc_scheme: shrincs`, a key per swap and party, leaf reservation before signing), its claim and refund accepted by a regtest node of the rules; the authorisation slot stays BIP 340 by the owner's decision of 25 December 2026 | §5.1h, §5.1k, §5.1l |
+| 10 | The swap's hash-locked legs and the fee vault's authorisation keys under another signature scheme | analysed: the HTLC's refund key is the reveal's case, its claim key signs one fixed spend; the authorisation is off chain and takes the stateless scheme; **the HTLC run on the regtest node**: claim 259 vB, refund 243 vB; **the authorisation's scheme is a named slot in `sb`** (v2.53: `scheme` in a draw, a reclaim and the account, the key committed through a hash, the cap 32 KiB; BIP 340 the one scheme) and the slot's message is signed with the reference's stateless half in §5.1l; **the HTLC keys in `sb`** (v2.58: `htlc_scheme: shrincs`, a key per swap and party; v2.60: no counter, as designed — the agreement's fee rate and the chain's one output fix the one stateful spend, the stateless half signs any other), its claim and refund accepted by a regtest node of the rules; the authorisation slot stays BIP 340 by the owner's decision of 25 December 2026 | §5.1h, §5.1k, §5.1l |
 | 11 | The commit's key path rests on secp256k1 | noted; an output type without a key path removes it | §5.1d |
 | 13 | Who aggregates, how it is paid, and what a batch's anchor is | **a first answer runs**: the fees as one note to a key the batch's proof binds; **two aggregators on one state run** (v2.54): a batch built before another landed stands on its past anchor, both are paid; a bundle of transfers already landed is refused whole and its proving paid nothing (the relay hazard note 000012 names, §5.5); the fee note is spent as any note; a policy for who aggregates is not designed | §4.0e, §4.0n, §5.5 |
 | 14 | Is "zero knowledge only in the inner proof" sound as a composition? | written out (and set beside note 000012's logged design and re-proof barrier in §5.5): a post-processing argument that holds in an oracle model where proofs can speak about the oracle, and by the usual instantiation heuristic outside it; the transfer proof's own zero knowledge is the library's claim | §4.0f |
@@ -4504,6 +4527,19 @@ Machine's copy, arXiv directly):
 
 ## 8. Changelog
 
+* **v2.60** (27 December 2026) — the swap's HTLC keys in `sb` keep no
+  counter (row 10 of §6.1, after the review of the first build): the
+  agreement fixes both spends' fee rate, the one stateful leaf signs the
+  one fixed spend when the chain shows one output to the HTLC buried by
+  the anchor depth, and the record binds the leaf to that one message
+  before the signature (the auditor's reorganisation case), the
+  stateless half signs anything else (`--stateless`); the record's
+  counter is gone, the size estimate matches the node's three figures,
+  a deployment file with an unknown `vault_scheme` or `htlc_scheme`, or
+  a scheme that disagrees with the vault script, is refused when it
+  loads; SWAP §9 step 3, §12. The input planner's sweep is the
+  caller's to ask for, so an OP_RETURN transfer takes one coin again
+  (the review's first point, merged apart).
 * **v2.59** (26 December 2026) — the reveal key in `sb` (row 3 of
   §6.1): the carrier `witness-shrincs`, §5.1f's pair published by the
   wallet with a key derived for the pair under §5.1e's rule (one key,
