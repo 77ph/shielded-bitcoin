@@ -201,10 +201,13 @@ leaves the state consistent with the chain; a state that had already
 moved past the dropped succession's key keeps that key and its counter,
 and the coins move to it. The counter bound the signer reads off the
 chain counts the mempool's spends of its key as well as the blocks',
-so a copy of the wallet from before a payout that is not in a block yet
-(a backup restored, a standby started) is refused rather than signing
-the same leaf again; a copy whose node has not seen the spend is the
-operator's network to answer for. The ledger's rules above are the
+is read only with the ledger at the node's tip, asks the node about
+every unspent output of the key's script, and treats an answer the
+node cannot give completely as a refusal, so a copy of the wallet from
+before a payout (a backup restored, a standby started), whether that
+payout waits in the mempool or sits in a block the copy has not read,
+is refused rather than signing the same leaf again; a copy whose node
+has not seen the spend is the operator's network to answer for. The ledger's rules above are the
 same whatever the scheme; the scheme decides only who signs and how.
 
 The rule gates the two places value moves:

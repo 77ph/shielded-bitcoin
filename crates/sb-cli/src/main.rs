@@ -1080,14 +1080,11 @@ impl Ctx {
                     .find(|(i, _)| *i == current_index)
                     .map(|(_, k)| k)
                     .expect("the current key is among the keys");
-                let spent: Vec<bitcoin::OutPoint> = coins
-                    .iter()
-                    .filter(|c| {
-                        matches!(c.spender, funding::Spender::Shrincs { key, .. }
-                            if key.public() == cur_key.public())
-                    })
-                    .map(|c| c.utxo.outpoint)
-                    .collect();
+                // every unspent output of the key's script the ledger
+                // shows (the ledger is at the node's tip: the payout path
+                // checks that first), not the coins this run would spend:
+                // the spend another copy signed may take any of them
+                let spent: Vec<bitcoin::OutPoint> = ledger.unspent_of(&current);
                 let addr = sb_shrincs::script::p2mr_address(
                     &sb_shrincs::script::p2mr_root(&current).expect("a P2MR output"),
                     self.btc_network(),
@@ -2747,6 +2744,18 @@ fn main() -> Result<()> {
                 .state
                 .last_height()
                 .ok_or_else(|| anyhow!("run `sb sync` first"))?;
+            if pq {
+                // a key with one-time leaves signs only against a ledger at
+                // the node's tip: a block the ledger has not replayed may
+                // hold a spend another copy of this wallet signed, and the
+                // counter bound below reads the blocks from the ledger
+                let node = ctx.chain_source()?.tip()?.height;
+                if tip < node {
+                    bail!(
+                        "the ledger is at height {tip} and the node at {node}: run `sb sync` first (the vault key's counter is checked against the blocks the ledger has read)"
+                    );
+                }
+            }
             // the backing rule (docs/BOUNDARY.md, "Supply"): what the vault
             // holds on the chain, less what this wallet signed and the chain
             // does not show yet, against what the pool's notes sum to

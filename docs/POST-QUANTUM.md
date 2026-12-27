@@ -3724,19 +3724,32 @@ only, so a copy of the wallet from before a payout — a backup restored,
 a standby started — met the same counter while the payout waited for
 its block, and would have signed the same leaf over another message;
 the files cannot tell two copies apart, but the network can: the bound
-now counts the mempool's spends of the key as well (`unconfirmed_spenders`
-of the publisher: Esplora's `/address/:a/txs/mempool`, Electrum's
-`get_history`, Core's `gettxspendingprevout`), and the copy is refused
-and sent to the recovery. What remains is a copy whose node has not
-seen the spend — a partition, or a transaction never relayed — which
-is the operator's network, not the wallet's files. The payout lock is
+now counts the mempool's spends of the key as well, and the copy is
+refused and sent to the recovery. The focused pass on that fix found
+the bound still the maximum of two readings that could each fall
+short — the blocks' half read from a ledger that may be behind the
+node, the mempool's half from a query keyed on the coins this run
+would spend (Core RPC) or on a capped address list (Esplora) — and a
+guard against a one-time leaf's reuse must fail closed, so the bound
+is now built to be complete or to refuse: the payout path first
+requires the ledger at the node's tip (`run sb sync first` otherwise);
+the question to the node is asked about every unspent output of the
+key's script the ledger shows (`unspent_of`), not the coins of this
+run; Core RPC answers it with `gettxspendingprevout` over those
+outpoints, Esplora with `/tx/:txid/outspend/:vout` for each (exact, one
+answer each) and the capped `/address/:a/txs/mempool` only as an extra,
+Electrum with `get_history`; and an answer the backend cannot give
+completely is an error, never a shorter list (`unconfirmed_spenders`).
+What remains is a copy whose node has not seen the spend — a
+partition, or a transaction never relayed — which is the operator's
+network, not the wallet's files. The payout lock is
 an OS lock (`flock`) released with the process, so a run that died
 leaves nothing to remove and two runs cannot both read a counter
 before either writes it. The e2e now runs the recovery from a copy
 that names the retired key (to the key after the chain's), a copy from
-before a payout against the mempool, a run between a succession's
-signature and its block, and the sweep of a succession with nothing
-pending.
+before a payout against the mempool, a run against a ledger behind the
+node, a run between a succession's signature and its block, and the
+sweep of a succession with nothing pending.
 *And the swap's HTLC (v2.58, row 10 of §6.1):* a deployment whose swap
 section says `htlc_scheme: shrincs` makes the Bitcoin HTLC the P2MR
 output of §5.1i's two leaves, with a SHRINCS key per swap and party

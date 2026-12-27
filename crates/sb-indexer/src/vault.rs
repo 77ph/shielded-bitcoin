@@ -241,6 +241,20 @@ impl VaultLedger {
         self.unspent_index(op).is_some()
     }
 
+    /// The vault's unspent outputs on `script`, as the replayed blocks
+    /// show them: what a signer with one-time leaves asks the node about
+    /// before it signs (`docs/POST-QUANTUM.md` §5.1k).
+    pub fn unspent_of(&self, script: &Script) -> Vec<OutPoint> {
+        self.outputs
+            .iter()
+            .filter(|o| o.spent_at.is_none() && o.script.as_slice() == script.as_bytes())
+            .map(|o| OutPoint {
+                txid: bitcoin::Txid::from_byte_array(o.txid),
+                vout: o.vout,
+            })
+            .collect()
+    }
+
     /// How many stateful SHRINCS signatures the chain shows under `script`
     /// (a vault under the drafted rules): a lower bound on the counter of
     /// the key behind it, which a signer that has lost its state reads

@@ -265,6 +265,13 @@ fn a_shrincs_vault_pays_succeeds_and_recovers() {
     std::fs::write(&state_path, &live_state).unwrap();
     salt += 1;
     shared.mine(salt);
+    // the payment is in a block the ledger has not read: the counter
+    // bound reads the blocks from the ledger, so a run before the sync
+    // is refused rather than trusted
+    cli.fails(
+        &["payouts", "--name", "operator", "--fee-rate", "1"],
+        "run `sb sync` first (the vault key's counter",
+    );
     cli.ok(&["sync"]);
     assert!(
         shared

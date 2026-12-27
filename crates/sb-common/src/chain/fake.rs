@@ -375,6 +375,51 @@ fn esplora(s: &Shared, path: &str) -> (u16, &'static str, Vec<u8>) {
                 .collect();
             (200, "application/json", serde_json::to_vec(&list).unwrap())
         }
+        ["tx", txid, "outspend", vout] => {
+            drop(chain);
+            let op = txid
+                .parse::<Txid>()
+                .ok()
+                .zip(vout.parse::<u32>().ok())
+                .map(|(txid, vout)| OutPoint { txid, vout });
+            let v = match op {
+                Some(op) => {
+                    let spender = {
+                        let chain = s.chain.lock().unwrap();
+                        let start = chain.start_height();
+                        let mut found: Option<(Transaction, usize, Option<u32>)> = None;
+                        for (i, b) in chain.blocks().iter().enumerate() {
+                            for t in &b.txdata {
+                                if let Some(vin) =
+                                    t.input.iter().position(|i| i.previous_output == op)
+                                {
+                                    found = Some((t.clone(), vin, Some(start + i as u32)));
+                                }
+                            }
+                        }
+                        if found.is_none() {
+                            for t in s.mempool.lock().unwrap().iter() {
+                                if let Some(vin) =
+                                    t.input.iter().position(|i| i.previous_output == op)
+                                {
+                                    found = Some((t.clone(), vin, None));
+                                }
+                            }
+                        }
+                        found
+                    };
+                    match spender {
+                        Some((t, vin, h)) => {
+                            json!({"spent": true, "txid": t.compute_txid().to_string(), "vin": vin,
+                            "status": {"confirmed": h.is_some(), "block_height": h}})
+                        }
+                        None => json!({"spent": false}),
+                    }
+                }
+                None => json!({"spent": false}),
+            };
+            (200, "application/json", serde_json::to_vec(&v).unwrap())
+        }
         ["tx", txid, "hex"] => {
             drop(chain);
             match txid.parse::<Txid>().ok().and_then(|t| s.find_tx(&t)) {

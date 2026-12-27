@@ -511,11 +511,14 @@ pub trait Publisher {
         addresses.iter().map(|a| self.utxos(a)).collect()
     }
     fn broadcast(&self, tx: &Transaction) -> Result<Txid>;
-    /// Transactions of the node's mempool that touch `address` or spend one
-    /// of `outpoints`: what a signer with one-time leaves reads before it
-    /// signs, so that a spend another copy of the wallet signed and the
-    /// chain has not confirmed yet is seen (`docs/POST-QUANTUM.md` §5.1k).
-    /// May return more than the spenders; the caller filters.
+    /// Transactions of the node's mempool that spend one of `outpoints`
+    /// (every one of them must be asked about: a signer with one-time
+    /// leaves reads this before it signs, so that a spend another copy of
+    /// the wallet signed and the chain has not confirmed yet is seen;
+    /// `docs/POST-QUANTUM.md` §5.1k), and any others the backend lists for
+    /// `address`. May return more than the spenders; the caller filters.
+    /// An answer the backend cannot give completely is an error, never a
+    /// shorter list.
     fn unconfirmed_spenders(
         &self,
         address: &Address,
@@ -579,18 +582,45 @@ impl Publisher for EsploraPublisher {
         txid.trim().parse().context("txid")
     }
 
-    /// `/address/:addr/txs/mempool`, then `/tx/:txid/hex` for each.
+    /// `/tx/:txid/outspend/:vout` for every outpoint (exact, one answer
+    /// each), plus `/address/:addr/txs/mempool` (which Esplora caps, so it
+    /// is the extra, not the ground); `/tx/:txid/hex` for each spender.
     fn unconfirmed_spenders(
         &self,
         address: &Address,
-        _outpoints: &[OutPoint],
+        outpoints: &[OutPoint],
     ) -> Result<Vec<Transaction>> {
+        let mut txids: Vec<String> = Vec::new();
+        for o in outpoints {
+            let url = format!("{}/tx/{}/outspend/{}", self.base, o.txid, o.vout);
+            let v: serde_json::Value =
+                crate::net::json(crate::net::get(&url).context("esplora outspend")?)?;
+            let spent = v["spent"].as_bool().context("outspend: spent")?;
+            if !spent {
+                continue;
+            }
+            let confirmed = v["status"]["confirmed"]
+                .as_bool()
+                .context("outspend: status")?;
+            if confirmed {
+                continue;
+            }
+            let txid = v["txid"].as_str().context("outspend: txid")?;
+            if !txids.iter().any(|t| t == txid) {
+                txids.push(txid.to_string());
+            }
+        }
         let url = format!("{}/address/{}/txs/mempool", self.base, address);
         let list: Vec<serde_json::Value> =
             crate::net::json(crate::net::get(&url).context("esplora mempool")?)?;
-        let mut out = Vec::new();
         for t in list {
             let txid = t["txid"].as_str().context("txid")?;
+            if !txids.iter().any(|x| x == txid) {
+                txids.push(txid.to_string());
+            }
+        }
+        let mut out = Vec::new();
+        for txid in txids {
             let url = format!("{}/tx/{}/hex", self.base, txid);
             let hex = crate::net::get(&url)
                 .context("esplora tx hex")?
@@ -727,9 +757,19 @@ impl Publisher for RpcPublisher {
             .rpc
             .call("gettxspendingprevout", serde_json::json!([asked]))
             .map_err(|e| anyhow!("gettxspendingprevout: {e}"))?;
+        let answers = res
+            .as_array()
+            .context("gettxspendingprevout: not an array")?;
+        if answers.len() != outpoints.len() {
+            bail!(
+                "gettxspendingprevout answered for {} of {} outpoints",
+                answers.len(),
+                outpoints.len()
+            );
+        }
         let mut seen: Vec<String> = Vec::new();
         let mut out = Vec::new();
-        for r in res.as_array().cloned().unwrap_or_default() {
+        for r in answers {
             let Some(txid) = r["spendingtxid"].as_str() else {
                 continue;
             };
