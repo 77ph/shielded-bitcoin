@@ -159,25 +159,39 @@ tree of 16 leaves, and its script is the single-leaf P2MR output of
 `<48-byte key> OP_CHECKSHRINCS`, which only a node of those rules accepts
 (`sb vault-key` prints the first for `profile-new --vault-script`). A
 payout spends the current key's coins with one leaf each, **reserved in
-the wallet file before the signature is made** and never moved back, so
-that a crash between the two loses a leaf and never reuses one; `sb
-payouts --succeed` hands the vault to the next key's script, after which
-the wallet's counter starts at zero for it. Two refusals keep the state
-honest: a payment that would need more leaves than the key has left
-(`--succeed` first), and a wallet whose counter is below what the chain's
-stateful signatures under the current key imply (the ledger reads the
-leaf each spend used off its witness; the bound is one past the highest
-counter any of them can have used, and at least their number) — a
-restored or copied wallet, whose counter cannot be trusted. The wallet
-file is written to a temporary name, flushed to the device and renamed,
-the directory flushed after it, so that a reserved leaf survives any
-crash that follows its signature. Both point to `sb payouts
---succeed --recover`: every coin moves to the next key's script through
-the key's stateless half, once, and nothing pending is paid until the
-next key does. Coins on a retired key's script (a late deposit) are spent
-through its stateless half as well, since the wallet keeps no counter
-for it. The ledger's rules above are the same whatever the scheme; the
-scheme decides only who signs and how.
+the key's state file before the signature is made** and never moved
+back, so that a crash between the two loses a leaf and never reuses one.
+The state (`<name>.vault-pq.json` beside the wallet file: the current
+key's index, the leaves reserved, a signed succession not yet in a
+block) is a file of its own, written only by `sb payouts` under its lock
+(taken before anything is read) and never lower than it holds, so that
+no other command's save of the wallet can hand a reserved leaf back.
+Every check that can refuse or defer a payment — the coins against the
+amount and the fee, the succession's change, the backing rule — comes
+before the reservation, so a payment that never goes out uses no leaf.
+`sb payouts --succeed` hands the vault to the next key's script and
+moves **every** coin there (one leaf each; a payout may ride on it),
+after which the counter starts at zero for the new key; the signed
+succession is kept with its bytes, sent again at each run and, until the
+chain shows it, a run is told to wait rather than to recover. Two
+refusals keep the state honest: a payment that would need more leaves
+than the key has left (`--succeed` with one leaf a coin, or the recovery
+with none), and a wallet whose counter is below what the chain's
+stateful signatures under the current key show (the ledger reads the
+leaf each spend used off its witness, its depth and its index, so the
+bound is exact to the leaf and an honest wallet at its last leaf is not
+refused) — a restored or copied wallet, whose counter cannot be trusted.
+The files are written to a temporary name, flushed to the device and
+renamed, the directory flushed after them, so that a reserved leaf
+survives any crash that follows its signature. Both refusals point to
+`sb payouts --succeed --recover`: every coin moves to the key after the
+one the chain shows as current (not the one the wallet's state names, so
+a copy from before a succession recovers too) through the key's
+stateless half, once, and nothing pending is paid until the next key
+does. Coins on a retired key's script (a late deposit) are spent through
+its stateless half as well, since the wallet keeps no counter for it.
+The ledger's rules above are the same whatever the scheme; the scheme
+decides only who signs and how.
 
 The rule gates the two places value moves:
 

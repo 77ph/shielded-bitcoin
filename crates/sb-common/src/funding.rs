@@ -143,16 +143,18 @@ pub struct Plan {
 /// then largest first (the fewest inputs, so the fewest addresses tied
 /// together by one transaction), until the coins cover the outputs, the
 /// fee and a dust-sized change; every coin if they never do (the caller
-/// tells), and every coin with `sweep` (a vault's succession with nothing
-/// to pay moves all of it to the next script). The caller says so: outputs
-/// that add up to nothing are no sign of it, an OP_RETURN transfer's
-/// carrier being one, and that payment takes one coin. Public so that a
-/// signer with leaves to reserve can plan before it reserves exactly the
-/// leaves the payment will use.
+/// tells), and every coin with `sweep` (a vault's succession moves all of
+/// it to the next script). The caller says so: outputs that add up to
+/// nothing are no sign of it, an OP_RETURN transfer's carrier being one,
+/// and that payment takes one coin. The fee counts a change output paying
+/// `change` (a P2WPKH's 31 vB, a P2MR's 43). Public so that a signer with
+/// leaves to reserve can plan before it reserves exactly the leaves the
+/// payment will use.
 pub fn plan_inputs(
     coins: &[Spendable],
     outputs: &[TxOut],
     fee_rate: u64,
+    change: &bitcoin::Script,
     sweep: bool,
 ) -> Result<Plan> {
     let target: u64 = outputs
@@ -183,9 +185,10 @@ pub fn plan_inputs(
             .checked_add(c.utxo.value)
             .context("the coins' values overflow")?;
         // P2WPKH input ≈ 68 vB, a SHRINCS input its signature's size
-        // (sb_shrincs::input_vbytes), change output 31 vB, overhead ≈ 11 vB
+        // (sb_shrincs::input_vbytes), the change output at its script's
+        // size, overhead ≈ 11 vB
         in_bytes += c.spender.vbytes();
-        let vbytes = 11 + in_bytes + out_bytes + 31;
+        let vbytes = 11 + in_bytes + out_bytes + 9 + change.len() as u64;
         plan.fee = vbytes.checked_mul(fee_rate).context("the fee overflows")?;
         let need = target
             .checked_add(plan.fee)
@@ -385,7 +388,7 @@ impl FundingWallet {
             .iter()
             .try_fold(0u64, |a, o| a.checked_add(o.value.to_sat()))
             .context("the outputs' values overflow")?;
-        let plan = plan_inputs(coins, &outputs, fee_rate, sweep)?;
+        let plan = plan_inputs(coins, &outputs, fee_rate, &change, sweep)?;
         let inputs: Vec<&Spendable> = plan.inputs.iter().map(|&i| &coins[i]).collect();
         let (total, fee) = (plan.total, plan.fee);
         if inputs.is_empty() {
@@ -1012,14 +1015,15 @@ mod tests {
             value: Amount::from_sat(120_000),
             script_pubkey: dest,
         };
-        let plan = plan_inputs(&coins, std::slice::from_ref(&out), 2, false).unwrap();
+        let plan = plan_inputs(&coins, std::slice::from_ref(&out), 2, &vault, false).unwrap();
         assert_eq!(
             plan.inputs,
             vec![0, 1],
             "largest first, then the funding coin"
         );
         let sig_len = sb_shrincs::stateful_signature_len(key.structure(), 3).unwrap();
-        let vbytes = 11 + sb_shrincs::input_vbytes(sig_len) + 68 + (9 + 22) + 31;
+        // the change is the vault's P2MR output, 43 vB
+        let vbytes = 11 + sb_shrincs::input_vbytes(sig_len) + 68 + (9 + 22) + 43;
         assert_eq!(plan.fee, 2 * vbytes);
         let (tx, change) = wallet
             .build_tx_spending(
@@ -1120,7 +1124,8 @@ mod tests {
             value: Amount::ZERO,
             script_pubkey: ScriptBuf::new_op_return([7u8; 4]),
         };
-        let plan = plan_inputs(&coins, std::slice::from_ref(&mark), 1, true).unwrap();
+        let change = ScriptBuf::new_p2wpkh(&bitcoin::WPubkeyHash::from_byte_array([9u8; 20]));
+        let plan = plan_inputs(&coins, std::slice::from_ref(&mark), 1, &change, true).unwrap();
         assert_eq!(plan.inputs, vec![2, 0, 1]);
         assert_eq!(plan.total, 60_000);
         assert_eq!(
@@ -1129,13 +1134,13 @@ mod tests {
         );
         // no outputs at all: the same
         assert_eq!(
-            plan_inputs(&coins, &[], 1, true).unwrap().inputs,
+            plan_inputs(&coins, &[], 1, &change, true).unwrap().inputs,
             vec![2, 0, 1]
         );
         // the same mark without the sweep (an OP_RETURN transfer's carrier
         // is such an output): the first coin that covers the fee
         assert_eq!(
-            plan_inputs(&coins, std::slice::from_ref(&mark), 1, false)
+            plan_inputs(&coins, std::slice::from_ref(&mark), 1, &change, false)
                 .unwrap()
                 .inputs,
             vec![2]
@@ -1146,7 +1151,7 @@ mod tests {
             script_pubkey: ScriptBuf::new_op_return([7u8; 4]),
         };
         assert_eq!(
-            plan_inputs(&coins, std::slice::from_ref(&pay), 1, false)
+            plan_inputs(&coins, std::slice::from_ref(&pay), 1, &change, false)
                 .unwrap()
                 .inputs,
             vec![2]
