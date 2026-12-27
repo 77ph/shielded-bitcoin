@@ -228,6 +228,12 @@ fn a_shrincs_vault_pays_succeeds_and_recovers() {
     withdraw(&cli, &shared, &mut salt, "alice", "3000", &alice_funding);
     let listed = cli.ok(&["payouts", "--name", "operator", "--no-broadcast"]);
     assert!(listed.contains("1 pending"), "{listed}");
+    // a copy of the wallet from before the payment: its files, as a
+    // backup would hold them
+    let wallet_path = dir.join("wallets").join("operator.json");
+    let state_path = dir.join("wallets").join("operator.vault-pq.json");
+    let stale_wallet = std::fs::read(&wallet_path).unwrap();
+    let stale_state = std::fs::read(&state_path).ok();
     let paid = cli.ok(&["payouts", "--name", "operator", "--fee-rate", "1"]);
     assert!(paid.contains("paid in"), "{paid}");
     let state = cli.ok(&["vault-key", "--name", "operator"]);
@@ -235,6 +241,28 @@ fn a_shrincs_vault_pays_succeeds_and_recovers() {
         state.contains("key 0 is current, 1 of its leaves reserved"),
         "{state}"
     );
+    // the payment waits for its block; the copy from before it, restored
+    // now, knows nothing of it and would pay the same burn again with
+    // the same leaf. The mempool shows the leaf used: the copy refuses
+    // and is sent to the recovery (the second pass of the review)
+    let live_wallet = std::fs::read(&wallet_path).unwrap();
+    let live_state = std::fs::read(&state_path).unwrap();
+    std::fs::write(&wallet_path, &stale_wallet).unwrap();
+    match &stale_state {
+        Some(b) => std::fs::write(&state_path, b).unwrap(),
+        None => std::fs::remove_file(&state_path).unwrap(),
+    }
+    cli.fails(
+        &["payouts", "--name", "operator", "--fee-rate", "1"],
+        "in blocks or in the mempool",
+    );
+    assert_eq!(
+        shared.utxos(&script_of(&alice_funding)).len(),
+        1,
+        "nothing was signed"
+    );
+    std::fs::write(&wallet_path, &live_wallet).unwrap();
+    std::fs::write(&state_path, &live_state).unwrap();
     salt += 1;
     shared.mine(salt);
     cli.ok(&["sync"]);
@@ -252,7 +280,6 @@ fn a_shrincs_vault_pays_succeeds_and_recovers() {
     // counter is behind that refuses to sign (§5.1k phase B) and recovers
     // through the stateless half to key 1. The key's state is a file of its
     // own beside the wallet, which only the payout path writes
-    let state_path = dir.join("wallets").join("operator.vault-pq.json");
     let wallet_json: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(dir.join("wallets").join("operator.json")).unwrap(),
     )

@@ -617,6 +617,29 @@ impl Electrum {
         Ok(out)
     }
 
+    /// The txids `blockchain.scripthash.get_history` lists as unconfirmed
+    /// (height 0, or -1 for one with unconfirmed parents).
+    pub fn unconfirmed_history(&self, script: &ScriptBuf) -> Result<Vec<Txid>, ChainError> {
+        let v = self.call(
+            "blockchain.scripthash.get_history",
+            json!([Self::scripthash(script)]),
+        )?;
+        let mut out = Vec::new();
+        for e in v.as_array().cloned().unwrap_or_default() {
+            if e["height"].as_i64().unwrap_or(0) > 0 {
+                continue;
+            }
+            out.push(
+                e["tx_hash"]
+                    .as_str()
+                    .ok_or_else(|| ChainError::Rpc("tx_hash".into()))?
+                    .parse::<Txid>()
+                    .map_err(|e| ChainError::Decode(e.to_string()))?,
+            );
+        }
+        Ok(out)
+    }
+
     pub fn broadcast(&self, tx: &Transaction) -> Result<Txid, ChainError> {
         let hex = bitcoin::consensus::encode::serialize_hex(tx);
         let v = self.call("blockchain.transaction.broadcast", json!([hex]))?;

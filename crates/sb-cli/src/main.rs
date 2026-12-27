@@ -1068,7 +1068,33 @@ impl Ctx {
         let mut chosen: Vec<funding::Spendable> = Vec::new();
         if pq {
             let leaves = sb_shrincs::Structure::vault().leaves();
-            let shown = ledger.stateful_bound(&current, sb_shrincs::Structure::vault());
+            // the chain's reading of the key's leaves: the blocks' spends,
+            // and the mempool's, which another copy of this wallet may
+            // have signed moments ago (the auditor's second pass: a hot
+            // standby or a restored copy at the same counter would reuse
+            // the leaf a spend not yet in a block used)
+            let confirmed = ledger.stateful_bound(&current, sb_shrincs::Structure::vault());
+            let in_mempool = {
+                let cur_key = pq_keys
+                    .iter()
+                    .find(|(i, _)| *i == current_index)
+                    .map(|(_, k)| k)
+                    .expect("the current key is among the keys");
+                let spent: Vec<bitcoin::OutPoint> = coins
+                    .iter()
+                    .filter(|c| {
+                        matches!(c.spender, funding::Spender::Shrincs { key, .. }
+                            if key.public() == cur_key.public())
+                    })
+                    .map(|c| c.utxo.outpoint)
+                    .collect();
+                let addr = sb_shrincs::script::p2mr_address(
+                    &sb_shrincs::script::p2mr_root(&current).expect("a P2MR output"),
+                    self.btc_network(),
+                );
+                unconfirmed_leaf_bound(publisher.as_ref(), cur_key, &addr, &spent)?
+            };
+            let shown = confirmed.max(in_mempool);
             let stateful = plan
                 .inputs
                 .iter()
@@ -1091,7 +1117,7 @@ impl Ctx {
                 }
                 if state.counter < shown {
                     bail!(
-                        "the chain's stateful signatures under the vault's current key put its next counter at {shown} at least and this wallet's counter is {}: the state is behind the chain; `payouts --succeed --recover` moves the coins on through the stateless half",
+                        "the stateful signatures under the vault's current key, in blocks or in the mempool, put its next counter at {shown} at least and this wallet's counter is {}: the state is behind the chain (another copy of this wallet signed?); `payouts --succeed --recover` moves the coins on through the stateless half",
                         state.counter
                     );
                 }
@@ -1720,29 +1746,82 @@ pub(crate) enum VaultPayment {
     Deferred(String),
 }
 
-struct PayoutsLock(PathBuf);
+/// The counter after the highest leaf of `key` that a transaction in the
+/// node's mempool shows used (0 if none): the part of the chain's reading
+/// that is not in a block yet. A leaf whose counter the signature does not
+/// name counts as the highest of its depth, as in the ledger.
+fn unconfirmed_leaf_bound(
+    publisher: &dyn funding::Publisher,
+    key: &sb_shrincs::Key,
+    address: &bitcoin::Address,
+    outpoints: &[bitcoin::OutPoint],
+) -> Result<u64> {
+    let leaf = sb_shrincs::script::leaf(key.public());
+    let structure = key.structure();
+    let mut bound = 0u64;
+    for tx in publisher.unconfirmed_spenders(address, outpoints)? {
+        for input in &tx.input {
+            let Some((sig, script)) = sb_shrincs::script::leaf_of_witness(&input.witness) else {
+                continue;
+            };
+            if script != leaf {
+                continue;
+            }
+            let Some(depth) = sb_shrincs::leaf_depth(&sig) else {
+                continue;
+            };
+            let next = match sb_shrincs::counter_of_signature(structure, &sig) {
+                Some(c) => c + 1,
+                None => match sb_shrincs::counters_of_depth(structure, depth) {
+                    Some((_, hi)) => hi + 1,
+                    None => continue,
+                },
+            };
+            bound = bound.max(next);
+        }
+    }
+    Ok(bound)
+}
+
+/// One `payouts` run at a time for a wallet: an OS lock on a file beside
+/// the wallet, released when the process ends however it ends, so that
+/// a run that crashed leaves nothing to remove and two runs can never
+/// both read the key's counter before either writes it.
+struct PayoutsLock {
+    _file: std::fs::File,
+}
 
 impl PayoutsLock {
     fn acquire(data_dir: &Path, name: &str) -> Result<Self> {
         let path = data_dir.join(format!("{name}.payouts.lock"));
-        match std::fs::OpenOptions::new()
+        let file = std::fs::OpenOptions::new()
             .write(true)
-            .create_new(true)
+            .create(true)
+            .truncate(false)
             .open(&path)
+            .with_context(|| format!("open {}", path.display()))?;
+        #[cfg(unix)]
         {
-            Ok(_) => Ok(PayoutsLock(path)),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => bail!(
-                "another `sb payouts` holds {}; if none is running, remove the file",
-                path.display()
-            ),
-            Err(e) => Err(e.into()),
+            use std::os::unix::io::AsRawFd;
+            // SAFETY: flock on a descriptor this process holds open
+            let r = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+            if r != 0 {
+                let e = std::io::Error::last_os_error();
+                if e.kind() == std::io::ErrorKind::WouldBlock {
+                    bail!(
+                        "another `sb payouts` run holds the lock on {} (it is released when that run ends)",
+                        path.display()
+                    );
+                }
+                return Err(e).with_context(|| format!("lock {}", path.display()));
+            }
         }
-    }
-}
-
-impl Drop for PayoutsLock {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        #[cfg(not(unix))]
+        {
+            let _ = &file;
+            bail!("`sb payouts` needs an OS file lock, which this platform does not provide here");
+        }
+        Ok(PayoutsLock { _file: file })
     }
 }
 
@@ -2742,6 +2821,9 @@ fn main() -> Result<()> {
             // key after the one the chain shows as current), taken by the
             // first payment that confirms it
             let mut pq_next: Option<u32> = None;
+            // the key the chain shows as current when the succession is
+            // signed: what the pending record names as its origin
+            let mut pq_from: Option<u32> = None;
             let mut next = if succeed && pq {
                 let current = idx
                     .state
@@ -2758,8 +2840,19 @@ fn main() -> Result<()> {
                 };
                 // from the chain's current key, not the state's: a wallet
                 // copy from before a succession still recovers to the key
-                // after the chain's
-                let i = cur + 1;
+                // after the chain's; a state ahead of the chain (a
+                // reorganisation dropped a succession's block) keeps its
+                // key, whose leaves may be used, and the coins move to it
+                let i = if recover {
+                    (cur + 1).max(pq_state.key_index)
+                } else {
+                    cur + 1
+                };
+                if i > cur + 1 {
+                    println!(
+                        "the state names key {i} and the chain shows key {cur}: a succession's block was dropped; the coins move to key {i} through the stateless half, and the key's counter stands"
+                    );
+                }
                 let k = ctx.vault_pq_key(&w, i)?;
                 let spk = sb_shrincs::script::single_leaf_output(k.public());
                 println!(
@@ -2772,6 +2865,7 @@ fn main() -> Result<()> {
                     }
                 );
                 pq_next = Some(i);
+                pq_from = Some(cur);
                 Some(spk)
             } else if succeed {
                 let fw = ctx.funding(&w)?;
@@ -2851,11 +2945,15 @@ fn main() -> Result<()> {
                         Some(i) => {
                             pq_state = sb_wallet::VaultPqState {
                                 key_index: i,
-                                counter: 0,
+                                counter: if i == pq_state.key_index {
+                                    pq_state.counter
+                                } else {
+                                    0
+                                },
                                 pending_succession: Some(sb_wallet::PendingSuccession {
                                     txid: txid.to_string(),
                                     tx_hex: hex::encode(bitcoin::consensus::serialize(&tx)),
-                                    from_index: i - 1,
+                                    from_index: pq_from.unwrap_or(i - 1),
                                 }),
                             };
                             ctx.save_vault_pq_state(&name, &pq_state)?;
@@ -2914,11 +3012,17 @@ fn main() -> Result<()> {
                     Some(i) => {
                         pq_state = sb_wallet::VaultPqState {
                             key_index: i,
-                            counter: 0,
+                            // a key the state already names keeps its
+                            // counter: its leaves may be on the chain
+                            counter: if i == pq_state.key_index {
+                                pq_state.counter
+                            } else {
+                                0
+                            },
                             pending_succession: Some(sb_wallet::PendingSuccession {
                                 txid: txid.to_string(),
                                 tx_hex: hex::encode(bitcoin::consensus::serialize(&tx)),
-                                from_index: i - 1,
+                                from_index: pq_from.unwrap_or(i - 1),
                             }),
                         };
                         ctx.save_vault_pq_state(&name, &pq_state)?;

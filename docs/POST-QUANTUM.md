@@ -3715,10 +3715,28 @@ A reorganisation that drops a confirmed succession's block leaves the
 chain at the old key and the state at the new; the next run meets the
 mismatch, and the recovery sweeps the old key to the new one through
 the stateless half, so the old key's leaves are never used again at
-the cost of one stateless sweep (the auditor's question on the pass).
-The e2e now runs the recovery from a copy that names the retired key
-(to the key after the chain's), a run between a succession's signature
-and its block, and the sweep of a succession with nothing pending.
+the cost of one stateless sweep (the auditor's question on the pass);
+if the state had already moved past the dropped succession's key, the
+recovery moves the coins to the state's key and its counter stands,
+since that key's leaves may be on the chain. *The second pass of the
+review (27 December):* the chain-read bound counted the blocks' spends
+only, so a copy of the wallet from before a payout — a backup restored,
+a standby started — met the same counter while the payout waited for
+its block, and would have signed the same leaf over another message;
+the files cannot tell two copies apart, but the network can: the bound
+now counts the mempool's spends of the key as well (`unconfirmed_spenders`
+of the publisher: Esplora's `/address/:a/txs/mempool`, Electrum's
+`get_history`, Core's `gettxspendingprevout`), and the copy is refused
+and sent to the recovery. What remains is a copy whose node has not
+seen the spend — a partition, or a transaction never relayed — which
+is the operator's network, not the wallet's files. The payout lock is
+an OS lock (`flock`) released with the process, so a run that died
+leaves nothing to remove and two runs cannot both read a counter
+before either writes it. The e2e now runs the recovery from a copy
+that names the retired key (to the key after the chain's), a copy from
+before a payout against the mempool, a run between a succession's
+signature and its block, and the sweep of a succession with nothing
+pending.
 *And the swap's HTLC (v2.58, row 10 of §6.1):* a deployment whose swap
 section says `htlc_scheme: shrincs` makes the Bitcoin HTLC the P2MR
 output of §5.1i's two leaves, with a SHRINCS key per swap and party

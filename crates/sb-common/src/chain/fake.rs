@@ -146,6 +146,45 @@ impl Shared {
         json!({"confirmed": false})
     }
 
+    /// Every transaction that pays `script` or spends an output of it,
+    /// with its height (`None`: in the mempool).
+    fn txs_touching(&self, script: &ScriptBuf) -> Vec<(Transaction, Option<u32>)> {
+        let chain = self.chain.lock().unwrap();
+        let mempool = self.mempool.lock().unwrap();
+        let start = chain.start_height();
+        let mut all: Vec<(Transaction, Option<u32>)> = Vec::new();
+        for (i, b) in chain.blocks().iter().enumerate() {
+            for t in &b.txdata {
+                all.push((t.clone(), Some(start + i as u32)));
+            }
+        }
+        for t in mempool.iter() {
+            all.push((t.clone(), None));
+        }
+        let outputs_of: HashSet<OutPoint> = all
+            .iter()
+            .flat_map(|(t, _)| {
+                let txid = t.compute_txid();
+                t.output
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, o)| o.script_pubkey == *script)
+                    .map(move |(vout, _)| OutPoint {
+                        txid,
+                        vout: vout as u32,
+                    })
+            })
+            .collect();
+        all.into_iter()
+            .filter(|(t, _)| {
+                t.output.iter().any(|o| o.script_pubkey == *script)
+                    || t.input
+                        .iter()
+                        .any(|i| outputs_of.contains(&i.previous_output))
+            })
+            .collect()
+    }
+
     fn find_tx(&self, txid: &Txid) -> Option<Transaction> {
         let chain = self.chain.lock().unwrap();
         chain
@@ -321,6 +360,27 @@ fn esplora(s: &Shared, path: &str) -> (u16, &'static str, Vec<u8>) {
                 })
                 .collect();
             (200, "application/json", serde_json::to_vec(&list).unwrap())
+        }
+        ["address", addr, "txs", "mempool"] => {
+            drop(chain);
+            let script = addr
+                .parse::<bitcoin::Address<bitcoin::address::NetworkUnchecked>>()
+                .map(|a| a.assume_checked().script_pubkey())
+                .unwrap_or_default();
+            let list: Vec<Value> = s
+                .txs_touching(&script)
+                .into_iter()
+                .filter(|(_, h)| h.is_none())
+                .map(|(t, _)| json!({"txid": t.compute_txid().to_string()}))
+                .collect();
+            (200, "application/json", serde_json::to_vec(&list).unwrap())
+        }
+        ["tx", txid, "hex"] => {
+            drop(chain);
+            match txid.parse::<Txid>().ok().and_then(|t| s.find_tx(&t)) {
+                Some(tx) => text(hex::encode(serialize(&tx))),
+                None => (404, "text/plain", b"Transaction not found".to_vec()),
+            }
         }
         ["tx", txid, "status"] => {
             drop(chain);
@@ -697,6 +757,35 @@ fn electrum_one(s: &Shared, req: &Value) -> Value {
                 Some(tx) => ok(json!(hex::encode(serialize(&tx)))),
                 None => err("No such mempool or blockchain transaction"),
             }
+        }
+        Some("blockchain.scripthash.get_history") => {
+            drop(chain);
+            let want = params
+                .first()
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let scripts: Vec<ScriptBuf> = {
+                let chain = s.chain.lock().unwrap();
+                chain
+                    .blocks()
+                    .iter()
+                    .flat_map(|b| b.txdata.iter())
+                    .chain(s.mempool.lock().unwrap().iter())
+                    .flat_map(|t| t.output.iter().map(|o| o.script_pubkey.clone()))
+                    .collect()
+            };
+            let list: Vec<Value> = scripts
+                .iter()
+                .find(|sc| scripthash(sc) == want)
+                .map(|sc| {
+                    s.txs_touching(sc)
+                        .into_iter()
+                        .map(|(t, h)| json!({"tx_hash": t.compute_txid().to_string(), "height": h.unwrap_or(0)}))
+                        .collect()
+                })
+                .unwrap_or_default();
+            ok(Value::Array(list))
         }
         Some("blockchain.scripthash.listunspent") => {
             drop(chain);

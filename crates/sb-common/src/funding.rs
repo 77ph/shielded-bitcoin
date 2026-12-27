@@ -511,6 +511,20 @@ pub trait Publisher {
         addresses.iter().map(|a| self.utxos(a)).collect()
     }
     fn broadcast(&self, tx: &Transaction) -> Result<Txid>;
+    /// Transactions of the node's mempool that touch `address` or spend one
+    /// of `outpoints`: what a signer with one-time leaves reads before it
+    /// signs, so that a spend another copy of the wallet signed and the
+    /// chain has not confirmed yet is seen (`docs/POST-QUANTUM.md` §5.1k).
+    /// May return more than the spenders; the caller filters.
+    fn unconfirmed_spenders(
+        &self,
+        address: &Address,
+        outpoints: &[OutPoint],
+    ) -> Result<Vec<Transaction>>;
+}
+
+fn tx_from_hex(hex: &str) -> Result<Transaction> {
+    bitcoin::consensus::deserialize(&hex::decode(hex.trim()).context("tx hex")?).context("tx bytes")
 }
 
 /// Esplora HTTP (`/address/:addr/utxo`, `POST /tx`).
@@ -564,6 +578,27 @@ impl Publisher for EsploraPublisher {
         let txid = resp.into_string()?;
         txid.trim().parse().context("txid")
     }
+
+    /// `/address/:addr/txs/mempool`, then `/tx/:txid/hex` for each.
+    fn unconfirmed_spenders(
+        &self,
+        address: &Address,
+        _outpoints: &[OutPoint],
+    ) -> Result<Vec<Transaction>> {
+        let url = format!("{}/address/{}/txs/mempool", self.base, address);
+        let list: Vec<serde_json::Value> =
+            crate::net::json(crate::net::get(&url).context("esplora mempool")?)?;
+        let mut out = Vec::new();
+        for t in list {
+            let txid = t["txid"].as_str().context("txid")?;
+            let url = format!("{}/tx/{}/hex", self.base, txid);
+            let hex = crate::net::get(&url)
+                .context("esplora tx hex")?
+                .into_string()?;
+            out.push(tx_from_hex(&hex)?);
+        }
+        Ok(out)
+    }
 }
 
 /// Electrum server: `listunspent` by scripthash and `transaction.broadcast`.
@@ -591,6 +626,31 @@ impl Publisher for ElectrumPublisher {
         self.electrum
             .broadcast(tx)
             .map_err(|e| anyhow!("electrum broadcast: {e}"))
+    }
+
+    /// `scripthash.get_history`'s unconfirmed entries (height 0 or below),
+    /// then `transaction.get` for each.
+    fn unconfirmed_spenders(
+        &self,
+        address: &Address,
+        _outpoints: &[OutPoint],
+    ) -> Result<Vec<Transaction>> {
+        let txids = self
+            .electrum
+            .unconfirmed_history(&address.script_pubkey())
+            .map_err(|e| anyhow!("electrum get_history: {e}"))?;
+        let mut out = Vec::new();
+        for txid in txids {
+            let hex = self
+                .electrum
+                .call(
+                    "blockchain.transaction.get",
+                    serde_json::json!([txid.to_string()]),
+                )
+                .map_err(|e| anyhow!("electrum transaction.get: {e}"))?;
+            out.push(tx_from_hex(hex.as_str().context("tx hex")?)?);
+        }
+        Ok(out)
     }
 }
 
@@ -646,6 +706,44 @@ impl Publisher for RpcPublisher {
             .call("sendrawtransaction", serde_json::json!([hex]))
             .map_err(|e| anyhow!("sendrawtransaction: {e}"))?;
         res.as_str().context("txid")?.parse().context("txid")
+    }
+
+    /// `gettxspendingprevout` over the outpoints (the node's UTXO set keeps
+    /// a coin a mempool transaction spends, so the caller's coins are the
+    /// right question), then `getrawtransaction` for each spender.
+    fn unconfirmed_spenders(
+        &self,
+        _address: &Address,
+        outpoints: &[OutPoint],
+    ) -> Result<Vec<Transaction>> {
+        if outpoints.is_empty() {
+            return Ok(Vec::new());
+        }
+        let asked: Vec<serde_json::Value> = outpoints
+            .iter()
+            .map(|o| serde_json::json!({"txid": o.txid.to_string(), "vout": o.vout}))
+            .collect();
+        let res = self
+            .rpc
+            .call("gettxspendingprevout", serde_json::json!([asked]))
+            .map_err(|e| anyhow!("gettxspendingprevout: {e}"))?;
+        let mut seen: Vec<String> = Vec::new();
+        let mut out = Vec::new();
+        for r in res.as_array().cloned().unwrap_or_default() {
+            let Some(txid) = r["spendingtxid"].as_str() else {
+                continue;
+            };
+            if seen.iter().any(|s| s == txid) {
+                continue;
+            }
+            seen.push(txid.to_string());
+            let hex = self
+                .rpc
+                .call("getrawtransaction", serde_json::json!([txid]))
+                .map_err(|e| anyhow!("getrawtransaction: {e}"))?;
+            out.push(tx_from_hex(hex.as_str().context("tx hex")?)?);
+        }
+        Ok(out)
     }
 }
 

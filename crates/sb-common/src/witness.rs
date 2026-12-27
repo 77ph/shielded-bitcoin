@@ -811,6 +811,13 @@ mod tests {
         fn utxos(&self, _address: &Address) -> Result<Vec<Utxo>> {
             Ok(vec![])
         }
+        fn unconfirmed_spenders(
+            &self,
+            _address: &Address,
+            _outpoints: &[bitcoin::OutPoint],
+        ) -> Result<Vec<Transaction>> {
+            Ok(vec![])
+        }
         fn broadcast(&self, tx: &Transaction) -> Result<Txid> {
             let txid = tx.compute_txid();
             self.seen.borrow_mut().push(txid);
