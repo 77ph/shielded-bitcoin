@@ -568,6 +568,82 @@ fn rpc(s: &Shared, req: &Value) -> (u16, Value) {
                 None => err(-5, "Block not found"),
             }
         }
+        Some("gettxout") => {
+            drop(chain);
+            // Core: null once the output is spent, in a block or (with the
+            // third argument) in the mempool
+            let op = params
+                .first()
+                .and_then(|v| v.as_str())
+                .and_then(|t| t.parse::<Txid>().ok())
+                .zip(params.get(1).and_then(|v| v.as_u64()))
+                .map(|(txid, vout)| OutPoint {
+                    txid,
+                    vout: vout as u32,
+                });
+            let v = match op.and_then(|op| {
+                s.find_tx(&op.txid)
+                    .and_then(|t| t.output.get(op.vout as usize).cloned())
+                    .map(|o| (op, o))
+            }) {
+                Some((op, o)) => {
+                    let unspent = s.utxos(&o.script_pubkey).iter().any(|(u, _, _)| *u == op);
+                    if unspent {
+                        json!({"value": o.value.to_btc(), "scriptPubKey": {"hex": hex::encode(o.script_pubkey.as_bytes())}})
+                    } else {
+                        Value::Null
+                    }
+                }
+                None => Value::Null,
+            };
+            ok(v)
+        }
+        Some("gettxspendingprevout") => {
+            drop(chain);
+            let asked = params
+                .first()
+                .and_then(|v| v.as_array())
+                .cloned()
+                .unwrap_or_default();
+            let mempool = s.mempool.lock().unwrap();
+            let answers: Vec<Value> = asked
+                .iter()
+                .map(|a| {
+                    let op = a["txid"]
+                        .as_str()
+                        .and_then(|t| t.parse::<Txid>().ok())
+                        .zip(a["vout"].as_u64())
+                        .map(|(txid, vout)| OutPoint {
+                            txid,
+                            vout: vout as u32,
+                        });
+                    let spender = op.and_then(|op| {
+                        mempool
+                            .iter()
+                            .find(|t| t.input.iter().any(|i| i.previous_output == op))
+                            .map(|t| t.compute_txid().to_string())
+                    });
+                    match spender {
+                        Some(txid) => {
+                            json!({"txid": a["txid"], "vout": a["vout"], "spendingtxid": txid})
+                        }
+                        None => json!({"txid": a["txid"], "vout": a["vout"]}),
+                    }
+                })
+                .collect();
+            ok(Value::Array(answers))
+        }
+        Some("getrawtransaction") => {
+            drop(chain);
+            let txid = params
+                .first()
+                .and_then(|v| v.as_str())
+                .and_then(|t| t.parse::<Txid>().ok());
+            match txid.and_then(|t| s.find_tx(&t)) {
+                Some(tx) => ok(json!(hex::encode(serialize(&tx)))),
+                None => err(-5, "No such mempool or blockchain transaction"),
+            }
+        }
         Some("scantxoutset") => {
             drop(chain);
             // every `raw(...)` or `addr(...)` descriptor, like Core: each unspent names

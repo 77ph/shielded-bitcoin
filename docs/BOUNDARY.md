@@ -201,9 +201,11 @@ leaves the state consistent with the chain; a state that had already
 moved past the dropped succession's key keeps that key and its counter,
 and the coins move to it. The counter bound the signer reads off the
 chain counts the mempool's spends of its key as well as the blocks',
-is read only with the ledger at the node's tip, asks the node about
-every unspent output of the key's script, and treats an answer the
-node cannot give completely as a refusal, so a copy of the wallet from
+is read only with the ledger's last block the chain source's by hash
+and height, asks the publisher's node about every unspent output of
+the key's script and counts every spend that node knows in its
+mempool or its blocks, and treats an answer the node cannot give
+completely as a refusal, so a copy of the wallet from
 before a payout (a backup restored, a standby started), whether that
 payout waits in the mempool or sits in a block the copy has not read,
 is refused rather than signing the same leaf again; a copy whose node

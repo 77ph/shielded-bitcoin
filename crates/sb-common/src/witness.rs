@@ -811,7 +811,7 @@ mod tests {
         fn utxos(&self, _address: &Address) -> Result<Vec<Utxo>> {
             Ok(vec![])
         }
-        fn unconfirmed_spenders(
+        fn spenders_seen(
             &self,
             _address: &Address,
             _outpoints: &[bitcoin::OutPoint],

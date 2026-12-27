@@ -3732,18 +3732,30 @@ node, the mempool's half from a query keyed on the coins this run
 would spend (Core RPC) or on a capped address list (Esplora) — and a
 guard against a one-time leaf's reuse must fail closed, so the bound
 is now built to be complete or to refuse: the payout path first
-requires the ledger at the node's tip (`run sb sync first` otherwise);
-the question to the node is asked about every unspent output of the
-key's script the ledger shows (`unspent_of`), not the coins of this
-run; Core RPC answers it with `gettxspendingprevout` over those
-outpoints, Esplora with `/tx/:txid/outspend/:vout` for each (exact, one
-answer each) and the capped `/address/:a/txs/mempool` only as an extra,
-Electrum with `get_history`; an answer the backend cannot give
-completely is an error, never a shorter list (`unconfirmed_spenders`);
-and the node's tip is read again after the mempool, so a block that
-arrived between the ledger's check and the mempool's reading — which
-could carry the spend the mempool no longer holds — refuses the run
-rather than slipping between the two halves.
+requires the ledger's last block to be the chain source's at that
+height, by hash, and the chain source's tip no higher (`run sb sync
+first` otherwise; the hash, because a fork of equal height could hold
+the spend); the question to the publisher's node is asked about every
+unspent output of the key's script the ledger shows (`unspent_of`),
+not the coins of this run, and it counts every spend that node knows,
+in its mempool or in its blocks, since the publisher may be another
+node than the chain source (a light client's indexer and its full
+node; `--publish-via`) and a spend confirmed there before the ledger
+read it must count; Core RPC answers with `gettxout` (gone: spent
+somewhere) and `gettxspendingprevout` (the mempool's spender), and an
+output gone with no mempool spender is an error — a block the ledger
+has not read, or another fork — rather than a smaller count; Esplora
+answers with `/tx/:txid/outspend/:vout` for each (exact, one answer
+each, confirmed or not) and the capped `/address/:a/txs/mempool` only
+as an extra; Electrum with `get_history`, blocks and mempool alike; an
+answer a backend cannot give completely is an error, never a shorter
+list (`spenders_seen`); and the chain source's tip is read again after
+the publisher, by height and hash, so a block that arrived between the
+ledger's check and the publisher's reading — which could carry the
+spend the mempool no longer holds — refuses the run rather than
+slipping between the two halves. The fourth round of the pass found
+the second node (the publisher) and the equal-height fork; both are in
+the paragraph above.
 What remains is a copy whose node has not seen the spend — a
 partition, or a transaction never relayed — which is the operator's
 network, not the wallet's files. The payout lock is

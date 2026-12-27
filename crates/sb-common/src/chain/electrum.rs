@@ -617,18 +617,19 @@ impl Electrum {
         Ok(out)
     }
 
-    /// The txids `blockchain.scripthash.get_history` lists as unconfirmed
-    /// (height 0, or -1 for one with unconfirmed parents).
-    pub fn unconfirmed_history(&self, script: &ScriptBuf) -> Result<Vec<Txid>, ChainError> {
+    /// Every txid `blockchain.scripthash.get_history` lists for the
+    /// script: in blocks (height above 0) and in the mempool (0, or -1 for
+    /// one with unconfirmed parents).
+    pub fn history_txids(&self, script: &ScriptBuf) -> Result<Vec<Txid>, ChainError> {
         let v = self.call(
             "blockchain.scripthash.get_history",
             json!([Self::scripthash(script)]),
         )?;
+        let entries = v
+            .as_array()
+            .ok_or_else(|| ChainError::Rpc("get_history: not an array".into()))?;
         let mut out = Vec::new();
-        for e in v.as_array().cloned().unwrap_or_default() {
-            if e["height"].as_i64().unwrap_or(0) > 0 {
-                continue;
-            }
+        for e in entries {
             out.push(
                 e["tx_hash"]
                     .as_str()

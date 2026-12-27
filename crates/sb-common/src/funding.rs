@@ -511,19 +511,17 @@ pub trait Publisher {
         addresses.iter().map(|a| self.utxos(a)).collect()
     }
     fn broadcast(&self, tx: &Transaction) -> Result<Txid>;
-    /// Transactions of the node's mempool that spend one of `outpoints`
-    /// (every one of them must be asked about: a signer with one-time
-    /// leaves reads this before it signs, so that a spend another copy of
-    /// the wallet signed and the chain has not confirmed yet is seen;
+    /// Every transaction this node knows — in a block or in its mempool —
+    /// that spends one of `outpoints` (each of them must be asked about: a
+    /// signer with one-time leaves reads this before it signs, so that a
+    /// spend another copy of the wallet signed is seen whether it waits in
+    /// the mempool or sits in a block the wallet's own ledger has not read;
     /// `docs/POST-QUANTUM.md` §5.1k), and any others the backend lists for
     /// `address`. May return more than the spenders; the caller filters.
-    /// An answer the backend cannot give completely is an error, never a
-    /// shorter list.
-    fn unconfirmed_spenders(
-        &self,
-        address: &Address,
-        outpoints: &[OutPoint],
-    ) -> Result<Vec<Transaction>>;
+    /// An answer the backend cannot give completely — an outpoint it shows
+    /// spent whose spender it cannot return included — is an error, never
+    /// a shorter list.
+    fn spenders_seen(&self, address: &Address, outpoints: &[OutPoint]) -> Result<Vec<Transaction>>;
 }
 
 fn tx_from_hex(hex: &str) -> Result<Transaction> {
@@ -583,13 +581,10 @@ impl Publisher for EsploraPublisher {
     }
 
     /// `/tx/:txid/outspend/:vout` for every outpoint (exact, one answer
-    /// each), plus `/address/:addr/txs/mempool` (which Esplora caps, so it
-    /// is the extra, not the ground); `/tx/:txid/hex` for each spender.
-    fn unconfirmed_spenders(
-        &self,
-        address: &Address,
-        outpoints: &[OutPoint],
-    ) -> Result<Vec<Transaction>> {
+    /// each, confirmed or not), plus `/address/:addr/txs/mempool` (which
+    /// Esplora caps, so it is the extra, not the ground); `/tx/:txid/hex`
+    /// for each spender.
+    fn spenders_seen(&self, address: &Address, outpoints: &[OutPoint]) -> Result<Vec<Transaction>> {
         let mut txids: Vec<String> = Vec::new();
         for o in outpoints {
             let url = format!("{}/tx/{}/outspend/{}", self.base, o.txid, o.vout);
@@ -597,12 +592,6 @@ impl Publisher for EsploraPublisher {
                 crate::net::json(crate::net::get(&url).context("esplora outspend")?)?;
             let spent = v["spent"].as_bool().context("outspend: spent")?;
             if !spent {
-                continue;
-            }
-            let confirmed = v["status"]["confirmed"]
-                .as_bool()
-                .context("outspend: status")?;
-            if confirmed {
                 continue;
             }
             let txid = v["txid"].as_str().context("outspend: txid")?;
@@ -658,16 +647,17 @@ impl Publisher for ElectrumPublisher {
             .map_err(|e| anyhow!("electrum broadcast: {e}"))
     }
 
-    /// `scripthash.get_history`'s unconfirmed entries (height 0 or below),
-    /// then `transaction.get` for each.
-    fn unconfirmed_spenders(
+    /// `scripthash.get_history` (every transaction of the script the
+    /// server knows, in blocks and in its mempool), then `transaction.get`
+    /// for each.
+    fn spenders_seen(
         &self,
         address: &Address,
         _outpoints: &[OutPoint],
     ) -> Result<Vec<Transaction>> {
         let txids = self
             .electrum
-            .unconfirmed_history(&address.script_pubkey())
+            .history_txids(&address.script_pubkey())
             .map_err(|e| anyhow!("electrum get_history: {e}"))?;
         let mut out = Vec::new();
         for txid in txids {
@@ -738,16 +728,31 @@ impl Publisher for RpcPublisher {
         res.as_str().context("txid")?.parse().context("txid")
     }
 
-    /// `gettxspendingprevout` over the outpoints (the node's UTXO set keeps
-    /// a coin a mempool transaction spends, so the caller's coins are the
-    /// right question), then `getrawtransaction` for each spender.
-    fn unconfirmed_spenders(
+    /// `gettxout` for every outpoint (spent, in a block or in the mempool,
+    /// when the node has no entry), `gettxspendingprevout` for the mempool's
+    /// spenders and `getrawtransaction` for each; an outpoint the node
+    /// shows spent with no mempool spender sits in a block this wallet's
+    /// ledger has not read, or on another fork, and is an error.
+    fn spenders_seen(
         &self,
         _address: &Address,
         outpoints: &[OutPoint],
     ) -> Result<Vec<Transaction>> {
         if outpoints.is_empty() {
             return Ok(Vec::new());
+        }
+        let mut gone: Vec<OutPoint> = Vec::new();
+        for o in outpoints {
+            let res = self
+                .rpc
+                .call(
+                    "gettxout",
+                    serde_json::json!([o.txid.to_string(), o.vout, true]),
+                )
+                .map_err(|e| anyhow!("gettxout: {e}"))?;
+            if res.is_null() {
+                gone.push(*o);
+            }
         }
         let asked: Vec<serde_json::Value> = outpoints
             .iter()
@@ -769,9 +774,17 @@ impl Publisher for RpcPublisher {
         }
         let mut seen: Vec<String> = Vec::new();
         let mut out = Vec::new();
-        for r in answers {
-            let Some(txid) = r["spendingtxid"].as_str() else {
-                continue;
+        for (o, r) in outpoints.iter().zip(answers) {
+            let txid = match &r["spendingtxid"] {
+                serde_json::Value::Null => {
+                    if gone.contains(o) {
+                        bail!(
+                            "the node shows {o} spent in a block this wallet's ledger has not read (or on another fork): run `sb sync` and run again"
+                        );
+                    }
+                    continue;
+                }
+                v => v.as_str().context("gettxspendingprevout: spendingtxid")?,
             };
             if seen.iter().any(|s| s == txid) {
                 continue;
@@ -860,7 +873,7 @@ mod tests {
             self.1.borrow_mut().push(tx.clone());
             Ok(tx.compute_txid())
         }
-        fn unconfirmed_spenders(
+        fn spenders_seen(
             &self,
             _address: &Address,
             _outpoints: &[OutPoint],

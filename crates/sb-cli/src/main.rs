@@ -912,7 +912,7 @@ impl Ctx {
         name: &str,
         first: &bitcoin::ScriptBuf,
         ledger: &sb_indexer::vault::VaultLedger,
-        ledger_height: u32,
+        ledger_tip: sb_common::chain::BlockId,
         mut outputs: Vec<bitcoin::TxOut>,
         fee_rate: u64,
         next: Option<bitcoin::ScriptBuf>,
@@ -1069,13 +1069,14 @@ impl Ctx {
         let mut chosen: Vec<funding::Spendable> = Vec::new();
         if pq {
             let leaves = sb_shrincs::Structure::vault().leaves();
-            // the chain's reading of the key's leaves: the blocks' spends,
-            // and the mempool's, which another copy of this wallet may
-            // have signed moments ago (the auditor's second pass: a hot
-            // standby or a restored copy at the same counter would reuse
-            // the leaf a spend not yet in a block used)
+            // the chain's reading of the key's leaves: the ledger's blocks,
+            // and everything the publisher's node knows — its mempool, and
+            // its blocks where they are not the ledger's — since another
+            // copy of this wallet may have signed moments ago (the review's
+            // second pass: a hot standby or a restored copy at the same
+            // counter would reuse the leaf a spend not yet in the ledger used)
             let confirmed = ledger.stateful_bound(&current, sb_shrincs::Structure::vault());
-            let in_mempool = {
+            let seen = {
                 let cur_key = pq_keys
                     .iter()
                     .find(|(i, _)| *i == current_index)
@@ -1090,20 +1091,25 @@ impl Ctx {
                     &sb_shrincs::script::p2mr_root(&current).expect("a P2MR output"),
                     self.btc_network(),
                 );
-                let bound = unconfirmed_leaf_bound(publisher.as_ref(), cur_key, &addr, &spent)?;
-                // the node's tip again, after the mempool was read: a block
-                // that arrived meanwhile may hold the spend the mempool no
-                // longer does, and the ledger has not read it; then the two
-                // halves together are not the whole, and the run refuses
-                let node = self.chain_source()?.tip()?.height;
-                if node != ledger_height {
+                let bound = seen_leaf_bound(publisher.as_ref(), cur_key, &addr, &spent)?;
+                // the chain source's tip again, after the publisher was
+                // read, by height and hash: a block that arrived meanwhile
+                // may hold the spend the mempool no longer does, and the
+                // ledger has not read it; then the two halves together are
+                // not the whole, and the run refuses
+                let node = self.chain_source()?.tip()?;
+                if node.height != ledger_tip.height || node.hash != ledger_tip.hash {
                     bail!(
-                        "a block arrived while the vault key's counter was being checked (the ledger is at height {ledger_height}, the node at {node}): run `sb sync` and run again"
+                        "the chain moved while the vault key's counter was being checked (the ledger's last block is {} at height {}, the node's {} at {}): run `sb sync` and run again",
+                        ledger_tip.hash,
+                        ledger_tip.height,
+                        node.hash,
+                        node.height
                     );
                 }
                 bound
             };
-            let shown = confirmed.max(in_mempool);
+            let shown = confirmed.max(seen);
             let stateful = plan
                 .inputs
                 .iter()
@@ -1755,11 +1761,13 @@ pub(crate) enum VaultPayment {
     Deferred(String),
 }
 
-/// The counter after the highest leaf of `key` that a transaction in the
-/// node's mempool shows used (0 if none): the part of the chain's reading
-/// that is not in a block yet. A leaf whose counter the signature does not
-/// name counts as the highest of its depth, as in the ledger.
-fn unconfirmed_leaf_bound(
+/// The counter after the highest leaf of `key` that a transaction the
+/// publisher's node knows — in a block or in its mempool — shows used (0
+/// if none): the publisher's reading beside the ledger's, so that a spend
+/// confirmed or waiting at a node the ledger is not synced from counts. A
+/// leaf whose counter the signature does not name counts as the highest
+/// of its depth, as in the ledger.
+fn seen_leaf_bound(
     publisher: &dyn funding::Publisher,
     key: &sb_shrincs::Key,
     address: &bitcoin::Address,
@@ -1768,7 +1776,7 @@ fn unconfirmed_leaf_bound(
     let leaf = sb_shrincs::script::leaf(key.public());
     let structure = key.structure();
     let mut bound = 0u64;
-    for tx in publisher.unconfirmed_spenders(address, outpoints)? {
+    for tx in publisher.spenders_seen(address, outpoints)? {
         for input in &tx.input {
             let Some((sig, script)) = sb_shrincs::script::leaf_of_witness(&input.witness) else {
                 continue;
@@ -2756,15 +2764,32 @@ fn main() -> Result<()> {
                 .state
                 .last_height()
                 .ok_or_else(|| anyhow!("run `sb sync` first"))?;
+            // the ledger's last block, by height and hash: a key with
+            // one-time leaves signs only against a ledger at the node's
+            // tip, on the node's chain — a block the ledger has not
+            // replayed, or a fork of the same height, may hold a spend
+            // another copy of this wallet signed, and the counter bound
+            // reads the blocks from the ledger
+            let ledger_tip = {
+                let cp = idx.state.blocks.last().expect("a last height has a block");
+                sb_common::chain::BlockId {
+                    height: cp.height,
+                    hash: cp.hash,
+                }
+            };
             if pq {
-                // a key with one-time leaves signs only against a ledger at
-                // the node's tip: a block the ledger has not replayed may
-                // hold a spend another copy of this wallet signed, and the
-                // counter bound below reads the blocks from the ledger
-                let node = ctx.chain_source()?.tip()?.height;
-                if tip < node {
+                let chain = ctx.chain_source()?;
+                let node = chain.tip()?;
+                if tip < node.height {
                     bail!(
-                        "the ledger is at height {tip} and the node at {node}: run `sb sync` first (the vault key's counter is checked against the blocks the ledger has read)"
+                        "the ledger is at height {tip} and the node at {}: run `sb sync` first (the vault key's counter is checked against the blocks the ledger has read)",
+                        node.height
+                    );
+                }
+                if chain.block_hash(tip)? != Some(ledger_tip.hash) {
+                    bail!(
+                        "the ledger's last block {} at height {tip} is not the node's: run `sb sync` first (the vault key's counter is checked against the blocks the ledger has read)",
+                        ledger_tip.hash
                     );
                 }
             }
@@ -2944,7 +2969,7 @@ fn main() -> Result<()> {
                     &name,
                     &vault,
                     &idx.state.vault,
-                    tip,
+                    ledger_tip,
                     vec![out],
                     fee_rate,
                     next.clone(),
@@ -3017,7 +3042,7 @@ fn main() -> Result<()> {
                     &name,
                     &vault,
                     &idx.state.vault,
-                    tip,
+                    ledger_tip,
                     vec![],
                     fee_rate,
                     Some(n),
