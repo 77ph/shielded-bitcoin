@@ -395,6 +395,9 @@ enum Cmd {
     },
 }
 
+/// The vault's SHRINCS keys by index, as derived for the chain's reading.
+pub(crate) type VaultKeys = Vec<(u32, sb_shrincs::Key)>;
+
 pub(crate) struct Ctx {
     db: Option<String>,
     passphrase_file: Option<PathBuf>,
@@ -811,7 +814,7 @@ impl Ctx {
         wallet: &Wallet,
         state: &sb_wallet::VaultPqState,
         current: &bitcoin::ScriptBuf,
-    ) -> Result<Option<(u32, Vec<(u32, sb_shrincs::Key)>)>> {
+    ) -> Result<Option<(u32, VaultKeys)>> {
         let upto = state.key_index + funding::GAP;
         let keys: Vec<(u32, sb_shrincs::Key)> = (0..=upto)
             .map(|i| Ok((i, self.vault_pq_key(wallet, i)?)))
