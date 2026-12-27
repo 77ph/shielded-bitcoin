@@ -948,6 +948,26 @@ impl Ctx {
         } else {
             (0, Vec::new())
         };
+        // a succession this wallet signed: shown by the chain now, or still
+        // waiting for its block, in which case the coins it spends are in
+        // flight and nothing else is signed until it confirms or the
+        // operator gives it up
+        if pq && let Some(p) = state.pending_succession.clone() {
+            if current_index == state.key_index {
+                state.pending_succession = None;
+                self.save_vault_pq_state(name, &state)?;
+            } else if recover {
+                // the operator's word that it will never confirm
+                state.pending_succession = None;
+            } else {
+                bail!(
+                    "the succession in {} (key {} to key {}) is not in a block yet: it was sent again; wait for its block, or `payouts --succeed --recover` if it will never confirm",
+                    p.txid,
+                    p.from_index,
+                    state.key_index
+                );
+            }
+        }
         let mut coins: Vec<funding::Spendable> = Vec::new();
         if pq {
             let leaves = sb_shrincs::Structure::vault().leaves();
@@ -1050,24 +1070,6 @@ impl Ctx {
         let mut chosen: Vec<funding::Spendable> = Vec::new();
         if pq {
             let leaves = sb_shrincs::Structure::vault().leaves();
-            // a succession this wallet signed: shown by the chain now, or
-            // still waiting for its block
-            if let Some(p) = state.pending_succession.clone() {
-                if current_index == state.key_index {
-                    state.pending_succession = None;
-                    self.save_vault_pq_state(name, &state)?;
-                } else if recover {
-                    // the operator's word that it will never confirm
-                    state.pending_succession = None;
-                } else {
-                    bail!(
-                        "the succession in {} (key {} to key {}) is not in a block yet: it was sent again; wait for its block, or `payouts --succeed --recover` if it will never confirm",
-                        p.txid,
-                        p.from_index,
-                        state.key_index
-                    );
-                }
-            }
             let shown = ledger.stateful_bound(&current, sb_shrincs::Structure::vault());
             let stateful = plan
                 .inputs
