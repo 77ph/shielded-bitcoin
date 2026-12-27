@@ -603,14 +603,19 @@ fn a_shrincs_htlc_swap_completes_and_a_second_one_refunds() {
     cli.ok(&["sync"]);
     // a second output to the HTLC's script (anyone can pay one): two
     // messages for one key, so the refund takes the key's stateless half
-    // (5 777 bytes, 1 566 vB) and the leaf stays unused
-    let htlc2_script = script_of(
-        cli.ok(&["htlc", "address", "--name", "lp", "--hash", &h2])
-            .lines()
-            .next()
-            .unwrap()
-            .trim(),
-    );
+    // (5 777 bytes, about 1 550 vB) and the leaf stays unused
+    let htlc2_addr = cli.ok(&["htlc", "address", "--name", "lp", "--hash", &h2]);
+    let htlc2_script = script_of(htlc2_addr.lines().next().unwrap().trim());
+    // the stateless refund's size, from the refund leaf the command prints
+    // (its length follows the timeout's push): the witness is the count,
+    // the signature, the leaf and the control block, each with its length
+    let refund_leaf_len = htlc2_addr
+        .lines()
+        .find_map(|l| l.strip_prefix("refund leaf: "))
+        .map(|h| h.trim().len() / 2)
+        .unwrap();
+    let witness = 1 + (3 + 5_777) + (1 + refund_leaf_len) + (1 + 33);
+    let refund_vbytes = 41 + 10 + 31 + (witness as u64 + 2).div_ceil(4);
     shared.fund(&htlc2_script, 600);
     shared.mine(106);
     let refunded = cli.ok(&[
@@ -628,8 +633,8 @@ fn a_shrincs_htlc_swap_completes_and_a_second_one_refunds() {
         "{refunded}"
     );
     // "HTLC refunded in <txid> (<sat> sat to <address>)": the refund, less
-    // the stateless witness's fee (1 551 vB at 1 sat/vB), at the wallet's
-    // first receive address
+    // the stateless witness's fee (about 1 550 vB at 1 sat/vB), at the
+    // wallet's first receive address
     let inside = refunded
         .split_once('(')
         .and_then(|(_, r)| r.split_once(')'))
@@ -639,7 +644,8 @@ fn a_shrincs_htlc_swap_completes_and_a_second_one_refunds() {
         .split_once(" sat to ")
         .unwrap_or_else(|| panic!("{refunded}"));
     let sats: u64 = sats.trim().parse().unwrap();
-    assert_eq!(sats, 8_000 - 1_551, "{refunded}");
+    assert_eq!(sats, 8_000 - refund_vbytes, "{refunded}");
+    assert!((1_549..=1_552).contains(&refund_vbytes), "{refund_vbytes}");
     assert_eq!(script_of(to.trim()), script_of(&lp_funding));
     shared.mine(103);
     assert!(
