@@ -2708,6 +2708,33 @@ fn main() -> Result<()> {
                     }
                 }
             }
+            // a succession this wallet signed and the chain does not show yet
+            // spends every coin of the vault: until its block nothing else
+            // is paid, and the run says so (the recovery is the operator's
+            // word that it will never confirm)
+            if pq
+                && !recover
+                && let Some(p) = &pq_state.pending_succession
+            {
+                let current = idx
+                    .state
+                    .vault
+                    .chain(&vault)
+                    .last()
+                    .expect("the chain has its first")
+                    .clone();
+                let shown = ctx
+                    .current_vault_key(&w, &pq_state, &current)?
+                    .map(|(i, _)| i);
+                if shown != Some(pq_state.key_index) {
+                    bail!(
+                        "the succession in {} (key {} to key {}) is not in a block yet: it was sent again; wait for its block, or `payouts --succeed --recover` if it will never confirm",
+                        p.txid,
+                        p.from_index,
+                        pq_state.key_index
+                    );
+                }
+            }
             let mut available = backing.vault.saturating_sub(in_flight);
             // the succession: the chain's next script is this wallet's next
             // receive address (or, under the drafted rules, the SHRINCS vault
