@@ -90,6 +90,11 @@ alone, it is the check (it packages and builds every crate and uploads nothing).
      owner `77ph`, its name `shielded-bitcoin`, the workflow's file name `publish-crates.yml` and the
      environment `crates-io`. Moving or renaming the repository, the file or the environment stops it
      until the entries are changed to match.
+   - **A crate that joins in a later release** has its first upload by hand too, from that release's
+     tag and before the workflow's run, which checks the crates that depend on it against crates.io:
+     the command above with `--publish` and `--exclude <crate>` for every other crate
+     (`scripts/publish-crates.sh --list` names them all), then its team owner and its "Trusted
+     Publishing" entry. The workflow publishes the rest, started with `-f exclude=<the new crate>`.
    - Published as `0.1.0-pre.1` on 2026-12-13 (UTC), by hand from its tag
      ([docs/releases/v0.1.0-pre.1.md](releases/v0.1.0-pre.1.md)). The environment `crates-io` exists since
      2026-12-12, and every crate's entry on crates.io since 2026-12-16.
