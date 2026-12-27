@@ -2734,6 +2734,9 @@ fn main() -> Result<()> {
                         pq_state.key_index
                     );
                 }
+                // the chain shows the new key: the wait is over
+                pq_state.pending_succession = None;
+                ctx.save_vault_pq_state(&name, &pq_state)?;
             }
             let mut available = backing.vault.saturating_sub(in_flight);
             // the succession: the chain's next script is this wallet's next
