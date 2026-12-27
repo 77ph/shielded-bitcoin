@@ -3711,6 +3711,11 @@ signature's leaf index (`counter_of_signature`), exact to the leaf;
 the succession is kept with its bytes and sent again, and a run before
 its block is told to wait; every check comes before the reservation;
 every succession moves every coin (`BOUNDARY.md` "The vault's scheme").
+A reorganisation that drops a confirmed succession's block leaves the
+chain at the old key and the state at the new; the next run meets the
+mismatch, and the recovery sweeps the old key to the new one through
+the stateless half, so the old key's leaves are never used again at
+the cost of one stateless sweep (the auditor's question on the pass).
 The e2e now runs the recovery from a copy that names the retired key
 (to the key after the chain's), a run between a succession's signature
 and its block, and the sweep of a succession with nothing pending.

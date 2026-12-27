@@ -189,9 +189,17 @@ one the chain shows as current (not the one the wallet's state names, so
 a copy from before a succession recovers too) through the key's
 stateless half, once, and nothing pending is paid until the next key
 does. Coins on a retired key's script (a late deposit) are spent through
-its stateless half as well, since the wallet keeps no counter for it.
-The ledger's rules above are the same whatever the scheme; the scheme
-decides only who signs and how.
+its stateless half as well, since the wallet keeps no counter for it. A
+reorganisation that drops a succession's block after the state has
+moved to the new key leaves the chain at the old key and the state at
+the new: the next run refuses to sign statefully (the mismatch above)
+and the recovery sweeps the old key through its stateless half to the
+new key once more; the old key's leaves the dropped succession used are
+never used again, since only the stateless half can spend a key the
+state has moved past, and whichever of the two successions confirms
+leaves the state consistent with the chain. The ledger's rules above
+are the same whatever the scheme; the scheme decides only who signs
+and how.
 
 The rule gates the two places value moves:
 
