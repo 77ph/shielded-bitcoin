@@ -903,10 +903,8 @@ impl Ctx {
     /// and the vault's value stays what the chain holds. With `next`, the
     /// change goes to that script under the succession mark instead, and
     /// the ledger adds it to the chain. Signed, not broadcast; also returns
-    /// what leaves the vault, the outputs and the fee.
-    #[allow(clippy::too_many_arguments)]
-    /// A payment from the vault: signed, or deferred for a reason the
-    /// caller prints, with nothing reserved for it.
+    /// what leaves the vault, the outputs and the fee. Signed, or deferred
+    /// for a reason the caller prints, with nothing reserved for it.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn vault_payment(
         &self,
