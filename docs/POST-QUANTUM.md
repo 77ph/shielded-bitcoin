@@ -3762,11 +3762,18 @@ network, not the wallet's files. That residual is one node's, so the
 program refuses to sign a stateful payout when `--publish-via` makes
 the publisher a node other than the chain source (the mempool half of
 the bound would be that node's view alone); `payouts
---accept-publisher-view` records that the operator accepts it and
-makes nothing safer, a recovery (the stateless half) and a listing
-(`--no-broadcast`) are not refused, and the default, one node for both,
-has no such gap. The auditor's pass asked for this refusal after the
-fourth round. The payout lock is
+--accept-publisher-view` says, for that run, that the operator accepts
+it (it writes nothing down and makes nothing safer), a recovery (the
+stateless half) and a listing (`--no-broadcast`) are not refused, and
+the default, one node for both, has no such gap. The auditor's pass
+asked for this refusal after the fourth round, and named one case the
+check cannot see: a chain spec that is one URL in front of several
+nodes (a public Esplora behind a load balancer, such as the default
+`--chain`) is "one node" to the program while the mempool it reads may
+be a different backend's than the one a copy's spend reached, which is
+the same residual under one name; a vault under these rules belongs on
+a single node the operator runs, read and published through the same
+spec. The payout lock is
 an OS lock (`flock`) released with the process, so a run that died
 leaves nothing to remove and two runs cannot both read a counter
 before either writes it. The e2e now runs the recovery from a copy

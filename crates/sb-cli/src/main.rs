@@ -362,8 +362,9 @@ enum Cmd {
         /// Sign a vault under the drafted rules although `--publish-via` names a node
         /// other than the chain source: the mempool half of the key's leaf-reuse bound
         /// is then that one node's view, and a spend it has not seen lets a copy of this
-        /// wallet sign a one-time leaf again. The flag records that you accept this; it
-        /// makes nothing safer (docs/POST-QUANTUM.md §5.1k, what remains).
+        /// wallet sign a one-time leaf again. The flag only says, for this run, that you
+        /// accept this; nothing is written down, and it makes nothing safer
+        /// (docs/POST-QUANTUM.md §5.1k, what remains).
         #[arg(long)]
         accept_publisher_view: bool,
     },
@@ -2826,7 +2827,7 @@ fn main() -> Result<()> {
                 let note = "the mempool half of the vault key's leaf-reuse bound is only as complete as the publisher's node's view, and `--publish-via` makes that a node other than the chain source: a partition, or a spend that never reached it, lets a restored or standby copy of this wallet sign a one-time leaf again";
                 if !accept_publisher_view {
                     bail!(
-                        "{note}; drop `--publish-via`, point it at the chain source, or pass `--accept-publisher-view`, which records that you accept this and makes nothing safer"
+                        "{note}; drop `--publish-via`, point it at the chain source, or pass `--accept-publisher-view`, which only says that you accept this for the run and makes nothing safer"
                     );
                 }
                 eprintln!(
