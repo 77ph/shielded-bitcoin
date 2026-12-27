@@ -278,6 +278,20 @@ impl FundingWallet {
         Ok((coins, next))
     }
 
+    /// The SHRINCS key that signs one witness-carrier reveal under the
+    /// drafted rules (`docs/WITNESS-CARRIER.md` §9): `salt` is
+    /// [`crate::witness::carrier_salt`] over everything that fixes the
+    /// reveal's message apart from the key, so one key meets one message
+    /// and keeps no counter (`docs/POST-QUANTUM.md` §5.1e); the info is
+    /// `sb/v1/carrier/shrincs/<salt hex>`, the tree [`sb_shrincs::Structure::carrier`].
+    pub fn carrier_pq_key(&self, salt: &[u8; 32]) -> Result<sb_shrincs::Key> {
+        Ok(sb_shrincs::Key::derive(
+            &self.seed,
+            &format!("sb/v1/carrier/shrincs/{}", hex::encode(salt)),
+            sb_shrincs::Structure::carrier(),
+        )?)
+    }
+
     /// [`Self::coins`] without the coins on `excluded` — the vault script of
     /// a development boundary (`docs/BOUNDARY.md`, "Supply"): the vault's
     /// coins are the operator's payouts' alone, and any other payment from

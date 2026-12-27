@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """The product's SHRINCS transactions on a regtest node of the drafted rules
 (bitcoin-hashcover/bitcoin, branch p2mr-checkshrincs): the vault payout of
-`sb_common::funding::build_tx_spending` and the swap HTLC's claim and refund
-of `sb_common::htlc::HtlcPq::spend`, built by the Rust example
-`crates/sb-common/examples/shrincs_regtest.rs`. Backs docs/POST-QUANTUM.md
-§5.1k. Standard library only.
+`sb_common::funding::build_tx_spending`, the swap HTLC's claim and refund
+of `sb_common::htlc::HtlcPq::spend`, and the witness carrier's commit and
+reveal of `sb_common::witness::build_pair_pq` (docs/WITNESS-CARRIER.md §9),
+built by the Rust example `crates/sb-common/examples/shrincs_regtest.rs`.
+Backs docs/POST-QUANTUM.md §5.1k. Standard library only.
 
     python3 regtest_sb.py <dir of bitcoind and bitcoin-cli> <empty data dir> <shrincs_regtest binary> [out.json]
 
@@ -12,7 +13,11 @@ Each spend is first offered with testmempoolaccept, then sent and mined;
 a claim whose signature is reused on another message, and a refund before
 its height, are offered and must be refused.
 """
-import json, os, subprocess, sys, time
+import json, os, struct, subprocess, sys, time
+
+
+def varint(n):
+    return bytes([n]) if n < 253 else b"\xfd" + struct.pack("<H", n)
 
 
 def main():
@@ -80,10 +85,8 @@ def main():
         swapped = cli("createrawtransaction", json.dumps([{"txid": e["vin"][0]["txid"], "vout": e["vin"][0]["vout"]}]),
                       json.dumps([{back: e["vout"][0]["value"]}]))
         # the witness of `good` on the other coin's input
-        import struct
         w = d["vin"][0]["txinwitness"]
         raw = bytes.fromhex(swapped)
-        def varint(n): return bytes([n]) if n < 253 else b"\xfd" + struct.pack("<H", n)
         wit = varint(len(w)) + b"".join(varint(len(bytes.fromhex(x))) + bytes.fromhex(x) for x in w)
         forged = (raw[:4] + b"\x00\x01" + raw[4:-4] + wit + raw[-4:]).hex()
         ok, why = accept(forged)
@@ -124,6 +127,78 @@ def main():
         c = {"input": op, "vsize": cli("decoderawtransaction", hx)["vsize"], "mempool": ok, "reason": why}
         if ok: c["txid"] = cli("sendrawtransaction", hx); cli("generatetoaddress", 1, mine_to)
         out["htlc_claim_stateless"] = c
+
+        # the witness carrier under the rules: the commit to the leaf's P2MR
+        # output, the reveal signed with the first leaf of a key derived for
+        # the pair; the envelope read back out of the mined reveal
+        def witness_of(hx):
+            return cli("decoderawtransaction", hx)["vin"][0]["txinwitness"]
+
+        def with_witness(raw_hex, w):
+            raw = bytes.fromhex(raw_hex)
+            wit = varint(len(w)) + b"".join(varint(len(bytes.fromhex(x))) + bytes.fromhex(x) for x in w)
+            return (raw[:4] + b"\x00\x01" + raw[4:-4] + wit + raw[-4:]).hex()
+
+        def chunks_of(leaf_hex):
+            # <48-byte key> OP_CHECKSHRINCS OP_0 OP_IF <pushes> OP_ENDIF
+            b = bytes.fromhex(leaf_hex)
+            assert b[0] == 0x30 and b[49:52] == bytes([0xd2, 0x00, 0x63]) and b[-1] == 0x68, leaf_hex[:110]
+            i, out_ = 52, b""
+            while i < len(b) - 1:
+                n = b[i]
+                if n < 0x4c: i += 1
+                elif n == 0x4c: n = b[i + 1]; i += 2
+                elif n == 0x4d: n = int.from_bytes(b[i + 1:i + 3], "little"); i += 3
+                else: raise AssertionError("push")
+                out_ += b[i:i + n]; i += n
+            return out_.hex()
+
+        fa = sb("carrier", "address")["address"]
+        env = "62746301" + "00" * 696   # 700 bytes: the family's candidate prefix, then zeros
+        pairs = []
+        for k in range(3):
+            op, sats = fund(fa, 0.001)
+            pairs.append(sb("carrier", "pair", op, sats, env))
+        # three pairs of one envelope from three coins: three keys, three commit addresses
+        out["carrier_three_pairs_three_addresses"] = len({p["commit_address"] for p in pairs}) == 3
+        p = pairs[0]
+        ok, why = accept(p["commit"])
+        c = {"vsize": cli("decoderawtransaction", p["commit"])["vsize"], "mempool": ok, "reason": why, "address": p["commit_address"]}
+        if ok: c["txid"] = cli("sendrawtransaction", p["commit"]); cli("generatetoaddress", 1, mine_to)
+        out["carrier_commit"] = c
+        ok, why = accept(p["reveal"])
+        c = {"vsize": cli("decoderawtransaction", p["reveal"])["vsize"], "mempool": ok, "reason": why}
+        if ok:
+            c["txid"] = cli("sendrawtransaction", p["reveal"]); cli("generatetoaddress", 1, mine_to)
+            mined = cli("getrawtransaction", c["txid"], "true")
+            c["confirmations"] = mined.get("confirmations")
+            c["envelope_read_back"] = chunks_of(mined["vin"][0]["txinwitness"][1]) == env
+        out["carrier_reveal"] = c
+        # the second pair's commit is sent; its reveal's signature, offered over
+        # another message (another output value) on the same commit, is refused
+        q = pairs[1]
+        cli("sendrawtransaction", q["commit"]); cli("generatetoaddress", 1, mine_to)
+        w = witness_of(q["reveal"])
+        d = cli("decoderawtransaction", q["reveal"])
+        vin = [{"txid": d["vin"][0]["txid"], "vout": d["vin"][0]["vout"], "sequence": d["vin"][0]["sequence"]}]
+        other = cli("createrawtransaction", json.dumps(vin), json.dumps([{back: round((q["commit_value"] - 1000) / 1e8, 8)}]))
+        ok, why = accept(with_witness(other, w))
+        out["carrier_signature_on_other_message"] = {"mempool": ok, "reason": why}
+        # the control block's lowest bit cleared: refused
+        assert w[2] == "c1", w[2]
+        bare = cli("createrawtransaction", json.dumps(vin),
+                   json.dumps([{o["scriptPubKey"]["address"]: o["value"]} for o in d["vout"]]))
+        assert accept(with_witness(bare, w))[0], "the rebuilt reveal with its own witness is the reveal"
+        ok, why = accept(with_witness(bare, [w[0], w[1], "c0"]))
+        out["carrier_control_bit_cleared"] = {"mempool": ok, "reason": why}
+        # the third pair's reveal on the second pair's commit (another leaf, another root): refused
+        r = pairs[2]
+        ok, why = accept(with_witness(bare, witness_of(r["reveal"])))
+        out["carrier_other_pairs_reveal"] = {"mempool": ok, "reason": why}
+        ok, why = accept(q["reveal"])
+        c = {"mempool": ok, "reason": why}
+        if ok: c["txid"] = cli("sendrawtransaction", q["reveal"]); cli("generatetoaddress", 1, mine_to)
+        out["carrier_second_pair_reveal"] = c
         out["height"] = cli("getblockcount", wallet=False)
     finally:
         cli("stop", wallet=False, ok=False)

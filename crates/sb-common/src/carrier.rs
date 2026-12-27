@@ -3,8 +3,12 @@
 //! the base profile's single OP_RETURN output, and the witness-carried
 //! alternative of `docs/WITNESS-CARRIER.md` (paper §22.1), where the
 //! envelope sits in an unexecuted branch of a tapscript revealed by a
-//! script-path spend.
+//! script-path spend. The witness rule has a second form under the drafted
+//! post-quantum rules (`docs/WITNESS-CARRIER.md` §9, `docs/POST-QUANTUM.md`
+//! §5.1k): the same inert branch behind a 48-byte SHRINCS key and
+//! `OP_CHECKSHRINCS`, in a single-leaf P2MR output.
 
+use bitcoin::blockdata::opcodes::Opcode;
 use bitcoin::blockdata::opcodes::all::{OP_CHECKSIG, OP_ENDIF, OP_IF, OP_PUSHBYTES_0, OP_RETURN};
 use bitcoin::blockdata::script::{Builder, Instruction, PushBytesBuf, ScriptBuf};
 use bitcoin::{Amount, Transaction, TxOut, XOnlyPublicKey};
@@ -32,6 +36,12 @@ pub enum CarrierMode {
     /// A tapscript revealed by a script-path spend, the envelope in its
     /// unexecuted `OP_FALSE OP_IF … OP_ENDIF` branch.
     Witness,
+    /// The witness carrier under the drafted post-quantum rules: the same
+    /// branch behind `<48-byte SHRINCS key> OP_CHECKSHRINCS`, revealed from
+    /// a single-leaf P2MR output (`docs/WITNESS-CARRIER.md` §9). Only a
+    /// node of those rules accepts the reveal; a deployment under it sees
+    /// no envelope of the other two rules.
+    WitnessShrincs,
 }
 
 impl CarrierMode {
@@ -45,12 +55,46 @@ impl CarrierMode {
     ) -> Option<Result<Candidate, CarrierError>> {
         match self {
             CarrierMode::OpReturn => extract_envelope(tx, prefix),
-            CarrierMode::Witness => extract_envelope_witness(tx, prefix),
+            CarrierMode::Witness => extract_witness(tx, prefix, Head::Schnorr),
+            CarrierMode::WitnessShrincs => extract_witness(tx, prefix, Head::Shrincs),
         }
     }
 
     pub fn is_carrier(&self, tx: &Transaction, prefix: &[u8]) -> bool {
         self.extract(tx, prefix).is_some()
+    }
+
+    /// Does the carrier live in a reveal's witness (either witness rule)?
+    /// What a light client's block view needs the coinbase for.
+    pub fn is_witness(&self) -> bool {
+        matches!(self, CarrierMode::Witness | CarrierMode::WitnessShrincs)
+    }
+}
+
+/// The live head of an envelope tapscript: the key and the opcode that
+/// checks the reveal's signature against it. The inert branch after it is
+/// the same under both.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Head {
+    /// `<32-byte x-only key> OP_CHECKSIG` (today's rules).
+    Schnorr,
+    /// `<48-byte SHRINCS key> OP_CHECKSHRINCS` (the drafted rules).
+    Shrincs,
+}
+
+impl Head {
+    fn key_len(self) -> usize {
+        match self {
+            Head::Schnorr => 32,
+            Head::Shrincs => sb_shrincs::PUBLIC_KEY_SIZE,
+        }
+    }
+
+    fn opcode(self) -> Opcode {
+        match self {
+            Head::Schnorr => OP_CHECKSIG,
+            Head::Shrincs => Opcode::from(sb_shrincs::script::OP_CHECKSHRINCS),
+        }
     }
 }
 
@@ -60,29 +104,49 @@ pub const MAX_PUSH: usize = 520;
 /// The tapscript that carries `envelope` (`docs/WITNESS-CARRIER.md` §2):
 /// `<key> OP_CHECKSIG OP_FALSE OP_IF <chunks of at most 520 bytes> OP_ENDIF`.
 pub fn envelope_tapscript(envelope: &[u8], key: &XOnlyPublicKey) -> ScriptBuf {
-    let mut b = Builder::new()
-        .push_x_only_key(key)
-        .push_opcode(OP_CHECKSIG)
-        .push_opcode(OP_PUSHBYTES_0)
-        .push_opcode(OP_IF);
+    inert_branch(
+        Builder::new().push_x_only_key(key).push_opcode(OP_CHECKSIG),
+        envelope,
+    )
+}
+
+/// The tapscript that carries `envelope` under the drafted rules
+/// (`docs/WITNESS-CARRIER.md` §9): `<48-byte SHRINCS key> OP_CHECKSHRINCS
+/// OP_FALSE OP_IF <chunks> OP_ENDIF`, the leaf §5.1f's node mined.
+pub fn envelope_tapscript_shrincs(
+    envelope: &[u8],
+    key: &[u8; sb_shrincs::PUBLIC_KEY_SIZE],
+) -> ScriptBuf {
+    let push = PushBytesBuf::try_from(key.to_vec()).expect("48 bytes push");
+    inert_branch(
+        Builder::new()
+            .push_slice(push)
+            .push_opcode(Head::Shrincs.opcode()),
+        envelope,
+    )
+}
+
+/// `OP_FALSE OP_IF <chunks of at most 520 bytes> OP_ENDIF` after `head`.
+fn inert_branch(head: Builder, envelope: &[u8]) -> ScriptBuf {
+    let mut b = head.push_opcode(OP_PUSHBYTES_0).push_opcode(OP_IF);
     for chunk in envelope.chunks(MAX_PUSH) {
         b = b.push_slice(PushBytesBuf::try_from(chunk.to_vec()).expect("≤ 520 bytes"));
     }
     b.push_opcode(OP_ENDIF).into_script()
 }
 
-/// The payload of an envelope tapscript, `None` if the script has another
-/// shape (not a candidate), `Some(Err)` if it has the shape but breaks a
-/// rule (non-minimal push, chunking, trailing opcodes).
-fn tapscript_payload(script: &ScriptBuf) -> Result<Option<Vec<u8>>, CarrierError> {
+/// The payload of an envelope tapscript with `head`, `None` if the script
+/// has another shape (not a candidate), `Some(Err)` if it has the shape
+/// but breaks a rule (non-minimal push, chunking, trailing opcodes).
+fn tapscript_payload(script: &ScriptBuf, head: Head) -> Result<Option<Vec<u8>>, CarrierError> {
     let mut it = script.instructions_minimal();
-    // <32-byte key> OP_CHECKSIG OP_FALSE OP_IF
+    // <key> <check opcode> OP_FALSE OP_IF
     match it.next() {
-        Some(Ok(Instruction::PushBytes(p))) if p.len() == 32 => {}
+        Some(Ok(Instruction::PushBytes(p))) if p.len() == head.key_len() => {}
         _ => return Ok(None),
     }
     match it.next() {
-        Some(Ok(Instruction::Op(OP_CHECKSIG))) => {}
+        Some(Ok(Instruction::Op(op))) if op == head.opcode() => {}
         _ => return Ok(None),
     }
     match it.next() {
@@ -147,12 +211,29 @@ pub fn extract_envelope_witness(
     tx: &Transaction,
     prefix: &[u8],
 ) -> Option<Result<Candidate, CarrierError>> {
+    extract_witness(tx, prefix, Head::Schnorr)
+}
+
+/// [`extract_envelope_witness`] under the drafted rules: the tapscript's
+/// head is a SHRINCS key and `OP_CHECKSHRINCS` (`CarrierMode::WitnessShrincs`).
+pub fn extract_envelope_witness_shrincs(
+    tx: &Transaction,
+    prefix: &[u8],
+) -> Option<Result<Candidate, CarrierError>> {
+    extract_witness(tx, prefix, Head::Shrincs)
+}
+
+fn extract_witness(
+    tx: &Transaction,
+    prefix: &[u8],
+    head: Head,
+) -> Option<Result<Candidate, CarrierError>> {
     let mut found: Option<Vec<u8>> = None;
     for input in &tx.input {
         let Some(script) = tapscript_of(&input.witness) else {
             continue;
         };
-        match tapscript_payload(&script) {
+        match tapscript_payload(&script, head) {
             Ok(Some(payload)) if payload.starts_with(prefix) => {
                 if found.is_some() {
                     return Some(Err(CarrierError::MultipleWitnessEnvelopes));
@@ -493,6 +574,40 @@ mod tests {
         assert_eq!(c.envelope, env);
         assert_eq!(c.memo, None);
         assert!(CarrierMode::Witness.is_carrier(&good, &CANDIDATE_PREFIX));
+        // the rule of the drafted post-quantum branch does not see it
+        // (another head), nor does this rule see that branch's leaf
+        assert!(
+            CarrierMode::WitnessShrincs
+                .extract(&good, &CANDIDATE_PREFIX)
+                .is_none()
+        );
+        let pq = envelope_tapscript_shrincs(&env, &[0xabu8; 48]);
+        assert_eq!(&pq.as_bytes()[..1], &[0x30]);
+        assert_eq!(
+            &pq.as_bytes()[49..52],
+            &[sb_shrincs::script::OP_CHECKSHRINCS, 0x00, 0x63]
+        );
+        assert_eq!(pq.as_bytes()[pq.len() - 1], 0x68);
+        let pq_reveal = tx(vec![reveal_input(&pq)], vec![]);
+        assert_eq!(
+            CarrierMode::WitnessShrincs
+                .extract(&pq_reveal, &CANDIDATE_PREFIX)
+                .unwrap()
+                .unwrap()
+                .envelope,
+            env
+        );
+        assert!(
+            CarrierMode::Witness
+                .extract(&pq_reveal, &CANDIDATE_PREFIX)
+                .is_none()
+        );
+        assert!(
+            CarrierMode::OpReturn
+                .extract(&pq_reveal, &CANDIDATE_PREFIX)
+                .is_none()
+        );
+        assert!(CarrierMode::WitnessShrincs.is_witness() && !CarrierMode::OpReturn.is_witness());
         // the OP_RETURN rule does not see it, and vice versa
         assert!(
             CarrierMode::OpReturn

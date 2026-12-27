@@ -109,12 +109,19 @@ python3 -I regtest_sb.py /path/to/build/bin /empty/datadir ../../target/release/
 
 Backs `docs/POST-QUANTUM.md` §5.1k ("On the node"). The transactions
 are the product's: the vault payout of `sb_common::funding::build_tx_spending`
-(a leaf of the key, or the stateless half) and the HTLC claim and refund
-of `sb_common::htlc::HtlcPq::spend`, built by the Rust example from
-fixed seeds. Each is offered with `testmempoolaccept`, sent and mined;
-a leaf's signature moved onto another coin and a refund before its
-height must be refused. Result of 25 December 2026 in
-`data/regtest-sb.json`.
+(a leaf of the key, or the stateless half), the HTLC claim and refund
+of `sb_common::htlc::HtlcPq::spend`, and the witness carrier's commit
+and reveal of `sb_common::witness::build_pair_pq`
+(`docs/WITNESS-CARRIER.md` §9: three pairs of one envelope from three
+coins give three keys and three commit addresses; the reveal is mined
+and the envelope read back out of its witness), built by the Rust
+example from fixed seeds. Each is offered with `testmempoolaccept`,
+sent and mined; a leaf's signature moved onto another coin, a refund
+before its height, a reveal's signature over another message, its
+control bit cleared and another pair's reveal on its commit must be
+refused. Results: 25 December 2026 in `data/regtest-sb.json` (vault
+and HTLC), 26 December 2026 in `data/regtest-sb2.json` (with the
+carrier).
 
 ## The vault's key rotating through its change (`regtest_vault.py`)
 

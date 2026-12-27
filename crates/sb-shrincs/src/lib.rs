@@ -52,6 +52,12 @@ pub const VAULT_DEPTH: u8 = 15;
 /// The unbalanced tree of an HTLC key: one spend and one spare leaf.
 pub const HTLC_DEPTH: u8 = 1;
 
+/// The unbalanced tree of a witness carrier's reveal key (§5.1e of the
+/// study): the key meets one message by derivation, so the smallest tree
+/// the library makes, its first leaf signing the reveal at 548 bytes and
+/// its second never used.
+pub const CARRIER_DEPTH: u8 = 1;
+
 /// The deepest tree this crate signs with (see the crate's documentation).
 pub const MAX_DEPTH: u8 = 32;
 
@@ -101,6 +107,13 @@ impl Structure {
     /// An HTLC key's shape ([`HTLC_DEPTH`]).
     pub fn htlc() -> Self {
         Structure { depth: HTLC_DEPTH }
+    }
+
+    /// A reveal key's shape ([`CARRIER_DEPTH`]).
+    pub fn carrier() -> Self {
+        Structure {
+            depth: CARRIER_DEPTH,
+        }
     }
 
     pub fn depth(self) -> u8 {

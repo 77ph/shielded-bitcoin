@@ -135,8 +135,10 @@ pub struct Deployment {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub batch: Option<BatchDeployment>,
     /// Where envelopes are published: the base profile's OP_RETURN output
-    /// (default) or the witness carrier of `docs/WITNESS-CARRIER.md`. A
-    /// different carrier is a different, non-interoperable deployment.
+    /// (default), the witness carrier of `docs/WITNESS-CARRIER.md`, or that
+    /// carrier under the drafted post-quantum rules (`witness-shrincs`,
+    /// its §9). A different carrier is a different, non-interoperable
+    /// deployment.
     #[serde(default)]
     pub carrier: crate::carrier::CarrierMode,
 }
