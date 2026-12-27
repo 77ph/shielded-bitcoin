@@ -820,6 +820,13 @@ mod tests {
             self.1.borrow_mut().push(tx.clone());
             Ok(tx.compute_txid())
         }
+        fn unconfirmed_spenders(
+            &self,
+            _address: &Address,
+            _outpoints: &[OutPoint],
+        ) -> Result<Vec<Transaction>> {
+            Ok(self.1.borrow().clone())
+        }
     }
 
     #[test]
