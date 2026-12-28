@@ -354,11 +354,22 @@ changes only the 32-byte root) and checks the second build against the
 first; external funding records the key's salt with a random commit
 identifier and the reveal's change and fee rate when the template is
 written, and `--reveal` signs from the record; a relayer under this
-carrier publishes pairs the same way and, keeping no outbox, does not
-rebuild a refused reveal. Family A (`docs/VARIANT-A.md`) reads this
-carrier through the shared rule and does not publish it.
+carrier publishes pairs the same way and, keeping no outbox, keeps the
+signed reveal's bytes in its ledger (`<wallet>.relay.json`, `kept`)
+from before the broadcast and sends them again while the commit output
+is unspent, until the pair is `k_min` blocks old, so a refused or
+dropped reveal is not a stuck coin and the key signs nothing twice.
+Family A (`docs/VARIANT-A.md`) reads this carrier through the shared
+rule and does not publish it: its command line and its relayer both
+refuse the mode. `profile-new --carrier witness-shrincs` warns on any
+network but regtest that the opcode is `OP_SUCCESS210` without the
+rules.
 
-**Sizes.** A 548-byte signature and a 50-byte head against 64 and 33:
+**Sizes.** A 548-byte signature and a 50-byte head (`<48-byte key>
+OP_CHECKSHRINCS`) against 64 and 34 (`<32-byte key> OP_CHECKSIG`), with
+the control block going from 33 bytes to one; like for like the head
+costs 16 bytes more and the control block 32 less, the signature the
+rest:
 §5.1f's node mined the reveal of a 700-byte envelope at 412 vB and its
 commit at 165 vB, where §6 measures today's pair for the same envelope
 at 294 + 153 vB (OP_RETURN: 825–892 vB).

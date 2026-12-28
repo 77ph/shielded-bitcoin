@@ -75,6 +75,27 @@ pub fn carrier_tx_witness(envelope: &[u8], nonce: u32, outputs: Vec<TxOut>) -> T
     }
 }
 
+/// [`carrier_tx_witness`] under the drafted rules' head: a 48-byte key,
+/// `OP_CHECKSHRINCS`, a placeholder 548-byte signature and the one-byte
+/// control block; the mock chain validates nothing.
+pub fn carrier_tx_witness_shrincs(envelope: &[u8], nonce: u32, outputs: Vec<TxOut>) -> Transaction {
+    let key = [0x42u8; sb_shrincs::PUBLIC_KEY_SIZE];
+    let script = crate::carrier::envelope_tapscript_shrincs(envelope, &key);
+    let mut w = Witness::new();
+    w.push([1u8; 548]);
+    w.push(script.as_bytes());
+    w.push([0xc1u8]);
+    let mut input = fake_input(nonce);
+    input.script_sig = ScriptBuf::new();
+    input.witness = w;
+    Transaction {
+        version: Version::TWO,
+        lock_time: LockTime::ZERO,
+        input: vec![input],
+        output: outputs,
+    }
+}
+
 /// A transaction whose only output is the carrier for `envelope`; `nonce`
 /// makes repeated publications of the same envelope distinct transactions.
 pub fn carrier_tx(envelope: &[u8], nonce: u32) -> Transaction {

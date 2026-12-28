@@ -1,5 +1,5 @@
 //! The carrier rules over any transaction the consensus decoder accepts,
-//! under both rules and both families' prefixes: never panics, and what is
+//! under the three rules and both families' prefixes: never panics, and what is
 //! located starts with the prefix.
 #![no_main]
 use bitcoin::Transaction;
@@ -15,7 +15,11 @@ fuzz_target!(|data: &[u8]| {
         &sb_core::envelope::CANDIDATE_PREFIX[..],
         &sba_core::envelope::CANDIDATE_PREFIX[..],
     ] {
-        for mode in [CarrierMode::OpReturn, CarrierMode::Witness] {
+        for mode in [
+            CarrierMode::OpReturn,
+            CarrierMode::Witness,
+            CarrierMode::WitnessShrincs,
+        ] {
             let r = mode.extract(&tx, prefix);
             assert_eq!(r.is_some(), mode.is_carrier(&tx, prefix));
             if let Some(Ok(c)) = r {

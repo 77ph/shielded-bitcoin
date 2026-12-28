@@ -682,6 +682,14 @@ fn carrier_under_the_drafted_rules_end_to_end() {
     ]);
     assert!(relayed.contains("relayed by"), "{relayed}");
     assert!(server.0.wait().unwrap().success());
+    // the relayer keeps the signed reveal's bytes in its ledger, from
+    // where a refused or dropped reveal is sent again, never signed again
+    let ledger =
+        std::fs::read_to_string(relay_dir.join("wallets").join("operator.relay.json")).unwrap();
+    assert!(
+        ledger.contains("\"kept\"") && ledger.contains("\"reveal_hex\""),
+        "{ledger}"
+    );
     check_pair(&shared);
     shared.mine(16);
     cli.ok(&["sync"]);
