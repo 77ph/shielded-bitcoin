@@ -281,14 +281,22 @@ command line (a fee rate given there is reported and ignored), checks
 that the record's fields still hash to its salt (a changed field is
 refused: "a reveal is never re-signed at other fields"), spends the
 recorded coin and no other at the address (the first time, the
-largest coin that is in a block: a funding still in the mempool is
-refused until its block, since a replacement or a reorganisation
-could move the payment to an outpoint the key can no longer sign for),
-and signs once. A reveal already signed is never signed again: its
-bytes are kept in the record before the broadcast, and `--reveal` on
-such an entry sends them again when the commit output is still
-unspent (the mempool dropped the reveal) or reports that it is spent
-and there is nothing to send. A second coin sent to a commit address
+largest coin that is in a block and buried by the deployment's anchor
+depth, as the swap's funding must be before its key signs: a funding
+still in the mempool or in a shallower block is refused until then,
+since a replacement or a reorganisation could move the payment to an
+outpoint the key can no longer sign for; a pair the wallet built
+itself records its message for its own unconfirmed commit, which only
+the wallet could replace), and signs once. A reveal already signed is
+never signed again: its bytes are kept in the record before the
+broadcast, the commit's bytes with them when the wallet built the
+pair, and `--reveal` on such an entry sends the reveal again when the
+commit output is still unspent (the mempool dropped the reveal),
+sends the kept commit and then the kept reveal when the node knows
+neither (a commit the node refused, or a run that died before it
+left), or reports that the commit is spent and there is nothing to
+send; a recorded funding the node neither holds nor saw spent, with
+no commit bytes to send, is refused. A second coin sent to a commit address
 is therefore not spent by the wallet's stateful path; the key's
 stateless half (5 777 bytes) could move it and is not wired up. The
 record is the entry's only copy of the random value an externally

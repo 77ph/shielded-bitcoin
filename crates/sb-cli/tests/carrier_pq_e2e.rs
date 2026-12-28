@@ -415,6 +415,15 @@ fn carrier_under_the_drafted_rules_end_to_end() {
     );
     assert_eq!(std::fs::read_to_string(&entry_path).unwrap(), entry);
     shared.mine(13);
+    // in a block, but one deep: the deployment's anchor depth (3) buries
+    // the funding before the key's one message names it
+    cli.fails(
+        &["publish", &label, "--name", "alice", "--reveal"],
+        "waits for the anchor depth",
+    );
+    assert_eq!(std::fs::read_to_string(&entry_path).unwrap(), entry);
+    shared.mine(113);
+    shared.mine(114);
     // an entry whose recorded fields were changed is refused before signing
     let tampered = entry.replace("\"fee_rate\": 2", "\"fee_rate\": 3");
     assert_ne!(tampered, entry);
@@ -511,6 +520,82 @@ fn carrier_under_the_drafted_rules_end_to_end() {
         "nothing at the commit address",
     );
 
+    // a pair whose commit the node refused: the record (with the kept
+    // commit and reveal) is on disk, nothing is on the chain. A publish
+    // without `--reveal` is refused and points to `--reveal`, which sends
+    // the same pair from the kept bytes, nothing signed again
+    shared
+        .refuse_next_tx
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let (refused_ok, refused) = cli.run(&[
+        "send",
+        "--name",
+        "alice",
+        "--to",
+        &bob_shielded,
+        "--amount",
+        "300",
+        "--fee-rate",
+        "1",
+    ]);
+    assert!(
+        !refused_ok && refused.contains("min relay fee not met"),
+        "{refused}"
+    );
+    assert!(shared.mempool.lock().unwrap().is_empty());
+    let dead_label = std::fs::read_dir(dir.join("outbox"))
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .filter(|p| {
+            let t = std::fs::read_to_string(p).unwrap();
+            t.contains("\"commit_hex\"") && !t.contains("\"revealed\"")
+        })
+        .map(|p| p.file_stem().unwrap().to_str().unwrap().to_string())
+        .next()
+        .expect("the refused pair's entry");
+    let dead_path = dir.join("outbox").join(format!("{dead_label}.json"));
+    let dead_entry = std::fs::read_to_string(&dead_path).unwrap();
+    assert!(
+        dead_entry.contains("\"reveal_hex\"") && dead_entry.contains("\"funding\""),
+        "{dead_entry}"
+    );
+    cli.fails(
+        &["publish", &dead_label, "--name", "alice"],
+        "The pair is signed and kept",
+    );
+    assert_eq!(std::fs::read_to_string(&dead_path).unwrap(), dead_entry);
+    let resent = cli.ok(&["publish", &dead_label, "--name", "alice", "--reveal"]);
+    assert!(
+        resent.contains("was not known to the node") && resent.contains("kept reveal"),
+        "{resent}"
+    );
+    {
+        let pool = shared.mempool.lock().unwrap();
+        assert_eq!(pool.len(), 2, "the kept commit and the kept reveal");
+        assert_eq!(
+            pool[1].input[0].previous_output.txid,
+            pool[0].compute_txid()
+        );
+    }
+    assert!(
+        std::fs::read_to_string(&dead_path)
+            .unwrap()
+            .contains("\"revealed\"")
+    );
+    // and once more: the pair is in the mempool, the commit unspent as the
+    // node sees it, so the reveal's bytes go again and nothing else
+    let again2 = cli.ok(&["publish", &dead_label, "--name", "alice", "--reveal"]);
+    assert!(again2.contains("sent again"), "{again2}");
+    assert_eq!(shared.mempool.lock().unwrap().len(), 2);
+    shared.mine(115);
+    cli.ok(&["sync"]);
+    assert_eq!(
+        balance(&cli.ok(&["scan", "--name", "bob"])),
+        2000 + value + 300
+    );
+
     // a relayer under the drafted rules publishes pairs from its own coins
     let relay_dir = dir.join("relay");
     std::fs::create_dir_all(relay_dir.join("wallets")).unwrap();
@@ -584,7 +669,9 @@ fn carrier_under_the_drafted_rules_end_to_end() {
     check_pair(&shared);
     shared.mine(16);
     cli.ok(&["sync"]);
-    assert_eq!(balance(&cli.ok(&["scan", "--name", "bob"])), 2800);
+    // 2500 after the externally funded reveal, 300 from the refused-then-resent
+    // pair, 300 relayed
+    assert_eq!(balance(&cli.ok(&["scan", "--name", "bob"])), 3100);
     let status = cli.ok(&["status"]);
     assert!(
         status.contains(": backed") && !status.contains("breach"),

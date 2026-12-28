@@ -482,6 +482,12 @@ pub struct CarrierPqRecord {
     /// again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reveal_hex: Option<String>,
+    /// Hex of the commit the wallet built for the pair, kept with the
+    /// reveal: a commit the node refused or never saw is sent from these
+    /// bytes, and the kept reveal after it. Absent for a template funded by
+    /// someone else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit_hex: Option<String>,
 }
 
 impl CarrierPqRecord {
@@ -526,6 +532,18 @@ impl CarrierPqRecord {
             .as_deref()
             .map(|h| -> Result<Transaction> {
                 Ok(bitcoin::consensus::deserialize(&hex::decode(h)?)?)
+            })
+            .transpose()
+    }
+
+    /// The commit the wallet built, when its bytes were kept.
+    pub fn kept_commit(&self) -> Result<Option<Transaction>> {
+        self.commit_hex
+            .as_deref()
+            .map(|h| -> Result<Transaction> {
+                Ok(bitcoin::consensus::deserialize(
+                    &hex::decode(h).context("commit_hex")?,
+                )?)
             })
             .transpose()
     }
@@ -652,6 +670,7 @@ pub fn build_pair_pq(
         .expect("the message was just recorded");
     c.sign(&key, &mut reveal, value, &recorded)?;
     record.reveal_hex = Some(hex::encode(bitcoin::consensus::serialize(&reveal)));
+    record.commit_hex = Some(hex::encode(bitcoin::consensus::serialize(&commit)));
     Ok(PublishedPq {
         commit,
         reveal,

@@ -1285,6 +1285,11 @@ impl Ctx {
                     .unwrap_or_default(),
                 None => String::new(),
             };
+            if r.reveal_hex.is_some() {
+                bail!(
+                    "the entry {label} already records a reveal key and no reveal: a new pair would derive another key, and the coin at the recorded commit address{at} could never be spent. The pair is signed and kept; `sb publish {label} --name <the wallet that wrote it> --reveal` sends it (again)"
+                );
+            }
             bail!(
                 "the entry {label} already records a reveal key and no reveal: a new pair would derive another key, and a coin at the recorded commit address{at} could never be spent. Fund that address once, then `sb publish {label} --name <the wallet that wrote it> --reveal`"
             );
@@ -1624,10 +1629,7 @@ impl Ctx {
         if let Some(kept) = record.kept_reveal()? {
             let funding = kept.input[0].previous_output;
             let txid = kept.compute_txid();
-            if coins.iter().any(|u| u.outpoint == funding) {
-                publisher
-                    .broadcast(&kept)
-                    .with_context(|| format!("sending the kept reveal {txid} again"))?;
+            let mark_revealed = || -> Result<()> {
                 if record.revealed.is_none() {
                     let _lock = EntryLock::take(json_path)?;
                     let mut recorded: OutboxEntry =
@@ -1637,14 +1639,50 @@ impl Ctx {
                     }
                     write_entry(json_path, &recorded)?;
                 }
+                Ok(())
+            };
+            if coins.iter().any(|u| u.outpoint == funding) {
+                publisher
+                    .broadcast(&kept)
+                    .with_context(|| format!("sending the kept reveal {txid} again"))?;
+                mark_revealed()?;
                 println!(
                     "reveal {txid} ({} vB) sent again: the kept bytes, no second signature",
                     kept.vsize()
                 );
-            } else {
-                println!(
+                return Ok(txid);
+            }
+            // the commit is not an unspent coin at the address: spent by
+            // the reveal, or never seen (a commit the node refused, or
+            // a run that died before it). The node's spenders tell them apart
+            let spent = publisher
+                .spenders_seen(&c.address, &[funding])
+                .map(|v| !v.is_empty())
+                .unwrap_or(false);
+            match (spent, record.kept_commit()?) {
+                (true, _) => println!(
                     "the reveal {txid} has spent the commit {funding}: nothing to send (a second coin at the address, if any, is not this key's to spend)"
-                );
+                ),
+                (false, Some(commit)) => {
+                    // the pair's commit from the kept bytes, then the kept
+                    // reveal: the same pair, nothing signed again
+                    let pair = witness::Published {
+                        commit,
+                        reveal: kept.clone(),
+                        next: FundingState::default(),
+                    };
+                    let (c_id, r) = witness::broadcast(publisher.as_ref(), &pair)
+                        .context("the kept commit was not seen by the node: sending the pair from its kept bytes")?;
+                    debug_assert_eq!(r, txid);
+                    mark_revealed()?;
+                    println!(
+                        "commit {c_id} was not known to the node: sent from the kept bytes, and the kept reveal {txid} after it (no second signature)"
+                    );
+                }
+                (false, None) => bail!(
+                    "the recorded funding {funding} is neither at the commit address {} nor spent by a transaction the node knows (replaced or reorganised?): the key's one message names it and the key signs nothing else",
+                    c.address
+                ),
             }
             return Ok(txid);
         }
@@ -1672,7 +1710,7 @@ impl Ctx {
                         c.address
                     );
                 }
-                coins
+                let coin = coins
                     .iter()
                     .filter(|u| u.confirmed)
                     .max_by_key(|u| u.value)
@@ -1682,7 +1720,24 @@ impl Ctx {
                             c.address,
                             coins[0].outpoint
                         )
-                    })?
+                    })?;
+                // and buried by the anchor depth, as the swap's funding is
+                // (#58): a shallower block can still be reorganised away,
+                // and the key's one message would then name a coin that
+                // is not there
+                let chain = self.chain_source()?;
+                let tip = chain.tip()?.height;
+                let need = self.deployment.anchor_depth;
+                let from = tip.saturating_sub(need.saturating_sub(1));
+                let recent = htlc::outputs_to(chain.as_ref(), &c.address.script_pubkey(), from)?;
+                if let Some((h, _)) = recent.iter().find(|(_, op)| *op == coin.outpoint) {
+                    let depth = tip - h + 1;
+                    bail!(
+                        "the funding {} is {depth} block(s) deep; the key's one message waits for the anchor depth, {need} (a shallower funding can still be replaced, and the replacement would be a second message); run again then",
+                        coin.outpoint
+                    );
+                }
+                coin
             }
         };
         // one publisher of this entry at a time, and the record re-read
