@@ -501,6 +501,7 @@ impl CarrierPqRecord {
             revealed: None,
             funding: None,
             reveal_hex: None,
+            commit_hex: None,
         }
     }
 
