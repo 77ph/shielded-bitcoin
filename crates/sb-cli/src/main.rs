@@ -1736,15 +1736,25 @@ impl Ctx {
                 // and buried by the anchor depth, as the swap's funding is
                 // (#58): a shallower block can still be reorganised away,
                 // and the key's one message would then name a coin that
-                // is not there
+                // is not there. The depth is read in one chain view, the
+                // deployment's chain source: the coin's block is looked for
+                // there, from the tip back through the deployment's window,
+                // and a coin the chain source does not show is not taken
+                // as buried but refused (the auditor's read of #66: a
+                // chain source behind the publisher, or on another fork,
+                // would otherwise arm the one-time reveal at one block)
                 let chain = self.chain_source()?;
                 let tip = chain.tip()?.height;
                 let need = self.deployment.anchor_depth;
-                // the blocks whose depth is below the need: depth = tip - h + 1
-                let from = tip.saturating_sub(need) + 2;
-                let recent = htlc::outputs_to(chain.as_ref(), &c.address.script_pubkey(), from)?;
-                if let Some((h, _)) = recent.iter().find(|(_, op)| *op == coin.outpoint) {
-                    let depth = tip - h + 1;
+                let back = self.deployment.window_w.max(need);
+                let Some(h) = funding_block(chain.as_ref(), &coin.outpoint, tip, back)? else {
+                    bail!(
+                        "the chain source does not show the funding {} in its last {back} blocks (tip {tip}): it may be behind the node that lists the coin, or on another chain; the key's one message is recorded only for a coin the chain source shows buried, so run again when it does",
+                        coin.outpoint
+                    );
+                };
+                let depth = tip.saturating_sub(h) + 1;
+                if depth < need {
                     bail!(
                         "the funding {} is {depth} block(s) deep; the key's one message waits for the anchor depth, {need} (a shallower funding can still be replaced, and the replacement would be a second message); run again then",
                         coin.outpoint
@@ -2073,6 +2083,33 @@ struct ExtraOutput {
 /// random value a reveal key is derived from, and for an externally
 /// funded commit it is the only copy: a crash or a full disk must leave
 /// the old entry or the new one, never an empty file.
+/// The height of the block that holds `outpoint`'s transaction, read from
+/// the chain source alone, from `tip` back through `back` blocks; `None`
+/// when that view does not show it.
+fn funding_block(
+    chain: &dyn ChainSource,
+    outpoint: &bitcoin::OutPoint,
+    tip: u32,
+    back: u32,
+) -> Result<Option<u32>> {
+    let floor = tip.saturating_sub(back);
+    let mut h = tip;
+    loop {
+        if let Some(hash) = chain.block_hash(h)? {
+            let block = chain.block(&hash)?;
+            if block.txdata.iter().any(|t| {
+                t.compute_txid() == outpoint.txid && (outpoint.vout as usize) < t.output.len()
+            }) {
+                return Ok(Some(h));
+            }
+        }
+        if h == floor {
+            return Ok(None);
+        }
+        h -= 1;
+    }
+}
+
 fn write_entry(path: &Path, entry: &OutboxEntry) -> Result<()> {
     use std::io::Write;
     let tmp = path.with_extension("json.tmp");

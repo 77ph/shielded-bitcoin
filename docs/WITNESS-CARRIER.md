@@ -285,7 +285,12 @@ largest coin that is in a block and buried by the deployment's anchor
 depth, as the swap's funding must be before its key signs: a funding
 still in the mempool or in a shallower block is refused until then,
 since a replacement or a reorganisation could move the payment to an
-outpoint the key can no longer sign for; a pair the wallet built
+outpoint the key can no longer sign for. The depth is read in one
+chain view, the deployment's chain source, which must itself show the
+coin's block within the deployment's window; a coin the publisher
+lists but the chain source does not show is refused, not taken as
+buried, since a chain source behind the publisher or on another fork
+would otherwise let the one message name a coin at one block; a pair the wallet built
 itself records its message for its own unconfirmed commit, which only
 the wallet could replace), and signs once. A reveal already signed is
 never signed again: its bytes are kept in the record before the
