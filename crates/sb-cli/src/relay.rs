@@ -47,6 +47,27 @@ pub struct Carrier {
     pub txs: Vec<Transaction>,
     pub next: FundingState,
     pub fee: u64,
+    /// Under the drafted rules: the pair's key record, with the signed
+    /// reveal's bytes, kept in the ledger until the reveal is deep enough.
+    pub pq_record: Option<crate::witness::CarrierPqRecord>,
+}
+
+/// A signed reveal under the drafted rules, kept from before its
+/// broadcast: a reveal the network dropped is sent again from these bytes
+/// (never signed again) while its commit output is unspent, until a spend
+/// of that output (the reveal, in the ordinary course) is in a block
+/// `k_min` deep. The pair's age is not the condition: a reveal still in
+/// the mempool when the pair is old can still be dropped, and the bytes
+/// are the only way to spend the commit (the review of #67).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct KeptReveal {
+    pub commit_address: String,
+    pub reveal_hex: String,
+    /// The chain height when the pair was built: no spend is earlier.
+    pub at_height: u32,
+    /// Blocks up to this height were searched for a spend of the commit.
+    #[serde(default)]
+    pub checked_to: u32,
 }
 
 impl Carrier {
@@ -89,6 +110,8 @@ pub struct Relayer {
     pending: HashSet<Fr>,
     /// Payment times (seconds since the epoch) within the last hour.
     paid_at: Vec<u64>,
+    /// Signed reveals under the drafted rules not yet `k_min` deep.
+    kept: Vec<KeptReveal>,
     ledger_path: PathBuf,
     /// The check path (replay to tip, proof verification) is the expensive
     /// one: at most this many submissions per client address per minute.
@@ -135,6 +158,7 @@ impl Relayer {
             max_per_hour,
             pending: ledger.pending,
             paid_at: ledger.paid_at,
+            kept: ledger.kept,
             ledger_path,
             max_checks_per_minute: 6,
             checks: HashMap::new(),
@@ -152,8 +176,84 @@ impl Relayer {
                 .map(|nf| hex::encode(sb_primitives::encoding::fr_to_bytes(nf)))
                 .collect(),
             paid_at: self.paid_at.clone(),
+            kept: self.kept.clone(),
         }
         .save(&self.ledger_path)
+    }
+
+    /// Send again every kept reveal whose commit output is still unspent;
+    /// forget the ones `k_min` blocks old. A refusal is reported and the
+    /// reveal kept for the next pass.
+    fn resend_kept(&mut self, tip: u32) -> Result<()> {
+        if self.kept.is_empty() {
+            return Ok(());
+        }
+        let k_min = self.indexer.deployment.k_min;
+        // a block at height h is tip - h + 1 deep: deep enough up to here
+        let deep_to = tip.saturating_add(1).saturating_sub(k_min);
+        let before = self.kept.len();
+        let mut keep = Vec::with_capacity(before);
+        let mut changed = false;
+        for mut k in std::mem::take(&mut self.kept) {
+            let tx: Transaction = bitcoin::consensus::deserialize(&hex::decode(&k.reveal_hex)?)?;
+            let address = k
+                .commit_address
+                .parse::<bitcoin::Address<bitcoin::address::NetworkUnchecked>>()?
+                .require_network(self.network)?;
+            let funding = tx.input[0].previous_output;
+            // a spend of the commit output in a block k_min deep ends the
+            // keeping; the blocks since the pair are read once each (a light
+            // source hands over the deployment's transactions, and the
+            // reveal is one of them)
+            let from = k.checked_to.max(k.at_height) + 1;
+            let mut spent_deep = false;
+            for h in from..=deep_to {
+                let Some(hash) = self.chain.block_hash(h)? else {
+                    break;
+                };
+                let block = self.chain.block(&hash)?;
+                if block
+                    .txdata
+                    .iter()
+                    .any(|t| t.input.iter().any(|i| i.previous_output == funding))
+                {
+                    spent_deep = true;
+                    break;
+                }
+                k.checked_to = h;
+                changed = true;
+            }
+            if spent_deep {
+                changed = true;
+                continue;
+            }
+            if self
+                .publisher
+                .utxos(&address)?
+                .iter()
+                .any(|u| u.outpoint == funding)
+                && let Err(e) = self.publisher.broadcast(&tx)
+            {
+                eprintln!(
+                    "relay: the kept reveal {} was refused again ({e}); kept for the next pass",
+                    tx.compute_txid()
+                );
+            }
+            if tip.saturating_sub(k.at_height) >= 144 && tip.saturating_sub(k.at_height) % 144 == 0
+            {
+                eprintln!(
+                    "relay: the reveal {} of a pair built at height {} is not in a block {k_min} deep yet; its bytes are kept",
+                    tx.compute_txid(),
+                    k.at_height
+                );
+            }
+            keep.push(k);
+        }
+        self.kept = keep;
+        if changed {
+            self.save_ledger()?;
+        }
+        Ok(())
     }
 
     pub(crate) fn funding_state(&self) -> FundingState {
@@ -191,6 +291,7 @@ impl Relayer {
             if self.pending.len() != before {
                 self.save_ledger()?;
             }
+            self.resend_kept(tip)?;
         }
         self.indexer
             .state
@@ -279,10 +380,12 @@ impl Relayer {
                 .map(|c| c.utxo.value)
         };
         if self.indexer.deployment.carrier.is_witness() {
+            let mut pq_record = None;
             let p = if self.indexer.deployment.carrier == CarrierMode::WitnessShrincs {
                 // the key derived for this pair (`docs/WITNESS-CARRIER.md`
-                // §9); a relayer keeps no outbox, so a refused reveal is
-                // not rebuilt here
+                // §9); a relayer keeps no outbox, so the signed reveal's
+                // bytes go to its ledger instead, from where a refused
+                // reveal is sent again
                 let p = crate::witness::build_pair_pq(
                     &self.funding,
                     coins,
@@ -293,6 +396,7 @@ impl Relayer {
                     self.fee_rate,
                     self.network,
                 )?;
+                pq_record = Some(p.record);
                 crate::witness::Published {
                     commit: p.commit,
                     reveal: p.reveal,
@@ -328,6 +432,7 @@ impl Relayer {
                 txs: vec![p.commit, p.reveal],
                 next: p.next,
                 fee: commit_fee + reveal_fee,
+                pq_record,
             })
         } else {
             let mut outputs = vec![carrier_output(envelope)];
@@ -340,6 +445,7 @@ impl Relayer {
                 txs: vec![tx],
                 next,
                 fee,
+                pq_record: None,
             })
         }
     }
@@ -351,6 +457,28 @@ impl Relayer {
         self.wallet.funding_receive = c.next.receive;
         self.wallet.funding_change = c.next.change;
         self.wallet.save(&self.wallet_path)?;
+        // the signed reveal's bytes are in the ledger before anything is
+        // broadcast: a reveal the network refuses or drops is sent again
+        // from them by `refresh`, and the key signs nothing a second time
+        if let Some(r) = &c.pq_record
+            && let Some(hex) = &r.reveal_hex
+            && c.txs.len() == 2
+        {
+            let funding = c.txs[1].input[0].previous_output;
+            let spk = &c.txs[0].output[funding.vout as usize].script_pubkey;
+            let commit_address = bitcoin::Address::from_script(spk, self.network)?.to_string();
+            let at_height = match self.indexer.state.last_height() {
+                Some(h) => h,
+                None => self.chain.tip()?.height,
+            };
+            self.kept.push(KeptReveal {
+                commit_address,
+                reveal_hex: hex.clone(),
+                at_height,
+                checked_to: 0,
+            });
+            self.save_ledger()?;
+        }
         let mut txid = None;
         for tx in &c.txs {
             txid = Some(self.publisher.broadcast(tx)?);
@@ -485,11 +613,14 @@ struct RelayLedger {
     pending: Vec<String>,
     #[serde(default)]
     paid_at: Vec<u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    kept: Vec<KeptReveal>,
 }
 
 struct LoadedLedger {
     pending: HashSet<Fr>,
     paid_at: Vec<u64>,
+    kept: Vec<KeptReveal>,
 }
 
 impl RelayLedger {
@@ -512,6 +643,7 @@ impl RelayLedger {
         Ok(LoadedLedger {
             pending,
             paid_at: l.paid_at,
+            kept: l.kept,
         })
     }
 
@@ -548,12 +680,20 @@ mod tests {
         RelayLedger {
             pending: vec![hex::encode(sb_primitives::encoding::fr_to_bytes(&nf))],
             paid_at: vec![1, 2, 3],
+            kept: vec![KeptReveal {
+                commit_address: "bcrt1z".into(),
+                reveal_hex: "0200".into(),
+                at_height: 9,
+                checked_to: 0,
+            }],
         }
         .save(&path)
         .unwrap();
         let back = RelayLedger::load(&path).unwrap();
         assert!(back.pending.contains(&nf));
         assert_eq!(back.paid_at, vec![1, 2, 3]);
+        assert_eq!(back.kept.len(), 1);
+        assert_eq!(back.kept[0].at_height, 9);
         std::fs::write(&path, b"{").unwrap();
         assert!(RelayLedger::load(&path).is_err());
         std::fs::remove_dir_all(&dir).unwrap();

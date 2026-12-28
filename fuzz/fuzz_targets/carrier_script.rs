@@ -1,4 +1,4 @@
-//! The two carrier rules (`sb-common::carrier`) over one script of any
+//! The three carrier rules (`sb-common::carrier`) over one script of any
 //! bytes: as an OP_RETURN output (once, twice, beside a memo) and as the
 //! tapscript of a script-path witness (with and without a signature and an
 //! annex). Never panics; a located envelope starts with the prefix asked
@@ -15,7 +15,7 @@ use bitcoin::{
 use libfuzzer_sys::fuzz_target;
 use sb_common::carrier::{
     Candidate, CarrierError, CarrierMode, MEMO_MAGIC, carrier_output, envelope_tapscript,
-    memo_output, tapscript_of,
+    envelope_tapscript_shrincs, memo_output, tapscript_of,
 };
 
 fn located(r: &Option<Result<Candidate, CarrierError>>, prefix: &[u8]) -> Option<Candidate> {
@@ -105,6 +105,24 @@ fuzz_target!(|data: &[u8]| {
                 envelope_tapscript(&c.envelope, &key),
                 script,
                 "a located tapscript is the canonical one for its payload"
+            );
+        }
+    }
+    // the drafted rules' head over the same witness: a 48-byte key and
+    // OP_CHECKSHRINCS; the two heads never locate the same script
+    let r_pq = CarrierMode::WitnessShrincs.extract(&tx, prefix);
+    assert_eq!(
+        r_pq.is_some(),
+        CarrierMode::WitnessShrincs.is_carrier(&tx, prefix)
+    );
+    if let Some(c) = located(&r_pq, prefix) {
+        assert!(located(&r, prefix).is_none());
+        if script_bytes.len() >= 49 {
+            let key: [u8; 48] = script_bytes[1..49].try_into().unwrap();
+            assert_eq!(
+                envelope_tapscript_shrincs(&c.envelope, &key),
+                script,
+                "a located SHRINCS tapscript is the canonical one for its payload"
             );
         }
     }

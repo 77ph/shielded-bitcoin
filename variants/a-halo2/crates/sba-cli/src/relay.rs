@@ -222,48 +222,54 @@ impl Relayer {
                 .find(|c| c.utxo.outpoint == *o)
                 .map(|c| c.utxo.value)
         };
-        if self.indexer.deployment.carrier == CarrierMode::Witness {
-            let key = self.funding.key(Chain::Receive, 0)?;
-            let p = sb_common::witness::build_pair(
-                &self.funding,
-                &key,
-                coins,
-                st,
-                envelope,
-                vec![],
-                memo,
-                self.fee_rate,
-                self.network,
-            )?;
-            let commit_fee = tx_fee(&p.commit, value_of)?;
-            let commit_txid = p.commit.compute_txid();
-            let reveal_fee = tx_fee(&p.reveal, |o| {
-                (o.txid == commit_txid)
-                    .then(|| {
-                        p.commit
-                            .output
-                            .get(o.vout as usize)
-                            .map(|x| x.value.to_sat())
-                    })
-                    .flatten()
-            })?;
-            Ok(Carrier {
-                txs: vec![p.commit, p.reveal],
-                next: p.next,
-                fee: commit_fee + reveal_fee,
-            })
-        } else {
-            let mut outputs = vec![carrier_output(envelope)];
-            if let Some(m) = memo {
-                outputs.push(memo_output(m));
+        match self.indexer.deployment.carrier {
+            CarrierMode::WitnessShrincs => bail!(
+                "the witness carrier under the drafted post-quantum rules (`witness-shrincs`) is published by family B's wallet (docs/WITNESS-CARRIER.md §9); family A reads it and does not publish it"
+            ),
+            CarrierMode::Witness => {
+                let key = self.funding.key(Chain::Receive, 0)?;
+                let p = sb_common::witness::build_pair(
+                    &self.funding,
+                    &key,
+                    coins,
+                    st,
+                    envelope,
+                    vec![],
+                    memo,
+                    self.fee_rate,
+                    self.network,
+                )?;
+                let commit_fee = tx_fee(&p.commit, value_of)?;
+                let commit_txid = p.commit.compute_txid();
+                let reveal_fee = tx_fee(&p.reveal, |o| {
+                    (o.txid == commit_txid)
+                        .then(|| {
+                            p.commit
+                                .output
+                                .get(o.vout as usize)
+                                .map(|x| x.value.to_sat())
+                        })
+                        .flatten()
+                })?;
+                Ok(Carrier {
+                    txs: vec![p.commit, p.reveal],
+                    next: p.next,
+                    fee: commit_fee + reveal_fee,
+                })
             }
-            let (tx, next) = self.funding.build_tx(coins, st, outputs, self.fee_rate)?;
-            let fee = tx_fee(&tx, value_of)?;
-            Ok(Carrier {
-                txs: vec![tx],
-                next,
-                fee,
-            })
+            CarrierMode::OpReturn => {
+                let mut outputs = vec![carrier_output(envelope)];
+                if let Some(m) = memo {
+                    outputs.push(memo_output(m));
+                }
+                let (tx, next) = self.funding.build_tx(coins, st, outputs, self.fee_rate)?;
+                let fee = tx_fee(&tx, value_of)?;
+                Ok(Carrier {
+                    txs: vec![tx],
+                    next,
+                    fee,
+                })
+            }
         }
     }
 
@@ -320,6 +326,11 @@ impl Relayer {
     /// Serve until `max_requests` requests were answered (`None`: forever).
     /// The first replay happens here, before the first request.
     pub fn serve(&mut self, listener: TcpListener, max_requests: Option<u32>) -> Result<()> {
+        if matches!(self.indexer.deployment.carrier, CarrierMode::WitnessShrincs) {
+            bail!(
+                "the witness carrier under the drafted post-quantum rules (`witness-shrincs`) is published by family B's wallet (docs/WITNESS-CARRIER.md §9); family A reads it and does not publish it, so this relayer does not start"
+            );
+        }
         self.refresh()?;
         let mut served = 0u32;
         while max_requests.is_none_or(|m| served < m) {

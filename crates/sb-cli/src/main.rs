@@ -1345,6 +1345,13 @@ impl Ctx {
                     script_pubkey: spk.clone(),
                 }]),
             )?,
+            // an unfunded OP_RETURN carrier is a template only for an
+            // OP_RETURN deployment; under a witness carrier a self-funded,
+            // relayed or fee-vault publish leaves no template, and a stale
+            // one from an earlier run is removed
+            None if witness_mode => {
+                let _ = std::fs::remove_file(&tx_path);
+            }
             None => std::fs::write(&tx_path, funding::unfunded_hex(&outputs))?,
         }
         let entry = &entry;
@@ -2394,6 +2401,11 @@ fn main() -> Result<()> {
                 CarrierArg::WitnessShrincs => sb_indexer::carrier::CarrierMode::WitnessShrincs,
             },
         };
+        if matches!(carrier, CarrierArg::WitnessShrincs) && !matches!(network, SbNetwork::Regtest) {
+            println!(
+                "WARNING: `witness-shrincs` is the carrier of the drafted post-quantum rules (docs/WITNESS-CARRIER.md §9); on a network without them OP_CHECKSHRINCS is OP_SUCCESS210 and every reveal is anyone-can-spend: this profile is for a node of the rules (regtest with them, or a test network that runs them), not for {network:?} as it is"
+            );
+        }
         let d = match batch_insecure {
             Some(n) => {
                 let seed: [u8; 32] = match setup_seed {
