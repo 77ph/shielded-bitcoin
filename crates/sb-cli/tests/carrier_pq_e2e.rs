@@ -609,10 +609,8 @@ fn carrier_under_the_drafted_rules_end_to_end() {
     assert_eq!(shared.mempool.lock().unwrap().len(), 2);
     shared.mine(115);
     cli.ok(&["sync"]);
-    assert_eq!(
-        balance(&cli.ok(&["scan", "--name", "bob"])),
-        2000 + value + 300
-    );
+    // 2500 after the externally funded reveal, 300 from the refused-then-sent pair
+    assert_eq!(balance(&cli.ok(&["scan", "--name", "bob"])), 2800);
 
     // a relayer under the drafted rules publishes pairs from its own coins
     let relay_dir = dir.join("relay");
