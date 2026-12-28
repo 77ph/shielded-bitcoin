@@ -574,10 +574,17 @@ fn carrier_under_the_drafted_rules_end_to_end() {
         "The pair is signed and kept",
     );
     assert_eq!(std::fs::read_to_string(&dead_path).unwrap(), dead_entry);
+    let pool_before: Vec<String> = shared
+        .mempool
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|t| t.compute_txid().to_string())
+        .collect();
     let resent = cli.ok(&["publish", &dead_label, "--name", "alice", "--reveal"]);
     assert!(
         resent.contains("was not known to the node") && resent.contains("kept reveal"),
-        "{resent}"
+        "{resent}\n--- mempool before: {pool_before:?}\n--- entry: {dead_entry}\n--- refused send: {refused}"
     );
     {
         let pool = shared.mempool.lock().unwrap();
