@@ -119,8 +119,13 @@ killed at 20 GB.
   outside the circuit, addresses with an ML-KEM-768 key, a recipient's
   scan, a payer's disclosure (§4.1b). `sb_note tamper` gives outputs
   that exceed the inputs by one, `sb_note tamper-cv` a masked value
-  that is not the committed one. Its keys and encapsulation bytes come
-  from a toy generator: it is not a wallet.
+  that is not the committed one (both refused by the runner, as an
+  inconsistent witness). Since v2.62 the proof is verified against
+  its statement through the Statement table, and the same proof is
+  then handed a statement with one changed coefficient (a nullifier,
+  an output's `cv`, the fee), each refused by the verifier. Its keys
+  and encapsulation bytes come from a toy generator: it is not a
+  wallet.
   Since v2.38 `sb_cycle.rs` runs this relation (a transfer's
   statement is 18 limbs); `sb_batch.rs`, `sb_step.rs` and
   `sb_chain.rs` keep the earlier one, as measured in their sections.
