@@ -1728,7 +1728,8 @@ impl Ctx {
                 let chain = self.chain_source()?;
                 let tip = chain.tip()?.height;
                 let need = self.deployment.anchor_depth;
-                let from = tip.saturating_sub(need.saturating_sub(1));
+                // the blocks whose depth is below the need: depth = tip - h + 1
+                let from = tip.saturating_sub(need) + 2;
                 let recent = htlc::outputs_to(chain.as_ref(), &c.address.script_pubkey(), from)?;
                 if let Some((h, _)) = recent.iter().find(|(_, op)| *op == coin.outpoint) {
                     let depth = tip - h + 1;
