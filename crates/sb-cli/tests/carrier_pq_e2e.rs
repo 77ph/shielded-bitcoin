@@ -690,8 +690,73 @@ fn carrier_under_the_drafted_rules_end_to_end() {
         ledger.contains("\"kept\"") && ledger.contains("\"reveal_hex\""),
         "{ledger}"
     );
-    check_pair(&shared);
+    let (relay_commit, relay_reveal) = check_pair(&shared);
+    // the mempool keeps the commit and drops the reveal; two blocks pass
+    // (the pair is older than k_min = 1): the relayer's next refresh finds
+    // the commit output unspent and sends the kept bytes again
+    shared
+        .mempool
+        .lock()
+        .unwrap()
+        .retain(|t| t.compute_txid() == relay_commit.compute_txid());
     shared.mine(16);
+    shared.mine(130);
+    assert!(shared.mempool.lock().unwrap().is_empty());
+    let server2 = Command::new(env!("CARGO_BIN_EXE_sb"))
+        .arg("--profile")
+        .arg(&relay_cli.profile)
+        .arg("--data-dir")
+        .arg(&relay_cli.data)
+        .arg("--chain")
+        .arg(&relay_cli.chain)
+        .arg("--passphrase-file")
+        .arg(relay_dir.join("pass"))
+        .args([
+            "relay-serve",
+            "--name",
+            "operator",
+            "--listen",
+            "127.0.0.1:0",
+            "--fee-rate",
+            "1",
+            "--max-requests",
+            "1",
+        ])
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut server2 = KillOnDrop(server2);
+    let relay_url2 = {
+        use std::io::BufRead;
+        let mut line = String::new();
+        std::io::BufReader::new(server2.0.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        let start = line.find("http://").unwrap();
+        line[start..].split_whitespace().next().unwrap().to_string()
+    };
+    {
+        use std::io::{Read, Write};
+        let host = relay_url2
+            .trim_start_matches("http://")
+            .trim_end_matches('/');
+        let mut conn = std::net::TcpStream::connect(host).unwrap();
+        conn.write_all(b"GET /info HTTP/1.0\r\n\r\n").unwrap();
+        let mut reply = String::new();
+        conn.read_to_string(&mut reply).unwrap();
+        assert!(reply.contains("\"tip\""), "{reply}");
+    }
+    assert!(server2.0.wait().unwrap().success());
+    {
+        let pool = shared.mempool.lock().unwrap();
+        assert_eq!(pool.len(), 1, "the kept reveal, sent again");
+        assert_eq!(pool[0].compute_txid(), relay_reveal.compute_txid());
+    }
+    // the ledger still holds the bytes: the spend is not in a block yet
+    let ledger2 =
+        std::fs::read_to_string(relay_dir.join("wallets").join("operator.relay.json")).unwrap();
+    assert!(ledger2.contains("\"reveal_hex\""), "{ledger2}");
+    shared.mine(131);
     cli.ok(&["sync"]);
     // 2500 after the externally funded reveal, 300 from the refused-then-resent
     // pair, 300 relayed

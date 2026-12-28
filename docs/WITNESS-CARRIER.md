@@ -357,11 +357,15 @@ written, and `--reveal` signs from the record; a relayer under this
 carrier publishes pairs the same way and, keeping no outbox, keeps the
 signed reveal's bytes in its ledger (`<wallet>.relay.json`, `kept`)
 from before the broadcast and sends them again while the commit output
-is unspent, until the pair is `k_min` blocks old, so a refused or
-dropped reveal is not a stuck coin and the key signs nothing twice.
-Family A (`docs/VARIANT-A.md`) reads this carrier through the shared
-rule and does not publish it: its command line and its relayer both
-refuse the mode. `profile-new --carrier witness-shrincs` warns on any
+is unspent, until a spend of that output is in a block `k_min` deep
+(the blocks since the pair are read for it, once each; the pair's age
+alone ends nothing, since a reveal still in the mempool can still be
+dropped and the bytes are the only way to spend the commit), so a
+refused or dropped reveal is not a stuck coin and the key signs
+nothing twice. Family A (`docs/VARIANT-A.md`) reads this carrier
+through the shared rule and does not publish it: its command line
+refuses the mode, and its relayer refuses to start on such a
+deployment. `profile-new --carrier witness-shrincs` warns on any
 network but regtest that the opcode is `OP_SUCCESS210` without the
 rules.
 

@@ -54,13 +54,20 @@ pub struct Carrier {
 
 /// A signed reveal under the drafted rules, kept from before its
 /// broadcast: a reveal the network dropped is sent again from these bytes
-/// (never signed again) while its commit output is unspent, until the pair
-/// is `k_min` blocks old.
+/// (never signed again) while its commit output is unspent, until a spend
+/// of that output (the reveal, in the ordinary course) is in a block
+/// `k_min` deep. The pair's age is not the condition: a reveal still in
+/// the mempool when the pair is old can still be dropped, and the bytes
+/// are the only way to spend the commit (the review of #67).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct KeptReveal {
     pub commit_address: String,
     pub reveal_hex: String,
+    /// The chain height when the pair was built: no spend is earlier.
     pub at_height: u32,
+    /// Blocks up to this height were searched for a spend of the commit.
+    #[serde(default)]
+    pub checked_to: u32,
 }
 
 impl Carrier {
@@ -182,18 +189,44 @@ impl Relayer {
             return Ok(());
         }
         let k_min = self.indexer.deployment.k_min;
+        // a block at height h is tip - h + 1 deep: deep enough up to here
+        let deep_to = tip.saturating_add(1).saturating_sub(k_min);
         let before = self.kept.len();
         let mut keep = Vec::with_capacity(before);
-        for k in std::mem::take(&mut self.kept) {
-            if k.at_height.saturating_add(k_min) <= tip {
-                continue;
-            }
+        let mut changed = false;
+        for mut k in std::mem::take(&mut self.kept) {
             let tx: Transaction = bitcoin::consensus::deserialize(&hex::decode(&k.reveal_hex)?)?;
             let address = k
                 .commit_address
                 .parse::<bitcoin::Address<bitcoin::address::NetworkUnchecked>>()?
                 .require_network(self.network)?;
             let funding = tx.input[0].previous_output;
+            // a spend of the commit output in a block k_min deep ends the
+            // keeping; the blocks since the pair are read once each (a light
+            // source hands over the deployment's transactions, and the
+            // reveal is one of them)
+            let from = k.checked_to.max(k.at_height) + 1;
+            let mut spent_deep = false;
+            for h in from..=deep_to {
+                let Some(hash) = self.chain.block_hash(h)? else {
+                    break;
+                };
+                let block = self.chain.block(&hash)?;
+                if block
+                    .txdata
+                    .iter()
+                    .any(|t| t.input.iter().any(|i| i.previous_output == funding))
+                {
+                    spent_deep = true;
+                    break;
+                }
+                k.checked_to = h;
+                changed = true;
+            }
+            if spent_deep {
+                changed = true;
+                continue;
+            }
             if self
                 .publisher
                 .utxos(&address)?
@@ -206,9 +239,16 @@ impl Relayer {
                     tx.compute_txid()
                 );
             }
+            if tip.saturating_sub(k.at_height) >= 144 && tip.saturating_sub(k.at_height) % 144 == 0
+            {
+                eprintln!(
+                    "relay: the reveal {} of a pair built at height {} is not in a block {k_min} deep yet; its bytes are kept",
+                    tx.compute_txid(),
+                    k.at_height
+                );
+            }
             keep.push(k);
         }
-        let changed = keep.len() != before;
         self.kept = keep;
         if changed {
             self.save_ledger()?;
@@ -427,10 +467,15 @@ impl Relayer {
             let funding = c.txs[1].input[0].previous_output;
             let spk = &c.txs[0].output[funding.vout as usize].script_pubkey;
             let commit_address = bitcoin::Address::from_script(spk, self.network)?.to_string();
+            let at_height = match self.indexer.state.last_height() {
+                Some(h) => h,
+                None => self.chain.tip()?.height,
+            };
             self.kept.push(KeptReveal {
                 commit_address,
                 reveal_hex: hex.clone(),
-                at_height: self.indexer.state.last_height().unwrap_or(0),
+                at_height,
+                checked_to: 0,
             });
             self.save_ledger()?;
         }
@@ -639,6 +684,7 @@ mod tests {
                 commit_address: "bcrt1z".into(),
                 reveal_hex: "0200".into(),
                 at_height: 9,
+                checked_to: 0,
             }],
         }
         .save(&path)
