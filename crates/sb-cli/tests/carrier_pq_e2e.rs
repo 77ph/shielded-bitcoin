@@ -524,6 +524,10 @@ fn carrier_under_the_drafted_rules_end_to_end() {
     // commit and reveal) is on disk, nothing is on the chain. A publish
     // without `--reveal` is refused and points to `--reveal`, which sends
     // the same pair from the kept bytes, nothing signed again
+    for i in 120..123 {
+        shared.mine(i);
+    }
+    cli.ok(&["sync"]);
     shared
         .refuse_next_tx
         .store(true, std::sync::atomic::Ordering::SeqCst);
