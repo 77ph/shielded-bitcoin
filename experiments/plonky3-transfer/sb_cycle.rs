@@ -80,9 +80,11 @@ const INDEX_BITS: usize = 30;
 /// 31 canonical bits each.
 const NF_DEPTH: usize = 124;
 const NODE_TAG: u64 = 9;
-const FEE_TAG: u64 = 6;
-const LOG_TAG: u64 = 7;
-const BURN_TAG: u64 = 8;
+// Tags of the step's own hashes, disjoint from the relation's (1–8, 13, 14) since the
+// review of v2.62: 6, 7 and 8 were the relation's nk, rcm and pad tags.
+const FEE_TAG: u64 = 15;
+const LOG_TAG: u64 = 16;
+const BURN_TAG: u64 = 17;
 const WRAP_TAG: u64 = 10;
 const MASK: u64 = (1 << LIMB_BITS) - 1;
 

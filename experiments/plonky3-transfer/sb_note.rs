@@ -23,20 +23,20 @@
 use std::error::Error;
 use std::time::Instant;
 
-use p3_batch_stark::ProverData;
 use p3_circuit::ops::{
     NpoPrivateData, NpoTypeId, Poseidon2Config, Poseidon2PermPrivateData, generate_poseidon2_trace,
     generate_recompose_trace,
 };
-use p3_circuit::{CircuitBuilder, ExprId, NonPrimitiveOpId};
+use p3_circuit::statement::StatementSchema;
+use p3_circuit::{CircuitBuilder, ExprId, NonPrimitiveOpId, StatementExport};
 use p3_circuit_prover::batch_stark_prover::{
     poseidon2_air_builders, recompose_air_builders,
 };
-use p3_circuit_prover::common::{NpoPreprocessor, get_airs_and_degrees_with_prep};
+use p3_circuit_prover::common::{NpoAirBuilder, NpoPreprocessor};
 use p3_circuit_prover::config::KoalaBearConfig;
 use p3_circuit_prover::{
-    BatchStarkProver, CircuitProverData, ConstraintProfile, Poseidon2Preprocessor,
-    RecomposePreprocessor, TablePacking, config,
+    BatchStarkProver, ConstraintProfile, Poseidon2Preprocessor, RecomposePreprocessor,
+    StatementAirBuilder, StatementPreprocessor, StatementProver, TablePacking, config,
 };
 use p3_field::extension::BinomialExtensionField;
 use ml_kem::{B32, Ciphertext, Decapsulate, DecapsulationKey768, EncapsulationKey768, KeyExport, MlKem768, Seed};
@@ -116,6 +116,9 @@ struct Relation {
     ins: Vec<In>,
     outs: Vec<Out>,
     carry: [ExprId; 2],
+    /// The 16 public inputs in order: the statement the verifier is handed.
+    public: Vec<ExprId>,
+    schema: StatementSchema,
 }
 
 fn hash_t(b: &mut CircuitBuilder<E>, tag: u64, parts: &[&[ExprId]]) -> Result<[ExprId; 2], Box<dyn Error>> {
@@ -181,6 +184,14 @@ fn relation(b: &mut CircuitBuilder<E>) -> Result<Relation, Box<dyn Error>> {
     }
     let _body = [b.public_input(), b.public_input()];
     let cv_pub = [b.public_input(), b.public_input()];
+    let mut public: Vec<ExprId> = anchor.to_vec();
+    public.extend(nf_pub.iter().flatten());
+    public.extend(cm_pub.iter().flatten());
+    public.extend(fee);
+    public.extend(_body);
+    public.extend(cv_pub);
+    let exports: Vec<StatementExport> = public.iter().map(|&x| StatementExport::Extension(x)).collect();
+    let schema = b.set_statement_exports::<Base>(&exports)?;
 
     let mut ins = Vec::new();
     let mut nfs = Vec::new();
@@ -252,7 +263,7 @@ fn relation(b: &mut CircuitBuilder<E>) -> Result<Relation, Box<dyn Error>> {
     b.connect(diff[0], ks);
     let z = b.add(diff[1], k);
     b.assert_zero(z);
-    Ok(Relation { ins, outs, carry: [c0, c1] })
+    Ok(Relation { ins, outs, carry: [c0, c1], public, schema })
 }
 
 // ---- keys, addresses and the note's delivery, outside the circuit ----
@@ -487,22 +498,28 @@ fn main() -> Result<(), Box<dyn Error>> {
     let circuit = builder.build()?;
     println!("circuit built in {:.2} s", t.elapsed().as_secs_f64());
 
+    // The Statement table binds the 16 public inputs to the proof: the verifier is
+    // handed the statement and refuses any other (the review of v2.62; before it the
+    // demo verified without a statement, and every refusal was the runner's).
+    let t = Instant::now();
+    let schema = rel.schema.clone();
     let table_packing = TablePacking::new(4, 4);
     let stark_config = config::koala_bear();
-    let npo_prep: Vec<Box<dyn NpoPreprocessor<Base>>> =
-        vec![Box::new(Poseidon2Preprocessor), Box::new(RecomposePreprocessor::default())];
-    let mut air_builders = poseidon2_air_builders::<_, 4>();
-    air_builders.extend(recompose_air_builders(1, false));
-    let (airs_degrees, primitive_columns, non_primitive_columns) =
-        get_airs_and_degrees_with_prep::<KoalaBearConfig, _, 4>(
-            &circuit,
-            &table_packing,
-            &npo_prep,
-            &air_builders,
-            ConstraintProfile::Standard,
-        )?;
-    let (airs, degrees): (Vec<_>, Vec<usize>) = airs_degrees.into_iter().unzip();
-    println!("tables: {} with log heights {:?}", degrees.len(), degrees);
+    let npo_prep: Vec<Box<dyn NpoPreprocessor<Base>>> = vec![
+        Box::new(Poseidon2Preprocessor),
+        Box::new(RecomposePreprocessor::new(true)),
+        Box::new(StatementPreprocessor::new(schema.clone())),
+    ];
+    let mut air_builders: Vec<Box<dyn NpoAirBuilder<KoalaBearConfig, 4>>> = poseidon2_air_builders::<_, 4>();
+    air_builders.extend(recompose_air_builders(1, true));
+    air_builders.push(Box::new(StatementAirBuilder::<4>::new(schema.clone())));
+    let mut prover = BatchStarkProver::new(stark_config).with_table_packing(table_packing);
+    prover.register_poseidon2_table::<4>(CFG);
+    prover.register_recompose_table::<4>(true);
+    prover.register_table_prover(Box::new(StatementProver::<4>::new(schema)));
+    let prepared = prover.prepare_circuit::<E, 4>(&circuit, &npo_prep, &air_builders, ConstraintProfile::Standard)?;
+    let verifier = prepared.verifier();
+    println!("keys in {:.2} s", t.elapsed().as_secs_f64());
 
     let w = witness(&perm, 7, tamper, tamper_cv);
     let mut runner = circuit.runner();
@@ -531,21 +548,27 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("witness run in {:.2} s; {} permutation rows", t.elapsed().as_secs_f64(), rows);
 
     let t = Instant::now();
-    let prover_data = ProverData::from_airs_and_degrees(&stark_config, &airs, &degrees).unwrap();
-    let circuit_prover_data = CircuitProverData::new(prover_data, primitive_columns, non_primitive_columns);
-    let mut prover = BatchStarkProver::new(stark_config).with_table_packing(table_packing);
-    prover.register_poseidon2_table::<4>(CFG);
-    prover.register_recompose_table::<4>(false);
-    println!("keys in {:.2} s", t.elapsed().as_secs_f64());
-
-    let t = Instant::now();
-    let proof = prover.prove_all_tables(&traces, &circuit_prover_data)?;
+    let proof = prepared.prove(&traces)?;
     let secs = t.elapsed().as_secs_f64();
-    let bytes = postcard::to_allocvec(&proof.proof)?.len();
+    let bytes = postcard::to_allocvec(&proof)?.len();
     println!("proved in {secs:.2} s; proof {bytes} bytes");
+
+    // The statement as the library flattens it: four coefficients a limb.
+    let statement = flat(&w.public);
+    assert_eq!(statement.len(), 4 * rel.public.len());
     let t = Instant::now();
-    prover.verify_all_tables::<E>(&proof)?;
-    println!("verified in {:.1} ms", t.elapsed().as_secs_f64() * 1e3);
+    verifier.verify(&proof, &statement)?;
+    println!("verified against its statement in {:.1} ms", t.elapsed().as_secs_f64() * 1e3);
+    // The same proof against a changed statement: one coefficient of a nullifier,
+    // of an output's cv, of the fee. Each must be refused by the verifier, not the runner.
+    for (name, at) in [("nullifier 1", 2 * 4), ("cv of output 0", 14 * 4), ("fee", 10 * 4)] {
+        let mut other = statement.clone();
+        other[at] += Base::ONE;
+        match verifier.verify(&proof, &other) {
+            Err(err) => println!("a statement with another {name}: refused ({err})"),
+            Ok(()) => return Err(format!("a statement with another {name} was accepted").into()),
+        }
+    }
 
     // ---- what the wallets see ----
     let (va, vb) = (w.a.view(&perm), w.b.view(&perm));

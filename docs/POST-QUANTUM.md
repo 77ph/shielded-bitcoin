@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.61)
+# The post-quantum thread: a study before any code (draft v2.62)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -1277,6 +1277,11 @@ What the move changed:
 * The field has 31 bits, so a value is two limbs of 28 bits (56 bits,
   against 62 before) and the balance is checked limb by limb with a
   carry.
+* §4.0a's exemption of a zero-value input from the path check did
+  not come along: both inputs open under the anchor, so a wallet
+  with one note first makes itself a second (a zero-value output is
+  allowed). Stricter than §4.0a said, noticed in the review of
+  v2.62.
 * A private input that only feeds a hash must first enter an
   arithmetic row, or the builder refuses the circuit; naming it twice
   in one row unbalances the lookup argument and the proof then fails
@@ -1871,7 +1876,10 @@ accepted.
   a step whose log fails it is refused as a step with no deposit
   is. A `rho` fixed by the outpoint makes two notes of one
   commitment impossible, which a depositor could otherwise make
-  only at their own loss.
+  only at their own loss. The number of mints a step is fixed in
+  the key (one, in the runs), so a step without a deposit mints a
+  note of value zero; the rule must accept that one (noticed in the
+  review of v2.62).
   *The nullifier set as a sorted list* would not shorten a step
   here. The sparse tree costs 248 permutations a nullifier, 992 a
   step at two transfers and 3 968 at eight; §4.0m's node has the
@@ -2053,7 +2061,11 @@ server's.
 * *What it does not hide.* The bits are in the log: how many
   transfers a step applied is public, as the count already made it.
 * *An aggregator can name a real transfer a spare.* That is leaving
-  it out: nothing of it takes effect, its notes stay spendable.
+  it out: nothing of it takes effect, its notes stay spendable. (A
+  spare's nullifiers are shown absent and its burn is zero, so only
+  an unspent transfer with no burn can be parked that way; the maker
+  of a batch that lacks transfers makes its spares itself. Review of
+  v2.62.)
 
 * *What is gained over §4.0l.* One key however long the chain, and
   one proof a step in place of a step and a merge: about 90 s a step
@@ -2367,7 +2379,67 @@ times are indications).
   model (ePrint 2022/1696) [cited]; this study has not checked the
   result against ML-KEM as standardised.
 
-Not done: a review; a memo; a hybrid with the curve; an output to
+* **Reviewed (v2.62).** Two readings of the code against this
+  section and §4.0k–§4.0n, made independently of its author and of
+  each other, with the library's pinned checkout at hand, nothing
+  run: one of the relation (`sb_note.rs`), one of the step and the
+  cycle (`sb_cycle.rs`). Neither found a way to create value, spend
+  another's note, spend a note twice, open a note not under the
+  anchor, or alter a statement the inner proofs were verified
+  against; neither found a leak beyond the ones stated above. What
+  they found, and what was done:
+  * *The demo verified without its statement.* `sb_note.rs` called
+    the verifier with the proof alone, so it proved "a valid
+    statement exists", not "this one", and every refusal §4.1b
+    reports ("no witness") was the runner's on an inconsistent
+    witness, not the verifier's on a dishonest prover. The batch
+    and the cycle always verified against the statement through
+    the Statement table. The demo now does too, and then hands the
+    same proof a statement with one coefficient changed (a
+    nullifier, an output's `cv`, the fee), each refused by the
+    verifier ("attached Statement values differ from the caller's
+    expected statement"). With the Statement table and the split
+    recompose tables the batch's leaf already had, the demo's proof
+    is 448 910 bytes at the default configuration (266 417 above,
+    without them); the batch's and the cycle's figures are not
+    touched.
+  * *The relation's tags and the step's overlapped.* The step's fee
+    note's `rho`, log and burn used tags 6, 7, 8, the relation's
+    `nk`, `rcm` and pad; every use has a fixed length, and no
+    exploit was found (the one collision lets an author expose its
+    own output's value), but the spaces are now disjoint (15, 16,
+    17). The cycle builds with them and is not re-run: a tag
+    changes digests, not sizes.
+  * *Where soundness rests.* Both inputs' paths and all the
+    relation's hashes live in one Poseidon2 table, and that a hash
+    row's initial state is the fixed one is pinned by the library's
+    commits of 16 October 2026 (`58fc58d`, the empty lanes of a
+    sponge start; `537fc01`, the Merkle direction bits); the pin
+    `3a69ba6` of the day after carries both, and every Plonky3 run
+    of this study is at that pin. Before them, a spender could pick
+    the sponge's capacity and have 2^248 nullifiers for one note.
+    Named here so that a move of the pin keeps them.
+  * *Said to be the relation's, enforced by the step.* Two inputs
+    of one transfer may be the same note (one nullifier twice);
+    the relation proves it, the step's nullifier set refuses it,
+    as it refuses the same nullifier in two transfers. The set is
+    keyed by a nullifier's first limb (124 bits), so a note whose
+    nullifier shares a first limb with an earlier one cannot be
+    spent: a 2^62 birthday over the whole set.
+  * *Documentary:* the three notes above in §4.0h, §4.0l and
+    §4.0m; the body hash is not opened by the relation (the
+    follower recomputes it and the proof's public input binds it).
+  * *Not reviewed:* the library's recursive verifier and that a
+    preprocessed commitment with the shape fixes the circuit, both
+    declared assumptions (§4.0m); the library's Merkle verifier
+    against the maker's tree beyond the runs' agreement. Negatives
+    not exercised: a wrong spending key, a wrong path, the same
+    note twice, a limb of 2^28, a wrong output `rho`.
+
+  A reading by this project's own hands, recorded as such; it is
+  not the review a backend needs before a product carries it.
+
+Not done: that review; a memo; a hybrid with the curve; an output to
 oneself without an encapsulation (§4.1a's third column), which needs
 a uniform shape; a payer's disclosure checked against a block; a
 wallet that also checks the client's proof.
@@ -3853,7 +3925,7 @@ signature from the witness's first element, the same position in every
 shape the branch makes, and the wallet save's directory fsync error is
 propagated rather than swallowed.
 
-*And the reveal key in the wallet (v2.59, row 3 of §6.1):* a deployment
+*And the reveal key in the wallet (v2.62, row 3 of §6.1):* a deployment
 whose carrier is `witness-shrincs` (`docs/WITNESS-CARRIER.md` §9)
 publishes every envelope as §5.1f's pair: the commit to the P2MR
 output of the single leaf `<key> OP_CHECKSHRINCS OP_FALSE OP_IF …
@@ -4515,7 +4587,7 @@ version of the study that moves a row says so in the changelog.
 |---|---|---|---|
 | 1 | Does the witness carrier fit Bitcoin's next output type? | yes for both families, on the drafts; **a node built from one draft mined the reveal** (regtest), and since 13 December the draft's own relay rule passes it between nodes | §5.1d, §5.1f |
 | 2 | What does a signature cost the carrier and the boundary? | computed; the reveal's SHRINCS rows measured against the reference; **the P-521 and hybrid rows measured on SHRINCSnet (a public test network running the draft)** under a draft of 22 December that fixes the encoding: the inputs within half a vbyte of the estimates, the reveals 12 vB above for the output script's size | §5.1d, §5.1e, §5.1j |
-| 3 | How does a reveal key keep its state? | it keeps none: one key, one message, by derivation; run in the experiment (§5.1e) and **in the wallet** (v2.59: `carrier: witness-shrincs`, the key derived per pair in the fee wallet, the entry's record and its refusals), the wallet's own pair accepted by a regtest node of the rules | §5.1e, §5.1k |
+| 3 | How does a reveal key keep its state? | it keeps none: one key, one message, by derivation; run in the experiment (§5.1e) and **in the wallet** (v2.62: `carrier: witness-shrincs`, the key derived per pair in the fee wallet, the entry's record and its refusals), the wallet's own pair accepted by a regtest node of the rules | §5.1e, §5.1k |
 | 4 | How does the vault's key keep its state, one key signing every payout? | analysed and **run on a regtest node**: a key of 16 leaves signs 16 payouts (277–333 vB against 141 today) and hands the vault on through the change; the stateless half moves the coins once after a restore, and a withheld payout cannot follow; the ledger's rule for the chain of scripts **in `sb`** (v2.52: the succession mark, `sb payouts --succeed`); **the signer itself in `sb`** (v2.57: `vault_scheme: shrincs`, leaf reservation before signing, the chain-read counter bound, succession and recovery; v2.61, after review: the state in its own file, never lowered; the bound exact to the leaf; the recovery from the chain's key; the signed succession kept; checks before reservation; every succession a full sweep), its payouts accepted by a regtest node of the rules (v2.58) | §5.1d, §5.1h, §5.1k |
 | 5 | Does variant B have a carrier? | **yes under P2MR with OP_CHECKSHRINCS**: a 123.5 KB batch envelope relayed and mined on regtest; no under a script limit of 10 000 bytes, where a reveal over several inputs is not designed | §5.1g, §5.1d |
 | 6 | Is there a hash-based zero-knowledge proof within the footprint gate? | not one per transfer (69 KB at best); **yes for a batch of two or more under one recursive proof**, 2.4–15 KB per transfer measured | §4.0, §4.0a |
@@ -4526,7 +4598,7 @@ version of the study that moves a row says so in the changelog.
 | 11 | The commit's key path rests on secp256k1 | noted; an output type without a key path removes it | §5.1d |
 | 13 | Who aggregates, how it is paid, and what a batch's anchor is | **a first answer runs**: the fees as one note to a key the batch's proof binds; **two aggregators on one state run** (v2.54): a batch built before another landed stands on its past anchor, both are paid; a bundle of transfers already landed is refused whole and its proving paid nothing (the relay hazard note 000012 names, §5.5); the fee note is spent as any note; a policy for who aggregates is not designed | §4.0e, §4.0n, §5.5 |
 | 14 | Is "zero knowledge only in the inner proof" sound as a composition? | written out (and set beside note 000012's logged design and re-proof barrier in §5.5): a post-processing argument that holds in an oracle model where proofs can speak about the oracle, and by the usual instantiation heuristic outside it; the transfer proof's own zero knowledge is the library's claim | §4.0f |
-| 15 | The hash-only transfer relation: review, note encryption, addresses | an experiment's relation, unreviewed; note delivery and addresses added to it in §4.1b, also unreviewed | §4.0a, §4.1b |
+| 15 | The hash-only transfer relation: review, note encryption, addresses | note delivery and addresses added in §4.1b; two independent readings of the relation and the cycle in v2.62 found no break, closed the demo's unbound verification and the overlapping tags, and named what soundness rests on; a review from outside the project is still not done | §4.0a, §4.1b |
 | 16 | The same batch in a maintained system (Plonky3 recursion) and at a stated full soundness | first measurement: Plonky3's recursion library builds and aggregates; its last proof is 1.3 × Plonky2's in bytes and far heavier to make; **the transfer relation is ported**, hidden and verified in a layer, and damaged proofs are refused without a panic; **a batch of eight with its statements bound is 222 KB in 286 s** (Plonky2: 130 KB, about 105 s); **the root alone at a blow-up of 64–256 is 170–153 KB** for a last level of 4–14 minutes, so the blow-up does not close the gap; **folded by 8 the root is 164–145.5 KB**, about 29 KB of it the statement's width, which a hash of the statements at every node removes: **119.1 KB in about 290 s, 106.7 KB in about 590 s, under Plonky2's 130 KB in bytes and 2.8–5.6 × over it in time**, by a local patch to the library that nobody has reviewed; **with the aggregator's key bound, 121–125 KB for 8 to 32 transfers: the same object as Plonky2's 130 KB envelope**; **the step is built as a leaf of the library's state-transition tree** (no cyclic recursion there): 214 KB and about a minute for a batch of eight at a blow-up of 16, two steps merged into one proof; **with mints, burns, the log and its sums, a chain of three steps from an empty state merges left to right into one proof of 224 KB** (28 s a step, 42 s a merge for a batch of eight); **a cycle built by leaving the left child's key on wires (a local patch): one verifier key for any length from the second node on, 232 KB and about 90 s a step**; the patch and the argument are unreviewed | §4.0g–§4.0m |
 | 12 | A test network of Bitcoin's own with the output type | a public one exists since December 2026 (SHRINCSnet, a custom signet) and **the reveal was mined on it** on 22 December 2026: four spends by one key, counters 0–2 and stateless, read back through its explorer, and then found by a node built here that checked every script from the genesis block; a further spend went out through that node, which names the reason for each of five damaged copies. A regtest of a Core branch is run here as before | §5.1f, §5.1i |
 
@@ -4628,6 +4700,15 @@ Machine's copy, arXiv directly):
 
 ## 8. Changelog
 
+* **v2.62** (28 December 2026) — row 15 of §6.1: two independent
+  readings of the hash-only relation (`sb_note.rs`) and of the step and
+  cycle (`sb_cycle.rs`) against §4.0k–§4.1b, nothing run, no break
+  found; the demo now verifies against its statement and refuses one
+  with a changed coefficient; the step's tags made disjoint from the
+  relation's; the library commits the hash-IV binding rests on named;
+  §4.0h, §4.0l, §4.0m amended (no zero-value exemption, one mint a
+  step, what a spare can be). A reading by the project's own hands,
+  not the outside review a backend needs.
 * **v2.61** (27 December 2026) — the vault's key signer in `sb` after
   the review of its first build (row 4 of §6.1): the key's state in a
   file of its own, written only under the payout lock and never lower
@@ -4652,7 +4733,7 @@ Machine's copy, arXiv directly):
   loads; SWAP §9 step 3, §12. The input planner's sweep is the
   caller's to ask for, so an OP_RETURN transfer takes one coin again
   (the review's first point, merged apart).
-* **v2.59** (26 December 2026) — the reveal key in `sb` (row 3 of
+* **v2.62** (26 December 2026) — the reveal key in `sb` (row 3 of
   §6.1): the carrier `witness-shrincs`, §5.1f's pair published by the
   wallet with a key derived for the pair under §5.1e's rule (one key,
   one message, no counter), the entry's record and the refusals that
