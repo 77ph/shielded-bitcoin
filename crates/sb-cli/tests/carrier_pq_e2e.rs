@@ -547,22 +547,26 @@ fn carrier_under_the_drafted_rules_end_to_end() {
         "{refused}"
     );
     assert!(shared.mempool.lock().unwrap().is_empty());
-    let dead_label = std::fs::read_dir(dir.join("outbox"))
-        .unwrap()
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "json"))
-        .filter(|p| {
-            let t = std::fs::read_to_string(p).unwrap();
-            t.contains("\"commit_hex\"") && !t.contains("\"revealed\"")
-        })
-        .map(|p| p.file_stem().unwrap().to_str().unwrap().to_string())
-        .next()
-        .expect("the refused pair's entry");
+    // the refused pair's entry: the one the send named, else the newest
+    let dead_label = if refused.contains("envelope (") {
+        outbox_label(&refused)
+    } else {
+        std::fs::read_dir(dir.join("outbox"))
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|x| x == "json"))
+            .max_by_key(|p| std::fs::metadata(p).unwrap().modified().unwrap())
+            .map(|p| p.file_stem().unwrap().to_str().unwrap().to_string())
+            .expect("the refused pair's entry")
+    };
     let dead_path = dir.join("outbox").join(format!("{dead_label}.json"));
     let dead_entry = std::fs::read_to_string(&dead_path).unwrap();
     assert!(
-        dead_entry.contains("\"reveal_hex\"") && dead_entry.contains("\"funding\""),
+        dead_entry.contains("\"commit_hex\"")
+            && dead_entry.contains("\"reveal_hex\"")
+            && dead_entry.contains("\"funding\"")
+            && !dead_entry.contains("\"revealed\""),
         "{dead_entry}"
     );
     cli.fails(
