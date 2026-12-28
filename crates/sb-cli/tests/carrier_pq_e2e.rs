@@ -599,10 +599,13 @@ fn carrier_under_the_drafted_rules_end_to_end() {
             .unwrap()
             .contains("\"revealed\"")
     );
-    // and once more: the pair is in the mempool, the commit unspent as the
-    // node sees it, so the reveal's bytes go again and nothing else
+    // and once more: the pair is in the mempool, so the node shows the
+    // commit output spent by the reveal; nothing to send, nothing signed
     let again2 = cli.ok(&["publish", &dead_label, "--name", "alice", "--reveal"]);
-    assert!(again2.contains("sent again"), "{again2}");
+    assert!(
+        again2.contains("has spent the commit") && again2.contains("nothing to send"),
+        "{again2}"
+    );
     assert_eq!(shared.mempool.lock().unwrap().len(), 2);
     shared.mine(115);
     cli.ok(&["sync"]);
