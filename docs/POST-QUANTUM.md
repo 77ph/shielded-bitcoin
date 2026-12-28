@@ -3773,7 +3773,22 @@ nodes (a public Esplora behind a load balancer, such as the default
 be a different backend's than the one a copy's spend reached, which is
 the same residual under one name; a vault under these rules belongs on
 a single node the operator runs, read and published through the same
-spec. The payout lock is
+spec.
+
+*The pass, on record.* The auditor's adversarial pass on the signer
+(December 2026, four rounds, held private while it ran) found two
+defects of one class before the code was merged: a copy of the wallet
+from before a payout could sign the same stateful leaf again while the
+first payout waited in the mempool (fixed by counting the mempool's
+spends in the bound), and the bound could be read from an incomplete
+or stale view (a capped listing, a ledger behind the node, a second
+node, a block arriving between two reads; fixed by the
+complete-or-refuse reading anchored on the ledger's block hash and the
+tip re-read). No published version carries the signer in any form:
+the two pre-releases on crates.io (0.1.0-pre.1, 0.1.0-pre.2) predate
+the drafted-rules code altogether, and the first release to carry it
+will carry the fixed code; no deployment with coins has a vault under
+these rules. The payout lock is
 an OS lock (`flock`) released with the process, so a run that died
 leaves nothing to remove and two runs cannot both read a counter
 before either writes it. The e2e now runs the recovery from a copy
