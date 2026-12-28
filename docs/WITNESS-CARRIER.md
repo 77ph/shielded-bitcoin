@@ -296,7 +296,14 @@ sends the kept commit and then the kept reveal when the node knows
 neither (a commit the node refused, or a run that died before it
 left), or reports that the commit is spent and there is nothing to
 send; a recorded funding the node neither holds nor saw spent, with
-no commit bytes to send, is refused. A second coin sent to a commit address
+no commit bytes to send, is refused, and a node that cannot say (Bitcoin
+Core forgets a spent output once its spender is in a block) is taken
+at its word only for a reveal that was broadcast. The kept commit
+spends ordinary coins of the wallet, which the wallet does not hold
+back after a refusal: a later payment can spend them, and the kept
+pair can then never be sent; nothing reached the commit address, so
+no coin is at stake, but the entry stays refused for a plain publish
+(a new pair would need a new key over the record). A second coin sent to a commit address
 is therefore not spent by the wallet's stateful path; the key's
 stateless half (5 777 bytes) could move it and is not wired up. The
 record is the entry's only copy of the random value an externally

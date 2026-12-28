@@ -1657,13 +1657,25 @@ impl Ctx {
             // a run that died before it). The node's spenders tell them apart
             let spent = publisher
                 .spenders_seen(&c.address, &[funding])
-                .map(|v| !v.is_empty())
-                .unwrap_or(false);
+                .map(|v| !v.is_empty());
             match (spent, record.kept_commit()?) {
-                (true, _) => println!(
+                (Ok(true), _) => println!(
                     "the reveal {txid} has spent the commit {funding}: nothing to send (a second coin at the address, if any, is not this key's to spend)"
                 ),
-                (false, Some(commit)) => {
+                // the node could not say (a Core node forgets a spent output
+                // once its spender is in a block): a reveal that was
+                // broadcast is taken as in a block; one that was not is
+                // not guessed at
+                (Err(e), _) => match &record.revealed {
+                    Some(r) => println!(
+                        "the reveal {r} was broadcast and the node no longer holds the commit output {funding}: nothing to send (the node could not name its spender: {e:#}; a Core node forgets a spent output once its spender is in a block)"
+                    ),
+                    None => bail!(
+                        "the node holds no coin {funding} at {} and could not say whether it was spent ({e:#}): if the reveal {txid} is in a block there is nothing to send; otherwise run again when the node answers",
+                        c.address
+                    ),
+                },
+                (Ok(false), Some(commit)) => {
                     // the pair's commit from the kept bytes, then the kept
                     // reveal: the same pair, nothing signed again
                     let pair = witness::Published {
@@ -1679,7 +1691,7 @@ impl Ctx {
                         "commit {c_id} was not known to the node: sent from the kept bytes, and the kept reveal {txid} after it (no second signature)"
                     );
                 }
-                (false, None) => bail!(
+                (Ok(false), None) => bail!(
                     "the recorded funding {funding} is neither at the commit address {} nor spent by a transaction the node knows (replaced or reorganised?): the key's one message names it and the key signs nothing else",
                     c.address
                 ),
