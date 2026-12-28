@@ -273,30 +273,68 @@ transaction spending the change, or by a new pair under a new key.
 
 **The record.** The outbox entry of a pair under these rules carries
 what the key was derived for and what it did (`carrier_pq`: the
-commit identifier, the salt, the change address, the fee rate, the
-message once signed, the reveal's txid once broadcast). `sb publish
+commit identifier, the salt, the change address, the fee rate; then
+the message once chosen, the commit output it spends, the signed
+reveal's bytes, and the reveal's txid once broadcast). `sb publish
 <label> --reveal` rebuilds the reveal from the record, not from the
 command line (a fee rate given there is reported and ignored), checks
 that the record's fields still hash to its salt (a changed field is
-refused: "a reveal is never re-signed at other fields"), refuses when a
-reveal is already recorded as broadcast or a recorded message is not
-this reveal's, and signs once. A second coin sent to a commit address
+refused: "a reveal is never re-signed at other fields"), spends the
+recorded coin and no other at the address (the first time, the
+largest coin that is in a block and buried by the deployment's anchor
+depth, as the swap's funding must be before its key signs: a funding
+still in the mempool or in a shallower block is refused until then,
+since a replacement or a reorganisation could move the payment to an
+outpoint the key can no longer sign for. The depth is read in one
+chain view, the deployment's chain source, which must itself show the
+coin's block within the deployment's window; a coin the publisher
+lists but the chain source does not show is refused, not taken as
+buried, since a chain source behind the publisher or on another fork
+would otherwise let the one message name a coin at one block; a pair the wallet built
+itself records its message for its own unconfirmed commit, which only
+the wallet could replace), and signs once. A reveal already signed is
+never signed again: its bytes are kept in the record before the
+broadcast, the commit's bytes with them when the wallet built the
+pair, and `--reveal` on such an entry sends the reveal again when the
+commit output is still unspent (the mempool dropped the reveal),
+sends the kept commit and then the kept reveal when the node knows
+neither (a commit the node refused, or a run that died before it
+left), or reports that the commit is spent and there is nothing to
+send; a recorded funding the node neither holds nor saw spent, with
+no commit bytes to send, is refused, and a node that cannot say (Bitcoin
+Core forgets a spent output once its spender is in a block) is taken
+at its word only for a reveal that was broadcast. The kept commit
+spends ordinary coins of the wallet, which the wallet does not hold
+back after a refusal: a later payment can spend them, and the kept
+pair can then never be sent; nothing reached the commit address, so
+no coin is at stake, but the entry stays refused for a plain publish
+(a new pair would need a new key over the record). A second coin sent to a commit address
 is therefore not spent by the wallet's stateful path; the key's
-stateless half (5 777 bytes) could move it and is not wired up.
+stateless half (5 777 bytes) could move it and is not wired up. The
+record is the entry's only copy of the random value an externally
+funded key is derived from, so it is never written over: a publish of
+the entry in any mode while it records a key and no reveal is refused
+and pointed to `--reveal`, and every write of the entry goes through
+a temporary file, a sync and a rename, so a crash or a full disk
+leaves the old record or the new one and never an empty file (the
+review of #54 found both the overwrite and the truncating write).
 
-**Fail-closed signing.** The signer (`CommitmentPq::sign`) signs only a
-message equal to one the caller has written down: `--reveal` builds the
-reveal, writes its message into the record, and only then signs; a
+**Fail-closed signing.** The signer (`CommitmentPq::sign`) computes
+the message from the transaction it is about to sign and signs only
+when that message equals one the caller has written down: `--reveal`
+builds the reveal, writes its message and the coin into the record,
+reads the record back, and only then signs against what it read; a
 message that is not on record is refused before any signature exists,
 so the one-time leaf never signs off the record, and the entry is held
-by a lock file (`<entry>.json.lock`) while a reveal is being made, with
-the record re-read under it. Two premises are the deployment's, not
-the code's: the opcode is `OP_SUCCESS210` until the drafted rules are
-active, so a reveal is anyone-can-spend on a network without them (this
-carrier is for a network of the rules; `sb` has no activation gate), and
-a machine restored from a snapshot that replays both the random value
-of an externally funded entry and the wallet's change counter re-derives
-the same key, the same hazard the vault's durability note describes.
+by a lock file (`<entry>.json.lock`) while a pair or a reveal is being
+made, with the record re-read under it. Two premises are the
+deployment's, not the code's: the opcode is `OP_SUCCESS210` until the
+drafted rules are active, so a reveal is anyone-can-spend on a network
+without them (this carrier is for a network of the rules; `sb` has no
+activation gate), and a machine restored from a snapshot that replays
+both the random value of an externally funded entry and the wallet's
+change counter re-derives the same key, the same hazard the vault's
+durability note describes.
 
 **What the record costs.** An externally funded entry's key comes from
 a random value that exists in the entry's file and nowhere else: the

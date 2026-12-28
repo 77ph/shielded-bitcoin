@@ -1270,6 +1270,30 @@ impl Ctx {
         // derived for this entry, and what it was derived for is recorded
         // in the entry before anything else happens
         let mut entry = entry.clone();
+        // an entry that already records a reveal key and no reveal is
+        // never given a second key: the random value the first was
+        // derived from is in this record alone, and a coin at its commit
+        // address would be lost with it
+        if pq
+            && let Some(r) = &entry.carrier_pq
+            && r.revealed.is_none()
+        {
+            let at = match &payer {
+                Some((w, _)) => self
+                    .pq_commitment(w, &entry, r)
+                    .map(|(c, _)| format!(" ({})", c.address))
+                    .unwrap_or_default(),
+                None => String::new(),
+            };
+            if r.reveal_hex.is_some() {
+                bail!(
+                    "the entry {label} already records a reveal key and no reveal: a new pair would derive another key, and the coin at the recorded commit address{at} could never be spent. The pair is signed and kept; `sb publish {label} --name <the wallet that wrote it> --reveal` sends it (again)"
+                );
+            }
+            bail!(
+                "the entry {label} already records a reveal key and no reveal: a new pair would derive another key, and a coin at the recorded commit address{at} could never be spent. Fund that address once, then `sb publish {label} --name <the wallet that wrote it> --reveal`"
+            );
+        }
         let commit = match (witness_mode, &mut payer) {
             (true, Some((w, name))) if pq && matches!(mode, PublishMode::Outbox) => {
                 let fw = self.funding(w)?;
@@ -1311,7 +1335,7 @@ impl Ctx {
             }
             _ => None,
         };
-        std::fs::write(&json_path, serde_json::to_string_pretty(&entry)?)?;
+        write_entry(&json_path, &entry)?;
         std::fs::write(outbox.join(format!("{label}.hex")), hex::encode(&envelope))?;
         match &commit {
             Some((_, spk, value)) => std::fs::write(
@@ -1518,6 +1542,9 @@ impl Ctx {
         json_path: &Path,
         fee_rate: u64,
     ) -> Result<bitcoin::Txid> {
+        // one publisher of this entry at a time: two runs over the same
+        // entry would each derive a key and write over the other's record
+        let _lock = EntryLock::take(json_path)?;
         let publisher = self.publisher()?;
         let fw = self.funding(wallet)?;
         let (coins, st) = fw.coins_except(
@@ -1539,9 +1566,13 @@ impl Ctx {
         wallet.funding_receive = p.next.receive;
         wallet.funding_change = p.next.change;
         wallet.save(&self.wallet_path(name))?;
+        // the record (the key's derivation, its one message, the coin it
+        // spends and the signed bytes) is on disk before anything is
+        // broadcast: a run that dies after the broadcast leaves a record
+        // from which the reveal is sent again, never signed again
         let mut recorded = entry.clone();
         recorded.carrier_pq = Some(p.record.clone());
-        std::fs::write(json_path, serde_json::to_string_pretty(&recorded)?)?;
+        write_entry(json_path, &recorded)?;
         let pair = witness::Published {
             commit: p.commit,
             reveal: p.reveal,
@@ -1551,7 +1582,7 @@ impl Ctx {
         let mut record = p.record;
         record.revealed = Some(r.to_string());
         recorded.carrier_pq = Some(record);
-        std::fs::write(json_path, serde_json::to_string_pretty(&recorded)?)?;
+        write_entry(json_path, &recorded)?;
         println!(
             "commit {c} ({} vB), reveal {r} ({} vB): {} vB for the pair",
             pair.commit.vsize(),
@@ -1580,11 +1611,6 @@ impl Ctx {
                 "the entry {label} records no reveal key: under the drafted rules the pair is built by `sb publish` from the wallet that wrote the entry"
             )
         })?;
-        if let Some(r) = &record.revealed {
-            bail!(
-                "the entry's reveal {r} has been broadcast; its key signs nothing else (one key, one message). A second coin at the commit address stays; build a new pair for a new envelope"
-            );
-        }
         if fee_rate != record.fee_rate {
             println!(
                 "the reveal is signed at the recorded fee rate {} sat/vB, not {fee_rate}: a reveal is never re-signed at another rate",
@@ -1592,31 +1618,151 @@ impl Ctx {
             );
         }
         let fee_rate = record.fee_rate;
-        let envelope = hex::decode(&entry.envelope)?;
         let extra = entry.extra_outputs()?;
         let memo = entry.memo_bytes()?;
         let change = record.change(self.btc_network())?;
-        let commit_id = record.commit_id()?;
-        let fields = witness::CarrierKeyFields {
-            envelope: &envelope,
-            extra: &extra,
-            memo: memo.as_deref(),
-            change: &change,
-            fee_rate,
-            commit_id: &commit_id,
-        };
-        let salt = record.check(&fields)?;
-        let fw = self.funding(wallet)?;
-        let key = fw.carrier_pq_key(&salt)?;
-        let c = witness::CommitmentPq::new(&envelope, key.public(), self.btc_network());
+        let (c, key) = self.pq_commitment(wallet, entry, record)?;
         let publisher = self.publisher()?;
         let coins = publisher.utxos(&c.address)?;
-        let coin = coins.iter().max_by_key(|u| u.value).ok_or_else(|| {
-            anyhow!(
-                "nothing at the commit address {} yet (label {label})",
-                c.address
-            )
-        })?;
+        // a reveal already signed: its bytes are sent again, or nothing
+        // is; the key signs nothing a second time
+        if let Some(kept) = record.kept_reveal()? {
+            let funding = kept.input[0].previous_output;
+            let txid = kept.compute_txid();
+            let mark_revealed = || -> Result<()> {
+                if record.revealed.is_none() {
+                    let _lock = EntryLock::take(json_path)?;
+                    let mut recorded: OutboxEntry =
+                        serde_json::from_str(&std::fs::read_to_string(json_path)?)?;
+                    if let Some(r) = recorded.carrier_pq.as_mut() {
+                        r.revealed = Some(txid.to_string());
+                    }
+                    write_entry(json_path, &recorded)?;
+                }
+                Ok(())
+            };
+            if coins.iter().any(|u| u.outpoint == funding) {
+                publisher
+                    .broadcast(&kept)
+                    .with_context(|| format!("sending the kept reveal {txid} again"))?;
+                mark_revealed()?;
+                println!(
+                    "reveal {txid} ({} vB) sent again: the kept bytes, no second signature",
+                    kept.vsize()
+                );
+                return Ok(txid);
+            }
+            // the commit is not an unspent coin at the address: spent by
+            // the reveal, or never seen (a commit the node refused, or
+            // a run that died before it). The node's spenders tell them apart
+            let spent = publisher
+                .spenders_seen(&c.address, &[funding])
+                .map(|v| !v.is_empty());
+            match (spent, record.kept_commit()?) {
+                (Ok(true), _) => println!(
+                    "the reveal {txid} has spent the commit {funding}: nothing to send (a second coin at the address, if any, is not this key's to spend)"
+                ),
+                // the node could not say (a Core node forgets a spent output
+                // once its spender is in a block): a reveal that was
+                // broadcast is taken as in a block; one that was not is
+                // not guessed at
+                (Err(e), _) => match &record.revealed {
+                    Some(r) => println!(
+                        "the reveal {r} was broadcast and the node no longer holds the commit output {funding}: nothing to send (the node could not name its spender: {e:#}; a Core node forgets a spent output once its spender is in a block)"
+                    ),
+                    None => bail!(
+                        "the node holds no coin {funding} at {} and could not say whether it was spent ({e:#}): if the reveal {txid} is in a block there is nothing to send; otherwise run again when the node answers",
+                        c.address
+                    ),
+                },
+                (Ok(false), Some(commit)) => {
+                    // the pair's commit from the kept bytes, then the kept
+                    // reveal: the same pair, nothing signed again
+                    let pair = witness::Published {
+                        commit,
+                        reveal: kept.clone(),
+                        next: FundingState::default(),
+                    };
+                    let (c_id, r) = witness::broadcast(publisher.as_ref(), &pair)
+                        .context("the kept commit was not seen by the node: sending the pair from its kept bytes")?;
+                    debug_assert_eq!(r, txid);
+                    mark_revealed()?;
+                    println!(
+                        "commit {c_id} was not known to the node: sent from the kept bytes, and the kept reveal {txid} after it (no second signature)"
+                    );
+                }
+                (Ok(false), None) => bail!(
+                    "the recorded funding {funding} is neither at the commit address {} nor spent by a transaction the node knows (replaced or reorganised?): the key's one message names it and the key signs nothing else",
+                    c.address
+                ),
+            }
+            return Ok(txid);
+        }
+        if let Some(r) = &record.revealed {
+            bail!(
+                "the entry's reveal {r} has been broadcast and its bytes were not kept (a record from before they were); its key signs nothing else (one key, one message)"
+            );
+        }
+        // the coin: the recorded one, or, for the first time, the largest
+        // confirmed coin at the address. The message is recorded only for a
+        // coin in a block: a funding replaced or reorganised after the key
+        // signed would leave the payment at an outpoint the key cannot
+        // sign for
+        let coin = match record.funding_outpoint()? {
+            Some(op) => coins.iter().find(|u| u.outpoint == op).ok_or_else(|| {
+                anyhow!(
+                    "the recorded funding {op} is not at the commit address {} (spent, replaced or reorganised?): the key's one message names it and the key signs nothing else",
+                    c.address
+                )
+            })?,
+            None => {
+                if coins.is_empty() {
+                    bail!(
+                        "nothing at the commit address {} yet (label {label})",
+                        c.address
+                    );
+                }
+                let coin = coins
+                    .iter()
+                    .filter(|u| u.confirmed)
+                    .max_by_key(|u| u.value)
+                    .ok_or_else(|| {
+                        anyhow!(
+                            "the coin at the commit address {} ({}) is not in a block yet: the key's one message is recorded only for a confirmed funding; run again after its block",
+                            c.address,
+                            coins[0].outpoint
+                        )
+                    })?;
+                // and buried by the anchor depth, as the swap's funding is
+                // (#58): a shallower block can still be reorganised away,
+                // and the key's one message would then name a coin that
+                // is not there. The depth is read in one chain view, the
+                // deployment's chain source: the coin's block is looked for
+                // there, from the tip back through the deployment's window,
+                // and a coin the chain source does not show is not taken
+                // as buried but refused (the auditor's read of #66: a
+                // chain source behind the publisher, or on another fork,
+                // would otherwise arm the one-time reveal at one block)
+                let chain = self.chain_source()?;
+                let tip = chain.tip()?.height;
+                let need = self.deployment.anchor_depth;
+                let back = self.deployment.window_w.max(need);
+                let Some(h) = funding_block(chain.as_ref(), &coin.outpoint, tip, back)? else {
+                    bail!(
+                        "the chain source does not show the funding {} in its last {back} blocks (tip {tip}): it may be behind the node that lists the coin, or on another chain; the key's one message is recorded only for a coin the chain source shows buried, so run again when it does",
+                        coin.outpoint
+                    );
+                };
+                let depth = tip.saturating_sub(h) + 1;
+                if depth < need {
+                    bail!(
+                        "the funding {} is {depth} block(s) deep; the key's one message waits for the anchor depth, {need} (a shallower funding can still be replaced, and the replacement would be a second message); run again then",
+                        coin.outpoint
+                    );
+                }
+                coin
+            }
+        };
         // one publisher of this entry at a time, and the record re-read
         // under the lock: two reveals racing on a public commit address
         // could otherwise both find no message on record
@@ -1626,8 +1772,10 @@ impl Ctx {
             .carrier_pq
             .as_ref()
             .ok_or_else(|| anyhow!("the entry {label} lost its reveal key's record"))?;
-        if let Some(r) = &record.revealed {
-            bail!("the entry's reveal {r} has been broadcast; its key signs nothing else");
+        if record.reveal_hex.is_some() || record.revealed.is_some() {
+            bail!(
+                "another run of this entry signed its reveal meanwhile; run again to send the same bytes"
+            );
         }
         let (mut reveal, msg) = c.reveal_message(
             coin.outpoint,
@@ -1644,24 +1792,66 @@ impl Ctx {
                 "the key's recorded message is another than this reveal's (the recorded commit is not the coin found at the address); it signs nothing else"
             );
         }
-        // the message goes on record before the signature exists; the signer
-        // then signs only what is on record
+        // the message and the coin go on record before the signature
+        // exists, and the signer signs only what is read back from the
+        // record
         let mut recorded = entry.clone();
         let mut record = record.clone();
         record.message = Some(hex::encode(msg));
+        record.funding = Some(coin.outpoint.to_string());
         recorded.carrier_pq = Some(record.clone());
-        std::fs::write(json_path, serde_json::to_string_pretty(&recorded)?)?;
-        c.sign(&key, &mut reveal, &msg, &msg)?;
+        write_entry(json_path, &recorded)?;
+        let on_disk: OutboxEntry = serde_json::from_str(&std::fs::read_to_string(json_path)?)?;
+        let on_record = on_disk
+            .carrier_pq
+            .as_ref()
+            .and_then(|r| r.recorded_message().transpose())
+            .transpose()?
+            .ok_or_else(|| anyhow!("the record did not take the message; nothing is signed"))?;
+        c.sign(&key, &mut reveal, coin.value, &on_record)?;
+        // the signed bytes are kept before the broadcast: a run that dies
+        // between the two sends them again next time, and signs nothing
+        record.reveal_hex = Some(hex::encode(bitcoin::consensus::serialize(&reveal)));
+        recorded.carrier_pq = Some(record.clone());
+        write_entry(json_path, &recorded)?;
         let txid = publisher.broadcast(&reveal)?;
         record.revealed = Some(txid.to_string());
         recorded.carrier_pq = Some(record);
-        std::fs::write(json_path, serde_json::to_string_pretty(&recorded)?)?;
+        write_entry(json_path, &recorded)?;
         println!(
             "reveal {txid} ({} vB) spends {}",
             reveal.vsize(),
             coin.outpoint
         );
         Ok(txid)
+    }
+
+    /// The commitment and key an entry's record names, after the check
+    /// that the record's fields still hash to its salt.
+    fn pq_commitment(
+        &self,
+        wallet: &Wallet,
+        entry: &OutboxEntry,
+        record: &witness::CarrierPqRecord,
+    ) -> Result<(witness::CommitmentPq, sb_shrincs::Key)> {
+        let envelope = hex::decode(&entry.envelope)?;
+        let extra = entry.extra_outputs()?;
+        let memo = entry.memo_bytes()?;
+        let change = record.change(self.btc_network())?;
+        let commit_id = record.commit_id()?;
+        let fields = witness::CarrierKeyFields {
+            envelope: &envelope,
+            extra: &extra,
+            memo: memo.as_deref(),
+            change: &change,
+            fee_rate: record.fee_rate,
+            commit_id: &commit_id,
+        };
+        let salt = record.check(&fields)?;
+        let fw = self.funding(wallet)?;
+        let key = fw.carrier_pq_key(&salt)?;
+        let c = witness::CommitmentPq::new(&envelope, key.public(), self.btc_network());
+        Ok((c, key))
     }
 
     /// Reveal an outbox entry whose commit output someone else funded.
@@ -1886,6 +2076,67 @@ pub(crate) struct OutboxEntry {
 struct ExtraOutput {
     value: u64,
     script_hex: String,
+}
+
+/// Write an outbox entry durably: a temporary file beside it, synced,
+/// renamed over the entry, the directory synced. The entry holds the
+/// random value a reveal key is derived from, and for an externally
+/// funded commit it is the only copy: a crash or a full disk must leave
+/// the old entry or the new one, never an empty file.
+/// The height of the block that holds `outpoint`'s transaction, read from
+/// the chain source alone, from `tip` back through `back` blocks; `None`
+/// when that view does not show it.
+fn funding_block(
+    chain: &dyn ChainSource,
+    outpoint: &bitcoin::OutPoint,
+    tip: u32,
+    back: u32,
+) -> Result<Option<u32>> {
+    let floor = tip.saturating_sub(back);
+    let mut h = tip;
+    loop {
+        if let Some(hash) = chain.block_hash(h)? {
+            let block = chain.block(&hash)?;
+            if block.txdata.iter().any(|t| {
+                t.compute_txid() == outpoint.txid && (outpoint.vout as usize) < t.output.len()
+            }) {
+                return Ok(Some(h));
+            }
+        }
+        if h == floor {
+            return Ok(None);
+        }
+        h -= 1;
+    }
+}
+
+fn write_entry(path: &Path, entry: &OutboxEntry) -> Result<()> {
+    use std::io::Write;
+    let tmp = path.with_extension("json.tmp");
+    let _ = std::fs::remove_file(&tmp);
+    let mut o = std::fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        o.mode(0o600);
+    }
+    let mut f = o
+        .open(&tmp)
+        .with_context(|| format!("creating {}", tmp.display()))?;
+    f.write_all(serde_json::to_string_pretty(entry)?.as_bytes())?;
+    f.sync_all()?;
+    drop(f);
+    std::fs::rename(&tmp, path).with_context(|| format!("writing {}", path.display()))?;
+    if let Some(dir) = path.parent() {
+        let d = std::fs::File::open(if dir.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            dir
+        })?;
+        d.sync_all()?;
+    }
+    Ok(())
 }
 
 /// An exclusive hold on an outbox entry (`<entry>.json.lock`, created

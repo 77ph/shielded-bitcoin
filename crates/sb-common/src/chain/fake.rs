@@ -43,6 +43,9 @@ pub struct Shared {
     pub light_bogus_root: Arc<AtomicBool>,
     /// Light routes: name the previous block's hash for every height.
     pub light_wrong_hash: Arc<AtomicBool>,
+    /// Esplora: refuse the next broadcast as a node refusing a fee would
+    /// (one answer, then cleared).
+    pub refuse_next_tx: Arc<AtomicBool>,
 }
 
 impl Shared {
@@ -58,6 +61,7 @@ impl Shared {
             drop_next: Arc::new(AtomicBool::new(false)),
             drop_next_batch: Arc::new(AtomicBool::new(false)),
             notify_first: Arc::new(AtomicBool::new(false)),
+            refuse_next_tx: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -270,6 +274,12 @@ fn handle_http(mut conn: TcpStream, s: &Shared) {
                 let (status, v) = rpc(s, &req);
                 (status, "application/json", serde_json::to_vec(&v).unwrap())
             }
+            ("POST", "/tx") if s.refuse_next_tx.swap(false, Ordering::SeqCst) => (
+                400,
+                "text/plain",
+                b"sendrawtransaction RPC error: {\"code\":-26,\"message\":\"min relay fee not met\"}"
+                    .to_vec(),
+            ),
             ("POST", "/tx") => {
                 let hex = String::from_utf8_lossy(&body).trim().to_string();
                 match hex::decode(&hex)
