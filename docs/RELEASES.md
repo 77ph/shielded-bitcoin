@@ -12,7 +12,7 @@ The prefix is `shbtc`. The command line keeps its program's name, `sb`.
 |---|---|---|
 | crates.io | `shbtc` | the command line `sb` (`crates/sb-cli`) |
 | crates.io | `shbtc-cli` | the same program under its folder's name |
-| crates.io | `shbtc-primitives`, `shbtc-core`, `shbtc-common`, `shbtc-circuit`, `shbtc-indexer`, `shbtc-wallet`, `shbtc-ceremony` | the libraries of the paper's family, `crates/sb-<part>` |
+| crates.io | `shbtc-primitives`, `shbtc-core`, `shbtc-shrincs`, `shbtc-common`, `shbtc-circuit`, `shbtc-indexer`, `shbtc-wallet`, `shbtc-ceremony` | the libraries of the paper's family, `crates/sb-<part>` |
 | crates.io | `shbtc-halo2-primitives`, `shbtc-halo2-core`, `shbtc-halo2-circuit`, `shbtc-halo2-indexer`, `shbtc-halo2-wallet`, `shbtc-halo2-cli`, `shbtc-halo2-replay` | variant A's libraries, `variants/a-halo2/crates/sba-<part>` |
 | crates.io | `shbtc-vesta-ecc` | the Vesta port of `halo2_gadgets`' ECC chip (`experiments/vesta-ecc`) |
 | crates.io | `shbtc-halo2-proofs` | the modified `halo2_proofs` 0.3.5 (`experiments/halo2_proofs-patched`) |
@@ -90,6 +90,11 @@ alone, it is the check (it packages and builds every crate and uploads nothing).
      owner `77ph`, its name `shielded-bitcoin`, the workflow's file name `publish-crates.yml` and the
      environment `crates-io`. Moving or renaming the repository, the file or the environment stops it
      until the entries are changed to match.
+   - **A crate that joins in a later release** has its first upload by hand too, from that release's
+     tag and before the workflow's run, which checks the crates that depend on it against crates.io:
+     the command above with `--publish` and `--exclude <crate>` for every other crate
+     (`scripts/publish-crates.sh --list` names them all), then its team owner and its "Trusted
+     Publishing" entry. The workflow publishes the rest, started with `-f exclude=<the new crate>`.
    - Published as `0.1.0-pre.1` on 2026-12-13 (UTC), by hand from its tag
      ([docs/releases/v0.1.0-pre.1.md](releases/v0.1.0-pre.1.md)). The environment `crates-io` exists since
      2026-12-12, and every crate's entry on crates.io since 2026-12-16.

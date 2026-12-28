@@ -29,6 +29,7 @@ set -euo pipefail
 crates="
 crates/sb-primitives shbtc-primitives
 crates/sb-core shbtc-core
+crates/sb-shrincs shbtc-shrincs
 crates/sb-common shbtc-common
 crates/sb-circuit shbtc-circuit
 crates/sb-indexer shbtc-indexer
