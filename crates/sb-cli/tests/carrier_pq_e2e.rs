@@ -389,6 +389,17 @@ fn carrier_under_the_drafted_rules_end_to_end() {
         &["publish", &label, "--name", "alice", "--reveal"],
         "nothing at the commit address",
     );
+    // a publish of the entry without `--reveal` would derive a second key
+    // over the record of the first: refused, in every mode
+    cli.fails(
+        &["publish", &label, "--name", "alice"],
+        "already records a reveal key and no reveal",
+    );
+    cli.fails(
+        &["publish", &label, "--name", "alice", "--no-broadcast"],
+        "already records a reveal key and no reveal",
+    );
+    assert_eq!(std::fs::read_to_string(&entry_path).unwrap(), entry);
     cli.ok(&[
         "fund-send",
         "--name",
@@ -400,6 +411,13 @@ fn carrier_under_the_drafted_rules_end_to_end() {
         "--fee-rate",
         "1",
     ]);
+    // the funding is in the mempool only: the key's one message is not
+    // recorded for a coin that a replacement or a reorganisation could move
+    cli.fails(
+        &["publish", &label, "--name", "alice", "--reveal"],
+        "not in a block yet",
+    );
+    assert_eq!(std::fs::read_to_string(&entry_path).unwrap(), entry);
     shared.mine(13);
     // an entry whose recorded fields were changed is refused before signing
     let tampered = entry.replace("\"fee_rate\": 2", "\"fee_rate\": 3");
@@ -407,7 +425,7 @@ fn carrier_under_the_drafted_rules_end_to_end() {
     std::fs::write(&entry_path, &tampered).unwrap();
     cli.fails(
         &["publish", &label, "--name", "alice", "--reveal"],
-        "never re-signed",
+        "not the ones its key was derived for",
     );
     std::fs::write(&entry_path, &entry).unwrap();
     // the command line's fee rate does not move the reveal: the recorded one signs
@@ -431,11 +449,36 @@ fn carrier_under_the_drafted_rules_end_to_end() {
     }
     let after = std::fs::read_to_string(&entry_path).unwrap();
     assert!(
-        after.contains("\"revealed\"") && after.contains("\"message\""),
+        after.contains("\"revealed\"")
+            && after.contains("\"message\"")
+            && after.contains("\"funding\"")
+            && after.contains("\"reveal_hex\""),
         "{after}"
     );
-    // the key signs nothing else: a second reveal of the entry is refused
-    // (a second coin at the address would be a second message)
+    let reveal_txid = revealed
+        .lines()
+        .find(|l| l.starts_with("reveal "))
+        .unwrap()
+        .split_whitespace()
+        .nth(1)
+        .unwrap()
+        .to_string();
+    // the mempool dropped the reveal: the kept bytes are sent again, the
+    // key signs nothing a second time
+    shared.mempool.lock().unwrap().clear();
+    let again = cli.ok(&["publish", &label, "--name", "alice", "--reveal"]);
+    assert!(
+        again.contains("sent again") && again.contains(&reveal_txid),
+        "{again}"
+    );
+    {
+        let pool = shared.mempool.lock().unwrap();
+        assert_eq!(pool.len(), 1);
+        assert_eq!(pool[0].compute_txid().to_string(), reveal_txid);
+    }
+    // the key signs nothing else: a second, larger coin at the address is
+    // not this key's to spend; once the reveal is in a block there is
+    // nothing to send
     cli.ok(&[
         "fund-send",
         "--name",
@@ -443,15 +486,20 @@ fn carrier_under_the_drafted_rules_end_to_end() {
         "--to",
         &commit_addr,
         "--amount",
-        &value.to_string(),
+        &(value + 1000).to_string(),
         "--fee-rate",
         "1",
     ]);
     shared.mine(14);
-    cli.fails(
-        &["publish", &label, "--name", "alice", "--reveal"],
-        "has been broadcast",
+    let done = cli.ok(&["publish", &label, "--name", "alice", "--reveal"]);
+    assert!(
+        done.contains("nothing to send") && done.contains(&reveal_txid),
+        "{done}"
     );
+    {
+        let pool = shared.mempool.lock().unwrap();
+        assert!(pool.is_empty(), "{}", pool.len());
+    }
     cli.ok(&["sync"]);
     assert_eq!(balance(&cli.ok(&["scan", "--name", "bob"])), 2500);
     let wit_same_data = Cli {

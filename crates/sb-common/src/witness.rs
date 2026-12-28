@@ -331,7 +331,8 @@ impl CommitmentPq {
     }
 
     /// Sign `tx` (from [`Self::reveal_message`]) with the key's first leaf.
-    /// Fail-closed: the key must be the leaf's, and `msg` must equal
+    /// Fail-closed: the key must be the leaf's, and the message of `tx`
+    /// over a commit output of `value` sat must equal
     /// `recorded`, the message the caller wrote down before calling, or
     /// nothing is signed. The one-time leaf therefore never signs a
     /// message that is not on record (auditor's read, 26 December 2026).
@@ -339,20 +340,35 @@ impl CommitmentPq {
         &self,
         key: &sb_shrincs::Key,
         tx: &mut Transaction,
-        msg: &[u8; 32],
+        value: u64,
         recorded: &[u8; 32],
     ) -> Result<()> {
         if *key.public() != self.key() {
             bail!("the key is not the one the commit's leaf names");
         }
-        if msg != recorded {
+        // the message is computed here from the transaction about to be
+        // signed, not taken from the caller: what the caller wrote down
+        // and what the leaf signs are compared, not a value with itself
+        let msg = self.message_of(tx, value);
+        if msg != *recorded {
             bail!(
                 "the reveal's message is not the recorded one; the key signs only what is on record (one key, one message)"
             );
         }
-        let sig = key.sign_stateful(msg, 0)?;
+        let sig = key.sign_stateful(&msg, 0)?;
         tx.input[0].witness = self.witness(&sig);
         Ok(())
+    }
+
+    /// The message a reveal of this commit signs: the script-path sighash
+    /// of `tx`'s one input over the commit output of `value` sat, as
+    /// [`Self::reveal_message`] computes it.
+    pub fn message_of(&self, tx: &Transaction, value: u64) -> [u8; 32] {
+        let prevout = TxOut {
+            value: Amount::from_sat(value),
+            script_pubkey: self.script_pubkey(),
+        };
+        sb_shrincs::sighash::script_path(tx, 0, &[prevout], &self.root)
     }
 
     /// What the commit output must hold for a reveal with these outputs at
@@ -456,6 +472,16 @@ pub struct CarrierPqRecord {
     /// The reveal broadcast, once it has been: the key signs nothing after.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revealed: Option<String>,
+    /// The commit output the key's one message spends (`txid:vout`),
+    /// written with the message: a reveal rebuilt later spends this coin
+    /// and no other at the address.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub funding: Option<String>,
+    /// Hex of the signed reveal, kept from before its broadcast: a reveal
+    /// the mempool dropped is sent again from these bytes, never signed
+    /// again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reveal_hex: Option<String>,
 }
 
 impl CarrierPqRecord {
@@ -467,7 +493,41 @@ impl CarrierPqRecord {
             fee_rate: f.fee_rate,
             message: None,
             revealed: None,
+            funding: None,
+            reveal_hex: None,
         }
+    }
+
+    /// The recorded message, once there is one.
+    pub fn recorded_message(&self) -> Result<Option<[u8; 32]>> {
+        self.message
+            .as_deref()
+            .map(|m| -> Result<[u8; 32]> {
+                let v = hex::decode(m)?;
+                <[u8; 32]>::try_from(v.as_slice()).map_err(|_| anyhow::anyhow!("message length"))
+            })
+            .transpose()
+    }
+
+    /// The recorded funding outpoint, once there is one.
+    pub fn funding_outpoint(&self) -> Result<Option<OutPoint>> {
+        self.funding
+            .as_deref()
+            .map(|f| {
+                f.parse::<OutPoint>()
+                    .map_err(|e| anyhow::anyhow!("funding: {e}"))
+            })
+            .transpose()
+    }
+
+    /// The kept reveal, once there is one.
+    pub fn kept_reveal(&self) -> Result<Option<Transaction>> {
+        self.reveal_hex
+            .as_deref()
+            .map(|h| -> Result<Transaction> {
+                Ok(bitcoin::consensus::deserialize(&hex::decode(h)?)?)
+            })
+            .transpose()
     }
 
     pub fn commit_id(&self) -> Result<[u8; 32]> {
@@ -586,7 +646,12 @@ pub fn build_pair_pq(
         fee_rate,
     )?;
     record.message = Some(hex::encode(msg));
-    c.sign(&key, &mut reveal, &msg, &msg)?;
+    record.funding = Some(reveal.input[0].previous_output.to_string());
+    let recorded = record
+        .recorded_message()?
+        .expect("the message was just recorded");
+    c.sign(&key, &mut reveal, value, &recorded)?;
+    record.reveal_hex = Some(hex::encode(bitcoin::consensus::serialize(&reveal)));
     Ok(PublishedPq {
         commit,
         reveal,
@@ -980,7 +1045,8 @@ mod tests {
                 2,
             )
             .unwrap();
-        let e = c.sign(&stranger, &mut tx, &m, &m).unwrap_err();
+        let value = commit_out.value.to_sat();
+        let e = c.sign(&stranger, &mut tx, value, &m).unwrap_err();
         assert!(
             e.to_string()
                 .contains("not the one the commit's leaf names")
@@ -988,10 +1054,18 @@ mod tests {
         // and the leaf's own key signs only the message on record: another
         // message is refused before any signature exists
         let own = fw.carrier_pq_key(&salt).unwrap();
-        let e = c.sign(&own, &mut tx, &m, &[0u8; 32]).unwrap_err();
+        let e = c.sign(&own, &mut tx, value, &[0u8; 32]).unwrap_err();
         assert!(e.to_string().contains("only what is on record"));
         assert!(tx.input[0].witness.nth(0).unwrap().iter().all(|b| *b == 0));
-        c.sign(&own, &mut tx, &m, &m).unwrap();
+        // the message is the transaction's, not the caller's: a record of
+        // this message over another transaction (the same outputs, another
+        // coin) is refused too
+        let mut other = tx.clone();
+        other.input[0].previous_output.vout = 1;
+        let e = c.sign(&own, &mut other, value, &m).unwrap_err();
+        assert!(e.to_string().contains("only what is on record"));
+        assert_eq!(c.message_of(&tx, value), m);
+        c.sign(&own, &mut tx, value, &m).unwrap();
         assert!(sb_shrincs::verify(
             &pk,
             &m,
