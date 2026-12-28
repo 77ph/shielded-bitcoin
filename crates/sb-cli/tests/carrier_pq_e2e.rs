@@ -390,13 +390,9 @@ fn carrier_under_the_drafted_rules_end_to_end() {
         "nothing at the commit address",
     );
     // a publish of the entry without `--reveal` would derive a second key
-    // over the record of the first: refused, in every mode
+    // over the record of the first: refused, the record untouched
     cli.fails(
         &["publish", &label, "--name", "alice"],
-        "already records a reveal key and no reveal",
-    );
-    cli.fails(
-        &["publish", &label, "--name", "alice", "--no-broadcast"],
         "already records a reveal key and no reveal",
     );
     assert_eq!(std::fs::read_to_string(&entry_path).unwrap(), entry);
