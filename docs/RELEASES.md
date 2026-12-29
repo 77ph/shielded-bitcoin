@@ -95,6 +95,9 @@ alone, it is the check (it packages and builds every crate and uploads nothing).
      the command above with `--publish` and `--exclude <crate>` for every other crate
      (`scripts/publish-crates.sh --list` names them all), then its team owner and its "Trusted
      Publishing" entry. The workflow publishes the rest, started with `-f exclude=<the new crate>`.
+     CI's `static` job keeps the list whole: a published crate with a path dependency (dev-dependencies
+     included) that `scripts/publish-crates.sh` does not publish fails it
+     (`scripts/publish_list_check.py`), so a new crate joins the list in the pull request that brings it in.
    - Published as `0.1.0-pre.1` on 2026-12-13 (UTC), by hand from its tag
      ([docs/releases/v0.1.0-pre.1.md](releases/v0.1.0-pre.1.md)). The environment `crates-io` exists since
      2026-12-12, and every crate's entry on crates.io since 2026-12-16.
