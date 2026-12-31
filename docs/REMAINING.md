@@ -1,4 +1,4 @@
-# What remains of §22, and why not now (draft v0.6)
+# What remains of §22, and why not now (draft v0.7)
 
 Status: a closing document for the paper's §22, the companion of the
 roadmap. Every item of §22 now ends in one of two ways: as an
@@ -133,6 +133,14 @@ for the chosen system is published, (b) the system is proven
 simulation-extractable, so that the caveat of §14.3 actually closes,
 and (c) a carrier limit exists under which 16–32 bytes decide
 standardness. None of the three holds on 29 October 2026.
+
+A fourth condition since 30 December 2026: both systems are
+pairing-based, and the US follow-up statement of that day puts
+"Elliptic Curve Pairing-based cryptography" among the three classes
+that "are the most vulnerable and should be mitigated immediately"
+(`POST-QUANTUM.md` §5.1c, v2.63). No attack is stated, and nothing
+here can check one; but a lever worth at most 32 bytes is not pulled
+by moving onto the class an official text asks to leave first.
 
 ## 2. Certified-recipient lineage (§22.4, Appendix D)
 
@@ -614,6 +622,9 @@ Measurements: `experiments/twochain` (both 2-chains, `--prove`) and
 
 ## 6. Changelog
 
+* **v0.7** (31 December 2026) — §1: a fourth condition for Polymath
+  and Pari, both pairing-based, from the US follow-up statement of
+  30 December. No figure changes.
 * **v0.6** (24 December 2026) — corrections to v0.5's §3.3a and §5.
   2026/1583 was called independent of 2026/1594; its abstract says its
   attack uses the same commutator technique. The heading of §3.3a
