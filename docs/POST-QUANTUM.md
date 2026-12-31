@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.62)
+# The post-quantum thread: a study before any code (draft v2.63)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -2623,7 +2623,7 @@ until an output type exists on Bitcoin's own signet.
 github.com/anthropics/formal-math; `bitcoin/bips`; press reports of the
 NSA advisory (The Register, CBS News, Al Jazeera, 2–3 December)]
 
-### 5.1c Bitcoin's design of 7 December, and the claim it answers (v1.5) [cited]
+### 5.1c Bitcoin's design of 7 December, and the claim it answers (v2.63) [cited]
 
 Read at the sources on 9 December 2026: the Delving Bitcoin topics
 3338 (the design and its first 100 posts), 3288 (leaf versions) and 3454
@@ -2788,6 +2788,74 @@ not in the suite.
    the reveal's inert branch fit the new leaf, and what does a
    SHRINCS signature cost a payout.
 
+**The follow-up statement of 30 December, and NIST's dates (v2.63)
+[cited].** On 30 December 2026 five agencies (ODNI, ONCD, NSA, CISA,
+NIST) published a follow-up to the statement of 2 December, and NIST's
+"Cryptographic Algorithm Transitions" page was updated the same day;
+its statuses and dates "supersede the transition guidelines in SP
+800-131A and NIST IR 8547". Both were read from the pages themselves
+this time (saved copies of 31 December), not from press quotes.
+
+* *The algorithms, named.* The statement lists four classes to move
+  "on an accelerated timeline": DSA; the deprecated Diffie-Hellman
+  groups; "Elliptic Curve Pairing-based cryptography"; and
+  "Cryptography based on Prime Field Elliptic Curves other than P-384
+  or P-521 (such as EC DH P-256, EC DSA P-256, or Ed25519)". Of these,
+  DSA, the DH groups and pairings "are the most vulnerable and should
+  be mitigated immediately"; elliptic curves "should be quickly
+  transitioned". The reason is given as before, "mathematical
+  discoveries by US frontier SI labs", and the assessment "has not
+  changed". No algorithm of attack, no bound, no curve-specific
+  finding is stated. The inventory list of the advisory, which v1.5
+  above could only read as the suites' own boundary, is now the
+  statement's own list of what to leave.
+* *The dates.* NIST's page puts the rule by security level, not by
+  curve: ECDSA, EdDSA, ECDH and ECMQV on curves of 112–128-bit
+  security (P-224, P-256, Ed25519, the K- and B-curves to 283 bits) are
+  *deprecated now* and *disallowed after 31 December 2027*, with one
+  exception, "legacy use: verifying signatures and recomputing keys
+  for information that is already protected". P-384, P-521 and Ed448
+  are acceptable through 2028, deprecated from 2029, and with RSA
+  "planned to be generally disallowed" after 2032. SHA-256, SHA-384,
+  SHA-512 and SHA-3 are acceptable for all uses with no end date;
+  SLH-DSA, LMS, HSS, XMSS and XMSS^MT are acceptable with no end
+  date; ML-DSA is acceptable with no end date, and the page still
+  recommends ML-DSA-65 as the default, a month after the lattice
+  finding of §5.1b. The page's reading of that finding is the
+  statement's: the advances "affect traditional public-key
+  algorithms", and the lattice standards are not moved.
+* *Where this stack stands on the list.* secp256k1 is not a NIST curve
+  and has no row; it is a 128-bit prime-field curve, the class the
+  statement names by exclusion, and it has the same security level as
+  the rows deprecated now. Pallas and Vesta (variant A's proofs and
+  the replay proof) and Jubjub (the paper's family) are in the same
+  class by level. BLS12-381's pairings (the paper's family's Groth16;
+  Polymath and Pari in `REMAINING.md` §1) are in the class marked
+  "mitigate immediately". Halo 2 uses no pairing. On the hash side
+  nothing of B is touched: SHA-256 and the stateful hash-based
+  signatures, SHRINCS's nearest standardised relatives, carry no date.
+  BIP 340's Schnorr signature and ECDSA on secp256k1 are, by level,
+  where P-256 is: deprecated now, and under this rule not to be used
+  for new protection from 2028, verification of what exists allowed.
+* *What it changes here.* Nothing in code, and nothing in §1's list of
+  surfaces: the surfaces were already those of 255-bit curves and
+  pairings (item 1 above). What changes is the standing of item 1's
+  reading: it is no longer an inference from an inventory list but the
+  statement's own words, and it has a government date, 31 December
+  2027, that the developers' plan of §5.1b (proposals by the end of
+  January 2027) now sits a year ahead of. For B the page is the first
+  official text that gives the hash-based line a standing with no end
+  date while dating every curve this stack uses. The legacy-use
+  exception is the one Bitcoin's nodes need and the one this layer's
+  replay proof needs too: old signatures and old proofs are verified,
+  not made. The fee-vault slot kept at BIP 340 (§5.1h) is a key that
+  signs new payouts; by this rule it is the kind of use the page dates
+  first, which is an argument recorded, not a decision taken (the slot
+  stays by the owner's ruling of 26 December). On the lattice side the
+  page's keeping ML-DSA-65 as the default says the finding of §5.1b
+  did not move NIST's parameters, which is what the finding's authors
+  said of it.
+
 [cited: delvingbitcoin.org topics 3338, 3288 and 3454; NSA,
 "Immediate Actions to Push Toward Post-Quantum", PP-26-4956, December
 2026; nsa.gov press releases of 2 December 2026 ("NSA Advises
@@ -2797,7 +2865,11 @@ Advances in Cryptographic and Cybersecurity Capabilities");
 github.com/SHRINCS/shrincs-bip, `SHRINCS.md` at commit f6ec72b;
 `bitcoin/bips`, bip-0360.mediawiki; anthropic.com, "Joint statement
 from Anthropic and OpenAI on recent advances in cryptography",
-5 December 2026]
+5 December 2026; nsa.gov, "USG Follow-Up Joint Statement on
+Post-Quantum Cryptography", 30 December 2026 (ODNI, ONCD, NSA, CISA,
+NIST); csrc.nist.gov/projects/crypto-transitions/timelines,
+"Cryptographic Algorithm Transitions", last updated 30 December 2026,
+as saved on 31 December 2026]
 
 ### 5.1d The carrier and the boundary under the drafts of 9–11 December (v1.7)
 
@@ -4700,6 +4772,13 @@ Machine's copy, arXiv directly):
 
 ## 8. Changelog
 
+* **v2.63** (31 December 2026) — §5.1c: the follow-up statement of
+  30 December (five agencies) and NIST's transition page of the same
+  day, read from the pages: four classes named, 128-bit curves
+  deprecated now and disallowed after 2027 except legacy verification,
+  P-384/P-521 dated 2029–2032, SHA-2, SHA-3, SLH-DSA, LMS/XMSS and
+  ML-DSA with no end date, ML-DSA-65 still the default. Where this
+  stack's curves and the paper's pairings fall; nothing in code moves.
 * **v2.62** (28 December 2026) — row 15 of §6.1: two independent
   readings of the hash-only relation (`sb_note.rs`) and of the step and
   cycle (`sb_cycle.rs`) against §4.0k–§4.1b, nothing run, no break
