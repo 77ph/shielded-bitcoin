@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.63)
+# The post-quantum thread: a study before any code (draft v2.64)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -2810,14 +2810,22 @@ this time (saved copies of 31 December), not from press quotes.
   above could only read as the suites' own boundary, is now the
   statement's own list of what to leave.
 * *The dates.* NIST's page puts the rule by security level, not by
-  curve: ECDSA, EdDSA, ECDH and ECMQV on curves of 112–128-bit
-  security (P-224, P-256, Ed25519, the K- and B-curves to 283 bits) are
-  *deprecated now* and *disallowed after 31 December 2027*, with one
-  exception, "legacy use: verifying signatures and recomputing keys
-  for information that is already protected". P-384, P-521 and Ed448
+  curve, in its own words: "elliptic-curve cryptography on curves
+  smaller than 384 bits, including P-256 and Ed25519, is deprecated",
+  and in the signing row of P-224 and P-256, "other curves that meet
+  FIPS 140 IG Annex C.A (Use of non-Approved Elliptic Curves). Such a
+  curve takes the status for its security strength." ECDSA, EdDSA,
+  ECDH and ECMQV on curves of 112–128-bit security (P-224, P-256,
+  Ed25519, the K- and B-curves to 283 bits) are *deprecated now* and
+  *disallowed after 31 December 2027*, with one exception, "legacy
+  use: verifying signatures and recomputing keys for information that
+  is already protected". P-384, P-521 and Ed448
   are acceptable through 2028, deprecated from 2029, and with RSA
   "planned to be generally disallowed" after 2032. SHA-256, SHA-384,
-  SHA-512 and SHA-3 are acceptable for all uses with no end date;
+  SHA-512 and SHA3-256, SHA3-384 and SHA3-512 are acceptable for all
+  uses with no end date; the 112-bit ones, SHA-224, SHA-512/224 and
+  SHA3-224, are deprecated through 2030 and disallowed from 2031 for
+  signing and other protection, and nothing here uses them;
   SLH-DSA, LMS, HSS, XMSS and XMSS^MT are acceptable with no end
   date; ML-DSA is acceptable with no end date, and the page still
   recommends ML-DSA-65 as the default, a month after the lattice
@@ -2834,24 +2842,33 @@ this time (saved copies of 31 December), not from press quotes.
   "mitigate immediately". Halo 2 uses no pairing. On the hash side
   nothing of B is touched: SHA-256 and the stateful hash-based
   signatures, SHRINCS's nearest standardised relatives, carry no date.
-  BIP 340's Schnorr signature and ECDSA on secp256k1 are, by level,
-  where P-256 is: deprecated now, and under this rule not to be used
-  for new protection from 2028, verification of what exists allowed.
+  BIP 340's Schnorr signature and ECDSA on secp256k1 are, by the
+  page's Annex C.A clause, where P-256 is: deprecated now, and under
+  this rule not to be used alone for new protection from 2028,
+  verification of what exists allowed. Alone, because every curve row
+  carries the same condition on signing: "After signature generation is
+  disallowed, the algorithm can still be one component of a dual
+  signature, as long as at least one other component algorithm is
+  approved for signature generation." A BIP 340 key that signs beside
+  an approved scheme stays usable after 2027; that is the page's own
+  form of the hybrid §5.1b's assessment recommends.
 * *What it changes here.* Nothing in code, and nothing in §1's list of
   surfaces: the surfaces were already those of 255-bit curves and
   pairings (item 1 above). What changes is the standing of item 1's
   reading: it is no longer an inference from an inventory list but the
   statement's own words, and it has a government date, 31 December
   2027, that the developers' plan of §5.1b (proposals by the end of
-  January 2027) now sits a year ahead of. For B the page is the first
-  official text that gives the hash-based line a standing with no end
+  January 2027) now sits eleven months ahead of. For B the page is the
+  first official text that gives the hash-based line a standing with no end
   date while dating every curve this stack uses. The legacy-use
   exception is the one Bitcoin's nodes need and the one this layer's
   replay proof needs too: old signatures and old proofs are verified,
   not made. The fee-vault slot kept at BIP 340 (§5.1h) is a key that
-  signs new payouts; by this rule it is the kind of use the page dates
-  first, which is an argument recorded, not a decision taken (the slot
-  stays by the owner's ruling of 26 December). On the lattice side the
+  signs new payouts; by this rule BIP 340 alone in it is the kind of
+  use the page dates first, and BIP 340 beside a second, approved
+  scheme is the kind the page keeps. That is an argument recorded, not
+  a decision taken (the slot stays BIP 340 by the owner's decision of
+  25 December 2026, row 10 of §6.1). On the lattice side the
   page's keeping ML-DSA-65 as the default says the finding of §5.1b
   did not move NIST's parameters, which is what the finding's authors
   said of it.
@@ -4772,13 +4789,23 @@ Machine's copy, arXiv directly):
 
 ## 8. Changelog
 
+* **v2.64** (1 January 2027) — §5.1c, corrections to v2.63 after its
+  review: the date of the owner's decision on the fee-vault slot is
+  25 December (row 10 of §6.1), not 26; the page's dual-signature
+  condition on every curve row is quoted, so BIP 340 is dated alone,
+  not beside an approved scheme, and the fee-vault paragraph says so;
+  the hashes with no end date are SHA-256 and up and SHA3-256 and up,
+  the 224-bit ones are dated 2031; the rule by security level is
+  quoted from the page (its summary and the Annex C.A clause), not
+  inferred; "a year ahead" is eleven months. No conclusion moves.
 * **v2.63** (31 December 2026) — §5.1c: the follow-up statement of
   30 December (five agencies) and NIST's transition page of the same
   day, read from the pages: four classes named, 128-bit curves
   deprecated now and disallowed after 2027 except legacy verification,
-  P-384/P-521 dated 2029–2032, SHA-2, SHA-3, SLH-DSA, LMS/XMSS and
-  ML-DSA with no end date, ML-DSA-65 still the default. Where this
-  stack's curves and the paper's pairings fall; nothing in code moves.
+  P-384/P-521 dated 2029–2032, SHA-256 and up, SHA3-256 and up,
+  SLH-DSA, LMS/XMSS and ML-DSA with no end date, ML-DSA-65 still the
+  default. Where this stack's curves and the paper's pairings fall;
+  nothing in code moves.
 * **v2.62** (28 December 2026) — row 15 of §6.1: two independent
   readings of the hash-only relation (`sb_note.rs`) and of the step and
   cycle (`sb_cycle.rs`) against §4.0k–§4.1b, nothing run, no break
