@@ -1999,12 +1999,16 @@ fn seen_leaf_bound(
     let mut bound = 0u64;
     for tx in publisher.spenders_seen(address, outpoints)? {
         for input in &tx.input {
-            let Some((sig, script)) = sb_shrincs::script::leaf_of_witness(&input.witness) else {
-                continue;
-            };
-            if script != leaf {
+            // the leaf as the consensus reads it, annex-aware (the script
+            // before the control block, or before the control block and
+            // an annex); a spend of the leaf behind an annex is a spend
+            // of the leaf, and its signature is the first witness item
+            if sb_indexer::carrier::tapscript_of(&input.witness).as_ref() != Some(&leaf) {
                 continue;
             }
+            let Some(sig) = input.witness.nth(0).map(|s| s.to_vec()) else {
+                continue;
+            };
             let Some(depth) = sb_shrincs::leaf_depth(&sig) else {
                 continue;
             };
