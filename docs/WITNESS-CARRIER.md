@@ -195,6 +195,10 @@ deployment assumption, not a consensus guarantee.
   the `bitcoin0` context and the hash-type byte; a key derived per set
   of rules, so that the same pair's fields under the two rules give
   two keys. Why §9's leaf is not a valid spend under those drafts.
+  §9, publication: the chain's own reading of the one-time leaf before
+  the externally funded reveal's first signature (a restored or second
+  copy of the record no longer arms a second signature; the auditor's
+  finding of 1 January 2027, on the branch's path before this version).
 * **v0.4** (26 December 2026) — §9: the carrier under the drafted
   post-quantum rules, `"carrier": "witness-shrincs"`: the same inert
   branch behind a 48-byte SHRINCS key and `OP_CHECKSHRINCS` in a
@@ -361,7 +365,16 @@ zero key, whose txid enters the salt; then with the derived key, which
 changes only the 32-byte root) and checks the second build against the
 first; external funding records the key's salt with a random commit
 identifier and the reveal's change and fee rate when the template is
-written, and `--reveal` signs from the record; a relayer under this
+written, and `--reveal` signs from the record, after asking the chain
+as well: before the first signature, every spend from the commit
+address the node knows (its mempool and blocks, by backend) and the
+chain source's blocks through the deployment's window are read for
+the entry's leaf, and a leaf seen spending refuses the signature
+whatever the record says (a record restored from a copy made before
+the reveal, or a second copy of the wallet, holds no message, and the
+record alone would have let the one-time leaf sign a second coin at
+the public address: the auditor's finding of 1 January 2027, closed
+in v0.5), the tip read before and after by height and hash; a relayer under this
 carrier publishes pairs the same way and, keeping no outbox, keeps the
 signed reveal's bytes in its ledger (`<wallet>.relay.json`, `kept`)
 from before the broadcast and sends them again while the commit output
@@ -451,7 +464,12 @@ the leaf, and the revealed bytes are the committed bytes.
 
 **The rule (for §4).** Step 1 asks for this section's shape (a
 49-byte push beginning `0x40`, `OP_CHECKSIG`, `OP_FALSE OP_IF`, the
-chunks, `OP_ENDIF`, nothing after). Steps 2–4 are unchanged. The
+chunks, `OP_ENDIF`, nothing after). Steps 2–4 are unchanged. The rule
+reads the revealed script and not the control block's leaf version:
+the envelope is transport, its authenticity is the proof, the
+nullifiers and the anchor inside it, and the rule binds no key; so a
+deployment under one set of rules sees none of the other's reveals
+because the heads differ, not because a leaf version is checked. The
 three witness rules are pairwise disjoint by their heads
 (`crates/sb-common/src/carrier.rs`, `CarrierMode::WitnessWayscript`,
 `Head::Wayscript`); the fuzz target and the property test check that

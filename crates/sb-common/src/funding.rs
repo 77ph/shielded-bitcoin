@@ -589,8 +589,10 @@ impl Publisher for EsploraPublisher {
 
     /// `/tx/:txid/outspend/:vout` for every outpoint (exact, one answer
     /// each, confirmed or not), plus `/address/:addr/txs/mempool` (which
-    /// Esplora caps, so it is the extra, not the ground); `/tx/:txid/hex`
-    /// for each spender.
+    /// Esplora caps, so it is the extra, not the ground) and the
+    /// address's confirmed history (`/address/:addr/txs/chain`, paged
+    /// through to its end: the spenders of coins the caller cannot name,
+    /// for a one-time key's address); `/tx/:txid/hex` for each.
     fn spenders_seen(&self, address: &Address, outpoints: &[OutPoint]) -> Result<Vec<Transaction>> {
         let mut txids: Vec<String> = Vec::new();
         for o in outpoints {
@@ -614,6 +616,27 @@ impl Publisher for EsploraPublisher {
             if !txids.iter().any(|x| x == txid) {
                 txids.push(txid.to_string());
             }
+        }
+        let mut last: Option<String> = None;
+        loop {
+            let url = match &last {
+                None => format!("{}/address/{}/txs/chain", self.base, address),
+                Some(l) => format!("{}/address/{}/txs/chain/{l}", self.base, address),
+            };
+            let page: Vec<serde_json::Value> =
+                crate::net::json(crate::net::get(&url).context("esplora address history")?)?;
+            let Some(tail) = page.last() else { break };
+            let tail_id = tail["txid"].as_str().context("txid")?.to_string();
+            for t in &page {
+                let txid = t["txid"].as_str().context("txid")?;
+                if !txids.iter().any(|x| x == txid) {
+                    txids.push(txid.to_string());
+                }
+            }
+            if page.len() < 25 || last.as_deref() == Some(tail_id.as_str()) {
+                break;
+            }
+            last = Some(tail_id);
         }
         let mut out = Vec::new();
         for txid in txids {

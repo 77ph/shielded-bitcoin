@@ -55,7 +55,7 @@ impl Cli {
         text
     }
 
-    fn fails(&self, args: &[&str], needle: &str) {
+    fn fails(&self, args: &[&str], needle: &str) -> String {
         let (ok, text) = self.run(args);
         assert!(
             !ok,
@@ -67,6 +67,7 @@ impl Cli {
             "`sb {}` lacks {needle:?}:\n{text}",
             args.join(" ")
         );
+        text
     }
 }
 
@@ -505,6 +506,24 @@ fn carrier_under_the_drafted_rules_end_to_end() {
         let pool = shared.mempool.lock().unwrap();
         assert!(pool.is_empty(), "{}", pool.len());
     }
+    // the record restored from a copy made before the reveal (or a second
+    // copy of this wallet): no message, no funding on record, and a
+    // second, confirmed coin at the public commit address. The record
+    // alone would let the one-time leaf sign again; the chain's reading
+    // refuses it (the auditor's finding of 1 January 2027), and the
+    // record is left as restored
+    std::fs::write(&entry_path, &entry).unwrap();
+    for i in 15..18 {
+        shared.mine(i);
+    }
+    let refused = cli.fails(
+        &["publish", &label, "--name", "alice", "--reveal"],
+        "has already signed",
+    );
+    assert!(refused.contains(&reveal_txid), "{refused}");
+    assert!(shared.mempool.lock().unwrap().is_empty());
+    assert_eq!(std::fs::read_to_string(&entry_path).unwrap(), entry);
+    std::fs::write(&entry_path, &after).unwrap();
     cli.ok(&["sync"]);
     assert_eq!(balance(&cli.ok(&["scan", "--name", "bob"])), 2500);
     let wit_same_data = Cli {

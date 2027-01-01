@@ -1793,6 +1793,45 @@ impl Ctx {
                 "another run of this entry signed its reveal meanwhile; run again to send the same bytes"
             );
         }
+        // the chain's own reading, beside the record's: a record restored
+        // from a copy taken before the reveal, or a second copy of this
+        // wallet, holds no message, and the record alone would let the
+        // one-time leaf sign a second coin at the public commit address
+        // (the auditor's finding of 1 January 2027, the vault's hazard of
+        // §5.1k on the carrier). So before the first signature the leaf
+        // is looked for in every spend from the commit address the node
+        // knows (its mempool and blocks, by backend) and in the chain
+        // source's blocks through the deployment's window, and a leaf
+        // seen spending refuses the signature whatever the record says.
+        // The chain source's tip is read before and after, by height and
+        // hash: a block arriving between the two readings could hold the
+        // spend neither saw
+        let chain = self.chain_source()?;
+        let before = chain.tip()?;
+        let unspent: Vec<bitcoin::OutPoint> = coins.iter().map(|u| u.outpoint).collect();
+        if let Some(seen) = leaf_spend_seen(
+            publisher.as_ref(),
+            chain.as_ref(),
+            &c,
+            &unspent,
+            before.height,
+            self.deployment.window_w.max(self.deployment.anchor_depth),
+        )? {
+            bail!(
+                "the reveal key's leaf has already signed: {seen} spends the commit address {} with this entry's leaf, and the record does not say so (restored from a copy made before the reveal, or another copy of this wallet signed); the one-time leaf signs nothing else, and a further coin at the address is not this key's to spend",
+                c.address
+            );
+        }
+        let after = chain.tip()?;
+        if after.height != before.height || after.hash != before.hash {
+            bail!(
+                "the chain moved while the reveal key's leaf was being looked for (tip {} at {} before, {} at {} after): run again",
+                before.hash,
+                before.height,
+                after.hash,
+                after.height
+            );
+        }
         let (mut reveal, msg) = c.reveal_message(
             coin.outpoint,
             coin.value,
@@ -2107,6 +2146,58 @@ struct ExtraOutput {
 /// random value a reveal key is derived from, and for an externally
 /// funded commit it is the only copy: a crash or a full disk must leave
 /// the old entry or the new one, never an empty file.
+/// A transaction that spends from the commitment's address with its
+/// leaf, if the publisher's node or the chain source shows one: the
+/// publisher's spenders of `address` (its mempool, and what its backend
+/// lists for the address and for the `unspent` outpoints), then the chain
+/// source's blocks from `tip` back through `back` blocks. The reveal
+/// key's leaf is one-time: a spend seen is the one signature it gives,
+/// whatever the local record says.
+fn leaf_spend_seen(
+    publisher: &dyn funding::Publisher,
+    chain: &dyn ChainSource,
+    c: &witness::CommitmentPq,
+    unspent: &[bitcoin::OutPoint],
+    tip: u32,
+    back: u32,
+) -> Result<Option<bitcoin::Txid>> {
+    let spends_with_leaf = |t: &bitcoin::Transaction| {
+        t.input.iter().any(|i| {
+            let leaf = match c.rules {
+                sb_indexer::carrier::PqRules::Branch => {
+                    sb_shrincs::script::leaf_of_witness(&i.witness).map(|(_, l)| l)
+                }
+                sb_indexer::carrier::PqRules::Wayscript => {
+                    sb_shrincs::wayscript::leaf_of_witness(&i.witness).map(|(_, l)| l)
+                }
+            };
+            leaf.as_ref() == Some(&c.script)
+        })
+    };
+    for t in publisher
+        .spenders_seen(&c.address, unspent)
+        .context("looking for an earlier reveal at the node")?
+    {
+        if spends_with_leaf(&t) {
+            return Ok(Some(t.compute_txid()));
+        }
+    }
+    let floor = tip.saturating_sub(back);
+    let mut h = tip;
+    loop {
+        if let Some(hash) = chain.block_hash(h)? {
+            let block = chain.block(&hash)?;
+            if let Some(t) = block.txdata.iter().find(|t| spends_with_leaf(t)) {
+                return Ok(Some(t.compute_txid()));
+            }
+        }
+        if h == floor {
+            return Ok(None);
+        }
+        h -= 1;
+    }
+}
+
 /// The height of the block that holds `outpoint`'s transaction, read from
 /// the chain source alone, from `tip` back through `back` blocks; `None`
 /// when that view does not show it.
