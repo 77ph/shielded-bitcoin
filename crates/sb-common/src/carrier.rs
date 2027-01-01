@@ -909,7 +909,21 @@ mod tests {
         for (key, op) in heads {
             let push = PushBytesBuf::try_from(key.clone()).unwrap();
             let script = inert_branch(Builder::new().push_slice(push).push_opcode(op), &env);
-            let reveal = tx(vec![reveal_input(&script)], vec![]);
+            let mut w = Witness::new();
+            w.push([1u8; 64]);
+            w.push(script.as_bytes());
+            w.push([0xc0u8; 33]);
+            let reveal = Transaction {
+                version: Version::TWO,
+                lock_time: LockTime::ZERO,
+                input: vec![bitcoin::TxIn {
+                    previous_output: bitcoin::OutPoint::null(),
+                    script_sig: ScriptBuf::new(),
+                    sequence: bitcoin::Sequence::MAX,
+                    witness: w,
+                }],
+                output: vec![],
+            };
             let by: Vec<CarrierMode> = [
                 CarrierMode::Witness,
                 CarrierMode::WitnessShrincs,
