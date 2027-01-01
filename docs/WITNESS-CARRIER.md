@@ -1,4 +1,4 @@
-# Witness carrier profile (draft v0.4)
+# Witness carrier profile (draft v0.5)
 
 The alternative publication carrier the paper names in §22.1 and sizes in
 §A.4: the envelope bytes travel in transaction **witness** data, at one
@@ -187,6 +187,14 @@ deployment assumption, not a consensus guarantee.
 
 ## 8. Changelog
 
+* **v0.5** (1 January 2027) — §10: the carrier under the Waystone
+  drafts of 30 December 2026, `"carrier": "witness-wayscript"`: the
+  same inert branch behind a 49-byte key (type byte `0x40` and the
+  48-byte SHRINCS key) and `OP_CHECKSIG` in a Wayscript leaf
+  (version `0xc2`) of a single-leaf P2MR commit; Wayscript's message,
+  the `bitcoin0` context and the hash-type byte; a key derived per set
+  of rules, so that the same pair's fields under the two rules give
+  two keys. Why §9's leaf is not a valid spend under those drafts.
 * **v0.4** (26 December 2026) — §9: the carrier under the drafted
   post-quantum rules, `"carrier": "witness-shrincs"`: the same inert
   branch behind a 48-byte SHRINCS key and `OP_CHECKSHRINCS` in a
@@ -384,3 +392,93 @@ commit and reveal to a regtest node of the rules, with the refusals
 (a signature over another message, the control bit cleared, another
 pair's reveal on this pair's commit).
 
+## 10. Under the Waystone drafts (`witness-wayscript`)
+
+On 30 December 2026 the authors of the design of 7 December published
+three draft BIPs (the Waystone output type, which "Replaces: 360";
+Wayscript, the leaf that runs in it; Schnorr over secp521r1) and a
+discussion topic (`docs/POST-QUANTUM.md` §5.1m). They keep BIP 360's
+output (`OP_2 <32 bytes>`, witness version 2, a control block of
+1 + 32·m bytes) and change the leaf: a Wayscript leaf has version
+`0xc2`, its public keys carry a key-type byte (`0x01` secp256k1,
+`0x02` secp521r1, `0x40` SHRINCS), and the ordinary `OP_CHECKSIG`
+family dispatches on that byte. **Every other leaf version, `0xc0`
+and `0xc1` included, is undefined under the drafts and a spend with it
+succeeds without running the script.** §9's leaf is therefore not a
+carrier on a node of the drafts: once the leaf and its path are
+known, anyone spends the commit, and the reveal's signature is not
+checked. §9 stays as the carrier of the Hashcover branch, which
+SHRINCSnet and the branch's regtest enforce (§5.1f, §5.1i); this
+section is the same carrier under the drafts. A deployment selects
+`"carrier": "witness-wayscript"` (`profile-new --carrier
+witness-wayscript`); it is a separate, non-interoperable deployment,
+accepted by a node of the drafts only, and a deployment under any of
+the other three carriers sees none of its reveals. Everything in §1–§5
+holds with these differences from §9.
+
+**The tapscript (for §2).**
+
+```
+<0x40 ‖ SHRINCS key, 49 bytes> OP_CHECKSIG OP_FALSE OP_IF <chunk 0> … <chunk k> OP_ENDIF
+```
+
+The live instruction is `OP_CHECKSIG` (`0xac`) against a 49-byte
+public key whose first byte names the SHRINCS type; a 49-byte push
+with another type byte is not this carrier's head (the rule checks the
+byte). The reveal satisfies it with one stateful signature of the
+key's first leaf followed by the hash-type byte, 548 + 1 bytes:
+the drafts require an explicit hash type (`0x01` here; `0x00` is not
+allowed) where the branch forbids one. The signature is over
+Wayscript's message, which differs from the branch's in its epoch
+(`0x01`), in a hash of the inputs' annexes after the sequences, in the
+leaf being bound through `hash_TapLeafPath(tapleaf_hash ‖ path)`
+rather than the bare tapleaf hash, and in the whole 49-byte public
+key entering the message; the SHRINCS context is `bitcoin0` in place
+of the branch's `bitcoin/tapscript`
+(`crates/sb-shrincs/src/wayscript.rs`). A signature made under one
+set of rules fails under the other even over the same bytes: the
+crate's tests check both directions, and the module's message and
+verification are checked against the SHRINCS-only spends of a
+third-party node's test vectors
+(`crates/sb-shrincs/tests/wayscript_vectors.rs`).
+
+**The commit output (for §3).** As in §9 a P2MR output whose program
+is the tapleaf hash of the single leaf, now under leaf version `0xc2`;
+the control block is the one byte `0xc2` (the leaf version whole; the
+drafts keep no parity bit, there being no internal key). The two
+consequences of §3 hold: nobody spends the output without revealing
+the leaf, and the revealed bytes are the committed bytes.
+
+**The rule (for §4).** Step 1 asks for this section's shape (a
+49-byte push beginning `0x40`, `OP_CHECKSIG`, `OP_FALSE OP_IF`, the
+chunks, `OP_ENDIF`, nothing after). Steps 2–4 are unchanged. The
+three witness rules are pairwise disjoint by their heads
+(`crates/sb-common/src/carrier.rs`, `CarrierMode::WitnessWayscript`,
+`Head::Wayscript`); the fuzz target and the property test check that
+no script is located by two of them.
+
+**The key (for §9's derivation).** The same derivation with one
+change: the info string is `sb/v1/carrier/wayscript/<salt>` in place of
+`sb/v1/carrier/shrincs/<salt>` (`PqRules::key_info`). The salt is
+computed over the same fields, so a pair's fields under the two sets of
+rules give two keys, and a key derived for one set of rules never
+meets the other's message: the one-key-one-message property of §9
+holds across the rules, not only within each. The record, the
+fail-closed signer (it signs only the recorded message, which it now
+computes under the commit's rules) and the three fee models carry over
+unchanged; the relayer keeps the signed reveal as in §9. Family A
+refuses this mode as it refuses §9's. `profile-new --carrier
+witness-wayscript` warns on any network but regtest that a witness
+version 2 output is anyone-can-spend where the drafts do not run.
+
+**Sizes.** One byte more in the head (49-byte key against 48) and one
+more in the signature (the hash-type byte) than §9; the control block
+is one byte in both. The fake node's pair for the 89-byte mint is
+§9's plus two bytes of witness, well under half a kilobyte
+(`crates/sb-cli/tests/carrier_pq_e2e.rs`,
+`carrier_under_the_waystone_drafts_end_to_end`). No node of the drafts
+has accepted the pair yet: the drafts name their reference
+implementation and vectors as to come, and a third party's node branch
+exists (§5.1m) but has not been built here. Until then the crate's
+agreement with that node's published vectors on the message and the
+signature check is what stands in for the node.
