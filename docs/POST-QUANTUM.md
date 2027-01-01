@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.64)
+# The post-quantum thread: a study before any code (draft v2.65)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -3105,6 +3105,24 @@ github.com/pqc-workgroup/CHECKSIGMUX,
 `bitcoin/bitcoin` v30.0, `src/script/interpreter.cpp`, for the push
 limit]
 
+**BIP-360 at 0.13.0 (v2.64) [cited].** Read on 1 January 2027: the
+draft moved from 0.12.1 to 0.13.0 by commit 1520e17 of 18 December
+2026 ("clarify tree hashing and script validation"), ten changed
+lines. The branch hash now writes the lexicographic sort of its two
+children explicitly, "as in BIP 341"; the output is restated as "a
+34-byte scriptPubKey `OP_2 OP_PUSHBYTES_32 <hash>`" whose rules "only
+apply when such an output is being spent"; and the size comparison
+with a P2TR script path reads "32 or 34 bytes smaller", for the
+internal key the control block no longer carries. Nothing the carrier
+relies on moved: its tree has one leaf (the program is the leaf hash
+itself, no branch to sort), and `WITNESS-CARRIER.md` §9's sizes
+already count the control block at one byte. Status: Draft. (The
+same form, `OP_2 <32 bytes>` and bech32m `bc1z`/`tb1z`/`bcrt1z`, is
+what a third party's bridge code adopted in December as an adapter
+switched off until activation; on Testnet4 a version-2 program is
+anyone-can-spend, so the only network where such a spend is checked
+is still the custom signet of §5.1i.)
+
 ### 5.1e The reveal signed with the reference code (v1.8) [measured]
 
 §5.1d's reveal rows were arithmetic. This section runs them
@@ -4719,7 +4737,8 @@ version of the study that moves a row says so in the changelog.
 * arXiv 2512.10020, *A Comparative Analysis of zk-SNARKs and
   zk-STARKs* (a toy benchmark: 384 B vs 68 564 B; cited only as one
   more measured ratio).
-* `bitcoin/bips`: bip-0360.mediawiki (Draft, v0.12.1), bip-0361.mediawiki
+* `bitcoin/bips`: bip-0360.mediawiki (Draft; v0.12.1 when first read,
+  v0.13.0 since commit 1520e17 of 18 December 2026), bip-0361.mediawiki
   (Draft), bip-0347.mediawiki; Bitcoin Core PR #35107.
 * Bitcoin Quantum: bitcoinquantum.com (page dated 20 August 2026),
   `btq-ag/btq-core` releases, The Quantum Insider (12 January and 20
@@ -4789,7 +4808,7 @@ Machine's copy, arXiv directly):
 
 ## 8. Changelog
 
-* **v2.64** (1 January 2027) — §5.1c, corrections to v2.63 after its
+* **v2.65** (2 January 2027) — §5.1c, corrections to v2.63 after its
   review: the date of the owner's decision on the fee-vault slot is
   25 December (row 10 of §6.1), not 26; the page's dual-signature
   condition on every curve row is quoted, so BIP 340 is dated alone,
@@ -4798,6 +4817,9 @@ Machine's copy, arXiv directly):
   the 224-bit ones are dated 2031; the rule by security level is
   quoted from the page (its summary and the Annex C.A clause), not
   inferred; "a year ahead" is eleven months. No conclusion moves.
+* **v2.64** (1 January 2027) — §5.1d: BIP-360 at 0.13.0 since
+  18 December (explicit child sort, restated spending rules, "32 or 34
+  bytes"); nothing the carrier relies on moved. Sources updated.
 * **v2.63** (31 December 2026) — §5.1c: the follow-up statement of
   30 December (five agencies) and NIST's transition page of the same
   day, read from the pages: four classes named, 128-bit curves
