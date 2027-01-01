@@ -25,7 +25,7 @@ use bitcoin::{OutPoint, Transaction, Txid};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use sb_indexer::carrier::{CarrierMode, MEMO_MAGIC, carrier_output, memo_output};
+use sb_indexer::carrier::{MEMO_MAGIC, carrier_output, memo_output};
 use sb_indexer::{ChainSource, Indexer, StateStore, TransferCheck};
 use sb_primitives::Fr;
 use sb_wallet::Wallet;
