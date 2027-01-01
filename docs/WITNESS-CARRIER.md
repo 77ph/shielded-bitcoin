@@ -367,14 +367,23 @@ first; external funding records the key's salt with a random commit
 identifier and the reveal's change and fee rate when the template is
 written, and `--reveal` signs from the record, after asking the chain
 as well: before the first signature, every spend from the commit
-address the node knows (its mempool and blocks, by backend) and the
-chain source's blocks through the deployment's window are read for
-the entry's leaf, and a leaf seen spending refuses the signature
-whatever the record says (a record restored from a copy made before
-the reveal, or a second copy of the wallet, holds no message, and the
-record alone would have let the one-time leaf sign a second coin at
-the public address: the auditor's finding of 1 January 2027, closed
-in v0.5), the tip read before and after by height and hash; a relayer under this
+address the node knows (its mempool and the address's whole history)
+and every block of the chain source from the tip to the deployment's
+activation are read for the entry's leaf, annex-aware as the consensus
+reads it, and a leaf seen spending refuses the signature whatever the
+record says (a record restored from a copy made before the reveal, or
+a second copy of the wallet, holds no message, and the record alone
+would have let the one-time leaf sign a second coin at the public
+address: the auditor's finding of 1 January 2027, closed in v0.5). The
+answer "never signed" is a negative proven from what was read, so a
+view that cannot be complete refuses instead of signing: a backend
+that cannot list an address's history (Core's `scantxoutset` RPC
+without a wallet; Esplora and Electrum can), a light chain source
+that serves blocks in part, a block the source lacks, or an Esplora
+mempool page at its cap. The tip is read before and after by height
+and hash. What a read cannot show is a second copy of the wallet whose
+reveal sits in another node's mempool only; the rule that one copy
+publishes an entry stands, as for the vault's key (§5.1k); a relayer under this
 carrier publishes pairs the same way and, keeping no outbox, keeps the
 signed reveal's bytes in its ledger (`<wallet>.relay.json`, `kept`)
 from before the broadcast and sends them again while the commit output

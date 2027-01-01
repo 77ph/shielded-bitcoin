@@ -1815,7 +1815,7 @@ impl Ctx {
             &c,
             &unspent,
             before.height,
-            self.deployment.window_w.max(self.deployment.anchor_depth),
+            self.deployment.activation_height,
         )? {
             bail!(
                 "the reveal key's leaf has already signed: {seen} spends the commit address {} with this entry's leaf, and the record does not say so (restored from a copy made before the reveal, or another copy of this wallet signed); the one-time leaf signs nothing else, and a further coin at the address is not this key's to spend",
@@ -2147,32 +2147,41 @@ struct ExtraOutput {
 /// funded commit it is the only copy: a crash or a full disk must leave
 /// the old entry or the new one, never an empty file.
 /// A transaction that spends from the commitment's address with its
-/// leaf, if the publisher's node or the chain source shows one: the
-/// publisher's spenders of `address` (its mempool, and what its backend
-/// lists for the address and for the `unspent` outpoints), then the chain
-/// source's blocks from `tip` back through `back` blocks. The reveal
-/// key's leaf is one-time: a spend seen is the one signature it gives,
-/// whatever the local record says.
+/// leaf, if the publisher's node or the chain source shows one; `None`
+/// only when both views are complete and show none. The reveal key's
+/// leaf is one-time, and "it never signed" is a negative proven from
+/// what is read, so a view that cannot be complete is an error, not an
+/// empty answer: a publisher whose backend cannot list the address's
+/// whole history (`Publisher::address_history_complete`), a chain source
+/// that serves blocks in part, or a block between the tip and the
+/// deployment's activation that the source does not have. The leaf is
+/// read as the consensus reads it, annex-aware
+/// (`carrier::tapscript_of`: the script before the control block, or
+/// before the control block and an annex), under either set of rules;
+/// a spend with the leaf behind an annex is a spend of the leaf.
 fn leaf_spend_seen(
     publisher: &dyn funding::Publisher,
     chain: &dyn ChainSource,
     c: &witness::CommitmentPq,
     unspent: &[bitcoin::OutPoint],
     tip: u32,
-    back: u32,
+    activation_height: u32,
 ) -> Result<Option<bitcoin::Txid>> {
+    if !publisher.address_history_complete() {
+        bail!(
+            "the chain backend cannot list the history of the commit address {}, so it cannot show that this entry's one-time leaf has not signed already; an externally funded reveal is signed only over a complete view: give this deployment an Esplora or Electrum chain for the reveal",
+            c.address
+        );
+    }
+    if chain.partial_blocks() {
+        bail!(
+            "the chain source serves blocks in part (a light source), so it cannot show that this entry's one-time leaf has not signed already; an externally funded reveal is signed only over full blocks"
+        );
+    }
     let spends_with_leaf = |t: &bitcoin::Transaction| {
-        t.input.iter().any(|i| {
-            let leaf = match c.rules {
-                sb_indexer::carrier::PqRules::Branch => {
-                    sb_shrincs::script::leaf_of_witness(&i.witness).map(|(_, l)| l)
-                }
-                sb_indexer::carrier::PqRules::Wayscript => {
-                    sb_shrincs::wayscript::leaf_of_witness(&i.witness).map(|(_, l)| l)
-                }
-            };
-            leaf.as_ref() == Some(&c.script)
-        })
+        t.input
+            .iter()
+            .any(|i| sb_indexer::carrier::tapscript_of(&i.witness).as_ref() == Some(&c.script))
     };
     for t in publisher
         .spenders_seen(&c.address, unspent)
@@ -2182,16 +2191,22 @@ fn leaf_spend_seen(
             return Ok(Some(t.compute_txid()));
         }
     }
-    let floor = tip.saturating_sub(back);
+    // every block from the tip to the deployment's activation: no pair of
+    // this deployment is older, and a block the source does not have is
+    // a gap in the proof, not a block without the spend
+    let floor = activation_height.min(tip);
     let mut h = tip;
     loop {
-        if let Some(hash) = chain.block_hash(h)? {
-            let block = chain.block(&hash)?;
-            if let Some(t) = block.txdata.iter().find(|t| spends_with_leaf(t)) {
-                return Ok(Some(t.compute_txid()));
-            }
+        let Some(hash) = chain.block_hash(h)? else {
+            bail!(
+                "the chain source has no block at height {h} (tip {tip}): it cannot show that this entry's one-time leaf has not signed already; run again when it has the chain from the deployment's activation ({activation_height}) to the tip"
+            );
+        };
+        let block = chain.block(&hash)?;
+        if let Some(t) = block.txdata.iter().find(|t| spends_with_leaf(t)) {
+            return Ok(Some(t.compute_txid()));
         }
-        if h == floor {
+        if h <= floor {
             return Ok(None);
         }
         h -= 1;

@@ -529,11 +529,27 @@ pub trait Publisher {
     /// spent whose spender it cannot return included — is an error, never
     /// a shorter list.
     fn spenders_seen(&self, address: &Address, outpoints: &[OutPoint]) -> Result<Vec<Transaction>>;
+
+    /// Does [`Self::spenders_seen`] return every transaction that spends
+    /// from `address`, confirmed or in the node's mempool, and not only
+    /// the spenders of the outpoints named? A one-time key's guard
+    /// proves a negative ("this leaf never signed") from that list, and
+    /// a backend that cannot give the whole list cannot prove it: the
+    /// caller refuses rather than signs. Esplora (address history, paged
+    /// to its end) and Electrum (`get_history`) can; Core's
+    /// `scantxoutset` RPC without a wallet cannot list an address's
+    /// spent history.
+    fn address_history_complete(&self) -> bool {
+        false
+    }
 }
 
 fn tx_from_hex(hex: &str) -> Result<Transaction> {
     bitcoin::consensus::deserialize(&hex::decode(hex.trim()).context("tx hex")?).context("tx bytes")
 }
+
+/// Esplora's cap on `/address/:addr/txs/mempool`.
+const ESPLORA_MEMPOOL_CAP: usize = 50;
 
 /// Esplora HTTP (`/address/:addr/utxo`, `POST /tx`).
 pub struct EsploraPublisher {
@@ -611,12 +627,24 @@ impl Publisher for EsploraPublisher {
         let url = format!("{}/address/{}/txs/mempool", self.base, address);
         let list: Vec<serde_json::Value> =
             crate::net::json(crate::net::get(&url).context("esplora mempool")?)?;
+        // Esplora returns at most 50 unconfirmed transactions for an
+        // address and says nothing of the rest: a full page is not the
+        // whole mempool view, and a caller proving a negative from this
+        // list must not take it for one
+        if list.len() >= ESPLORA_MEMPOOL_CAP {
+            bail!(
+                "esplora lists {} unconfirmed transactions for {address}, its cap: the mempool view of the address is not complete",
+                list.len()
+            );
+        }
         for t in list {
             let txid = t["txid"].as_str().context("txid")?;
             if !txids.iter().any(|x| x == txid) {
                 txids.push(txid.to_string());
             }
         }
+        // the confirmed history, paged by the last txid of each page until
+        // a page comes back empty (no assumption on the page size)
         let mut last: Option<String> = None;
         loop {
             let url = match &last {
@@ -633,7 +661,7 @@ impl Publisher for EsploraPublisher {
                     txids.push(txid.to_string());
                 }
             }
-            if page.len() < 25 || last.as_deref() == Some(tail_id.as_str()) {
+            if last.as_deref() == Some(tail_id.as_str()) {
                 break;
             }
             last = Some(tail_id);
@@ -647,6 +675,10 @@ impl Publisher for EsploraPublisher {
             out.push(tx_from_hex(&hex)?);
         }
         Ok(out)
+    }
+
+    fn address_history_complete(&self) -> bool {
+        true
     }
 }
 
@@ -701,6 +733,10 @@ impl Publisher for ElectrumPublisher {
             out.push(tx_from_hex(hex.as_str().context("tx hex")?)?);
         }
         Ok(out)
+    }
+
+    fn address_history_complete(&self) -> bool {
+        true
     }
 }
 
