@@ -401,10 +401,14 @@ impl VaultLedger {
                     self.outputs[k].spent_at = Some(height);
                     taken = taken.saturating_add(self.outputs[k].value);
                     // a vault under the drafted rules: the leaf each
-                    // stateful signature used, for the signer's counter bound
+                    // stateful signature used, for the signer's counter
+                    // bound. The spent output is the key's (a P2MR of
+                    // its leaf), so the signature is the witness's first
+                    // item whatever follows it (the leaf, the control
+                    // block, an annex): a spend behind an annex counts
                     let script = &self.outputs[k].script;
                     if sb_shrincs::script::p2mr_root(Script::from_bytes(script)).is_some()
-                        && let Some((sig, _)) = sb_shrincs::script::leaf_of_witness(&i.witness)
+                        && let Some(sig) = i.witness.nth(0).map(|s| s.to_vec())
                         && let Some(depth) = sb_shrincs::leaf_depth(&sig)
                     {
                         leaf_uses.push(LeafUse {
