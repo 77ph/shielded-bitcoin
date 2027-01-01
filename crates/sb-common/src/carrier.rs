@@ -891,7 +891,7 @@ mod tests {
     /// head.
     #[test]
     fn the_three_heads_are_disjoint_at_every_boundary() {
-        use bitcoin::script::PushBytesBuf;
+        use bitcoin::Witness;
         let mut env = vec![0u8; 100];
         env[..4].copy_from_slice(&CANDIDATE_PREFIX);
         let heads: Vec<(Vec<u8>, Opcode)> = {
