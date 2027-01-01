@@ -55,10 +55,19 @@ pub enum CarrierMode {
 /// and context) or the Waystone drafts' (Wayscript leaf `0xc2`, a key-type
 /// byte, `bitcoin0`, Wayscript's message). A key is derived for one set of
 /// rules and never meets the other's message.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum PqRules {
     Branch,
     Wayscript,
+}
+
+impl Default for PqRules {
+    /// The rules every record written before the Waystone mode existed
+    /// was made under.
+    fn default() -> Self {
+        PqRules::Branch
+    }
 }
 
 impl PqRules {
@@ -873,5 +882,65 @@ mod tests {
             CarrierMode::OpReturn
         );
         assert_eq!(CarrierMode::default(), CarrierMode::OpReturn);
+    }
+
+    /// Every boundary of the three heads: a push of 32, 48 or 49 bytes
+    /// before each of the two opcodes, and a 49-byte push whose first
+    /// byte is not the SHRINCS type. No script is located by two rules,
+    /// and a head's length without its opcode (or its type byte) is no
+    /// head.
+    #[test]
+    fn the_three_heads_are_disjoint_at_every_boundary() {
+        use bitcoin::script::PushBytesBuf;
+        let mut env = vec![0u8; 100];
+        env[..4].copy_from_slice(&CANDIDATE_PREFIX);
+        let heads: Vec<(Vec<u8>, Opcode)> = {
+            let mut v = vec![];
+            for len in [31usize, 32, 33, 47, 48, 49, 50] {
+                for first in [0x00u8, 0x01, 0x02, 0x40, 0x42] {
+                    let mut k = vec![0xabu8; len];
+                    k[0] = first;
+                    v.push((k.clone(), OP_CHECKSIG));
+                    v.push((k, Opcode::from(sb_shrincs::script::OP_CHECKSHRINCS)));
+                }
+            }
+            v
+        };
+        for (key, op) in heads {
+            let push = PushBytesBuf::try_from(key.clone()).unwrap();
+            let script = inert_branch(Builder::new().push_slice(push).push_opcode(op), &env);
+            let reveal = tx(vec![reveal_input(&script)], vec![]);
+            let by: Vec<CarrierMode> = [
+                CarrierMode::Witness,
+                CarrierMode::WitnessShrincs,
+                CarrierMode::WitnessWayscript,
+            ]
+            .into_iter()
+            .filter(|m| m.extract(&reveal, &CANDIDATE_PREFIX).is_some())
+            .collect();
+            assert!(
+                by.len() <= 1,
+                "{} bytes, {op}: located by {by:?}",
+                key.len()
+            );
+            let expected = match (key.len(), op == OP_CHECKSIG, key[0]) {
+                (32, true, _) => Some(CarrierMode::Witness),
+                (48, false, _) => Some(CarrierMode::WitnessShrincs),
+                (49, true, 0x40) => Some(CarrierMode::WitnessWayscript),
+                _ => None,
+            };
+            assert_eq!(
+                by.first().copied(),
+                expected,
+                "{} bytes, {op}, first {:#x}",
+                key.len(),
+                key[0]
+            );
+            assert!(
+                CarrierMode::OpReturn
+                    .extract(&reveal, &CANDIDATE_PREFIX)
+                    .is_none()
+            );
+        }
     }
 }

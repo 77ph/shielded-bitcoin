@@ -1317,7 +1317,7 @@ impl Ctx {
                 let c =
                     witness::CommitmentPq::new(&envelope, key.public(), self.btc_network(), rules);
                 let value = c.required_value(&extra, memo.as_deref(), fee_rate);
-                entry.carrier_pq = Some(witness::CarrierPqRecord::new(&fields, &salt));
+                entry.carrier_pq = Some(witness::CarrierPqRecord::new(&fields, &salt, rules));
                 w.funding_change = st.change + 1;
                 w.save(&self.wallet_path(name))?;
                 Some((c.address.clone(), c.script_pubkey(), value))
@@ -1863,12 +1863,12 @@ impl Ctx {
             fee_rate: record.fee_rate,
             commit_id: &commit_id,
         };
-        let salt = record.check(&fields)?;
         let rules = self
             .deployment
             .carrier
             .pq_rules()
             .ok_or_else(|| anyhow!("not a witness carrier of the post-quantum rules"))?;
+        let salt = record.check(&fields, rules)?;
         let fw = self.funding(wallet)?;
         let key = fw.carrier_pq_key(&salt, rules)?;
         let c = witness::CommitmentPq::new(&envelope, key.public(), self.btc_network(), rules);

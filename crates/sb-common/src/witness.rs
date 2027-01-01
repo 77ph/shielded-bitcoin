@@ -501,6 +501,13 @@ pub fn carrier_salt(f: &CarrierKeyFields) -> [u8; 32] {
 /// not the entry's own, and the message once signed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CarrierPqRecord {
+    /// The rules the pair was built under. A record is read back only
+    /// under a deployment of the same rules ([`Self::check`]): the key it
+    /// names was derived for these rules' message and signs no other.
+    /// Absent in records written before the Waystone mode existed, which
+    /// were all the branch's.
+    #[serde(default)]
+    pub rules: PqRules,
     /// Hex of [`CarrierKeyFields::commit_id`].
     pub commit_id: String,
     /// Hex of the salt, for the check that the fields still hash to it.
@@ -533,8 +540,9 @@ pub struct CarrierPqRecord {
 }
 
 impl CarrierPqRecord {
-    pub fn new(f: &CarrierKeyFields, salt: &[u8; 32]) -> Self {
+    pub fn new(f: &CarrierKeyFields, salt: &[u8; 32], rules: PqRules) -> Self {
         CarrierPqRecord {
+            rules,
             commit_id: hex::encode(f.commit_id),
             salt: hex::encode(salt),
             change: f.change.to_string(),
@@ -603,11 +611,21 @@ impl CarrierPqRecord {
             .require_network(network)?)
     }
 
-    /// Does the salt still hash from these fields? Refuses a reveal whose
-    /// fields were changed after the key was derived (another fee rate,
-    /// another change): the key would not be the leaf's, and the rule that
-    /// one key meets one message holds by construction.
-    pub fn check(&self, f: &CarrierKeyFields) -> Result<[u8; 32]> {
+    /// Does the salt still hash from these fields, and is the record of
+    /// the deployment's rules? Refuses a reveal whose fields were changed
+    /// after the key was derived (another fee rate, another change): the
+    /// key would not be the leaf's, and the rule that one key meets one
+    /// message holds by construction. Refuses a record made under the
+    /// other rules before any key is derived: the same salt under other
+    /// rules is another key, and the commit's leaf is the record's rules'.
+    pub fn check(&self, f: &CarrierKeyFields, rules: PqRules) -> Result<[u8; 32]> {
+        if self.rules != rules {
+            bail!(
+                "the record was made under {:?} rules and this deployment runs {:?}: a reveal is signed under the rules its commit was built under, by the deployment that built it",
+                self.rules,
+                rules
+            );
+        }
         let salt = carrier_salt(f);
         if hex::encode(salt) != self.salt {
             bail!(
@@ -672,7 +690,7 @@ pub fn build_pair_pq(
         commit_id: &commit_id,
     };
     let salt = carrier_salt(&fields);
-    let mut record = CarrierPqRecord::new(&fields, &salt);
+    let mut record = CarrierPqRecord::new(&fields, &salt, rules);
     let key = fw.carrier_pq_key(&salt, rules)?;
     let c = CommitmentPq::new(envelope, key.public(), network, rules);
     let (commit, next2) = fw.build_tx(coins, state, output(c.script_pubkey()), fee_rate)?;
@@ -1065,6 +1083,18 @@ mod tests {
         );
         // the record and the fail-closed signer work as under the branch
         assert!(p.record.reveal_hex.is_some() && p.record.funding.is_some());
+        assert_eq!(p.record.rules, PqRules::Wayscript);
+        // a record written before the Waystone mode existed reads as the
+        // branch's
+        let old: CarrierPqRecord =
+            serde_json::from_str(r#"{"commit_id":"00","salt":"00","change":"x","fee_rate":1}"#)
+                .unwrap();
+        assert_eq!(old.rules, PqRules::Branch);
+        assert!(
+            serde_json::to_string(&p.record)
+                .unwrap()
+                .contains("\"rules\":\"wayscript\"")
+        );
         let c = CommitmentPq::new(&env, &pk, Network::Regtest, PqRules::Wayscript);
         assert_eq!(c.key(), pk);
         assert_eq!(c.root, root);
@@ -1188,7 +1218,19 @@ mod tests {
             fee_rate: 2,
             commit_id: &id,
         };
-        let salt = p.record.check(&f).unwrap();
+        let salt = p.record.check(&f, PqRules::Branch).unwrap();
+        // the record crossing into a deployment of the other rules is
+        // refused before a key is derived
+        assert!(
+            p.record
+                .check(&f, PqRules::Wayscript)
+                .unwrap_err()
+                .to_string()
+                .contains("made under Branch rules")
+        );
+        let mut crossed = p.record.clone();
+        crossed.rules = PqRules::Wayscript;
+        assert!(crossed.check(&f, PqRules::Branch).is_err());
         assert_eq!(hex::encode(salt), p.record.salt);
         assert_eq!(
             fw.carrier_pq_key(&salt, PqRules::Branch).unwrap().public(),
@@ -1197,7 +1239,7 @@ mod tests {
         let other_fee = CarrierKeyFields { fee_rate: 3, ..f };
         assert!(
             p.record
-                .check(&other_fee)
+                .check(&other_fee, PqRules::Branch)
                 .unwrap_err()
                 .to_string()
                 .contains("never re-signed")
@@ -1207,7 +1249,7 @@ mod tests {
             change: &other_change,
             ..f
         };
-        assert!(p.record.check(&f2).is_err());
+        assert!(p.record.check(&f2, PqRules::Branch).is_err());
         // a key that is not the leaf's is refused before anything is signed
         let c = CommitmentPq::new(&env, &pk, Network::Regtest, PqRules::Branch);
         assert_eq!(c.key(), pk);
