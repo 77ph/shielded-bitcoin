@@ -767,3 +767,159 @@ fn carrier_under_the_drafted_rules_end_to_end() {
         "{status}"
     );
 }
+
+/// The pair under the Waystone drafts (`docs/WITNESS-CARRIER.md` §10):
+/// the reveal spends the commit's P2MR output with
+/// `[549-byte signature, leaf, 0xc2]`; the leaf names a 49-byte key with
+/// its type byte `0x40` and `OP_CHECKSIG`; the signature verifies under
+/// Wayscript's message and not under the branch's.
+fn check_pair_wayscript(shared: &Shared) -> bitcoin::Transaction {
+    let pool = shared.mempool.lock().unwrap();
+    assert_eq!(pool.len(), 2, "commit and reveal");
+    let commit = pool
+        .iter()
+        .find(|t| {
+            t.output
+                .iter()
+                .any(|o| sb_shrincs::script::p2mr_root(&o.script_pubkey).is_some())
+        })
+        .expect("a commit with a P2MR output")
+        .clone();
+    let reveal = pool
+        .iter()
+        .find(|t| t.compute_txid() != commit.compute_txid())
+        .unwrap()
+        .clone();
+    let input = &reveal.input[0];
+    assert_eq!(input.previous_output.txid, commit.compute_txid());
+    let out = &commit.output[input.previous_output.vout as usize];
+    let w = &input.witness;
+    assert_eq!(w.len(), 3, "[signature, leaf, control]");
+    assert_eq!(w.nth(2), Some(&[0xc2u8][..]));
+    let (sig, leaf) = sb_shrincs::wayscript::leaf_of_witness(w).unwrap();
+    assert_eq!(sig.len(), 549);
+    let leaf_bytes = leaf.as_bytes();
+    assert_eq!(&leaf_bytes[..2], &[0x31, 0x40]);
+    assert_eq!(&leaf_bytes[50..53], &[0xac, 0x00, 0x63]);
+    assert_eq!(leaf_bytes[leaf_bytes.len() - 1], 0x68);
+    let root = sb_shrincs::wayscript::tapleaf_hash(&leaf);
+    assert_eq!(
+        sb_shrincs::script::p2mr_root(&out.script_pubkey),
+        Some(root)
+    );
+    let pubkey = &leaf_bytes[1..50];
+    let msg =
+        sb_shrincs::wayscript::sighash(&reveal, 0, std::slice::from_ref(out), &root, &[], pubkey);
+    assert!(sb_shrincs::wayscript::verify(pubkey, &msg, &sig));
+    let pk: [u8; 48] = pubkey[1..].try_into().unwrap();
+    let branch = sb_shrincs::sighash::script_path(&reveal, 0, std::slice::from_ref(out), &root);
+    assert!(!sb_shrincs::verify(&pk, &branch, &sig[..548]));
+    commit
+}
+
+#[test]
+fn carrier_under_the_waystone_drafts_end_to_end() {
+    let tmp = common::TempDir::new("carrier-ws-e2e");
+    let dir = tmp.path().to_path_buf();
+    std::fs::write(dir.join("pass"), "pw\n").unwrap();
+    let mut chain = MockChain::new(10);
+    chain.push_block(vec![]);
+    chain.push_block(vec![]);
+    let shared = Shared::new(chain);
+    let http = FakeHttp::start(shared.clone());
+    let cli = Cli {
+        data: dir.clone(),
+        profile: dir.join("profile.json"),
+        chain: format!("esplora:{}", http.esplora_url()),
+    };
+    cli.ok(&[
+        "profile-new",
+        "--name",
+        "ws",
+        "--network",
+        "regtest",
+        "--activation",
+        "12",
+    ]);
+    let op = cli.ok(&["wallet-new", "--name", "operator"]);
+    let op_shielded = field(&op, "shielded address:").to_string();
+    let op_funding = field(&op, "funding address:").to_string();
+    let vault = hex::encode(script_of(&op_funding).as_bytes());
+    let written = cli.ok(&[
+        "profile-new",
+        "--name",
+        "ws",
+        "--network",
+        "regtest",
+        "--activation",
+        "12",
+        "--vault-script",
+        &vault,
+        "--operator-address",
+        &op_shielded,
+        "--carrier",
+        "witness-wayscript",
+    ]);
+    assert!(
+        written.contains("\"carrier\": \"witness-wayscript\""),
+        "{written}"
+    );
+    // regtest is the drafts' own stand; the warning is for the networks
+    // without them
+    assert!(!written.contains("WARNING"), "{written}");
+    let alice = cli.ok(&["wallet-new", "--name", "alice"]);
+    let alice_funding = field(&alice, "funding address:").to_string();
+    shared.fund(&script_of(&alice_funding), 200_000);
+    shared.mine(1);
+
+    let minted = cli.ok(&[
+        "mint",
+        "--name",
+        "alice",
+        "--amount",
+        "5000",
+        "--fee-rate",
+        "1",
+    ]);
+    assert!(
+        minted.contains("commit ") && minted.contains("reveal "),
+        "{minted}"
+    );
+    let mint_vb = pair_vb(&minted);
+    // one byte more than the branch's pair: the hash-type byte
+    assert!(mint_vb < 500, "{mint_vb} vB for the mint's pair");
+    check_pair_wayscript(&shared);
+    shared.mine(2);
+    assert!(
+        shared
+            .utxos(&script_of(&op_funding))
+            .iter()
+            .any(|(_, v, _)| *v == 5000),
+        "vault paid"
+    );
+    for i in 3..6 {
+        shared.mine(i);
+    }
+    let synced = cli.ok(&["sync"]);
+    assert!(synced.contains("accepted: 1"), "{synced}");
+    assert_eq!(balance(&cli.ok(&["scan", "--name", "alice"])), 5000);
+
+    // a deployment under the branch's rules over the same chain sees
+    // nothing: another head, another leaf version
+    let text = std::fs::read_to_string(&cli.profile).unwrap().replace(
+        "\"carrier\": \"witness-wayscript\"",
+        "\"carrier\": \"witness-shrincs\"",
+    );
+    assert!(text.contains("witness-shrincs"));
+    std::fs::write(dir.join("branch.json"), text).unwrap();
+    let other_dir = dir.join("branch");
+    std::fs::create_dir_all(&other_dir).unwrap();
+    std::fs::copy(dir.join("pass"), other_dir.join("pass")).unwrap();
+    let o = Cli {
+        data: other_dir,
+        profile: dir.join("branch.json"),
+        chain: cli.chain.clone(),
+    };
+    let s = o.ok(&["sync"]);
+    assert!(s.contains("accepted: 0"), "{s}");
+}

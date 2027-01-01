@@ -10,6 +10,7 @@ use sb_common::carrier::{
 };
 use sb_common::chain::mock::{
     carrier_tx, carrier_tx_with_memo, carrier_tx_witness, carrier_tx_witness_shrincs,
+    carrier_tx_witness_wayscript,
 };
 
 const PREFIX_S: &[u8] = b"btc\x01";
@@ -68,7 +69,7 @@ proptest! {
         // OP_CHECKSHRINCS, located by its rule alone
         let outputs: Vec<TxOut> = if with_memo { vec![memo_output(&memo)] } else { vec![] };
         let ptx = carrier_tx_witness_shrincs(&envelope, nonce, outputs);
-        prop_assert_eq!(CarrierMode::WitnessShrincs.extract(&ptx, prefix), Some(Ok(located)));
+        prop_assert_eq!(CarrierMode::WitnessShrincs.extract(&ptx, prefix), Some(Ok(located.clone())));
         prop_assert_eq!(CarrierMode::WitnessShrincs.extract(&ptx, other), None);
         prop_assert_eq!(CarrierMode::Witness.extract(&ptx, prefix), None);
         prop_assert_eq!(CarrierMode::OpReturn.extract(&ptx, prefix), None);
@@ -76,6 +77,23 @@ proptest! {
         twice.input.push(ptx.input[0].clone());
         prop_assert_eq!(
             CarrierMode::WitnessShrincs.extract(&twice, prefix),
+            Some(Err(CarrierError::MultipleWitnessEnvelopes))
+        );
+        prop_assert_eq!(CarrierMode::WitnessWayscript.extract(&ptx, prefix), None);
+
+        // the Waystone drafts' head: the same branch behind a 49-byte key
+        // with its type byte and OP_CHECKSIG, located by its rule alone
+        let outputs: Vec<TxOut> = if with_memo { vec![memo_output(&memo)] } else { vec![] };
+        let stx = carrier_tx_witness_wayscript(&envelope, nonce, outputs);
+        prop_assert_eq!(CarrierMode::WitnessWayscript.extract(&stx, prefix), Some(Ok(located)));
+        prop_assert_eq!(CarrierMode::WitnessWayscript.extract(&stx, other), None);
+        prop_assert_eq!(CarrierMode::WitnessShrincs.extract(&stx, prefix), None);
+        prop_assert_eq!(CarrierMode::Witness.extract(&stx, prefix), None);
+        prop_assert_eq!(CarrierMode::OpReturn.extract(&stx, prefix), None);
+        let mut twice = stx.clone();
+        twice.input.push(stx.input[0].clone());
+        prop_assert_eq!(
+            CarrierMode::WitnessWayscript.extract(&twice, prefix),
             Some(Err(CarrierError::MultipleWitnessEnvelopes))
         );
     }

@@ -15,7 +15,7 @@ use bitcoin::{
 use libfuzzer_sys::fuzz_target;
 use sb_common::carrier::{
     Candidate, CarrierError, CarrierMode, MEMO_MAGIC, carrier_output, envelope_tapscript,
-    envelope_tapscript_shrincs, memo_output, tapscript_of,
+    envelope_tapscript_shrincs, envelope_tapscript_wayscript, memo_output, tapscript_of,
 };
 
 fn located(r: &Option<Result<Candidate, CarrierError>>, prefix: &[u8]) -> Option<Candidate> {
@@ -123,6 +123,26 @@ fuzz_target!(|data: &[u8]| {
                 envelope_tapscript_shrincs(&c.envelope, &key),
                 script,
                 "a located SHRINCS tapscript is the canonical one for its payload"
+            );
+        }
+    }
+    // the Waystone drafts' head: a 49-byte key with its type byte and
+    // OP_CHECKSIG; the three heads never locate the same script
+    let r_ws = CarrierMode::WitnessWayscript.extract(&tx, prefix);
+    assert_eq!(
+        r_ws.is_some(),
+        CarrierMode::WitnessWayscript.is_carrier(&tx, prefix)
+    );
+    if let Some(c) = located(&r_ws, prefix) {
+        assert!(located(&r, prefix).is_none());
+        assert!(located(&r_pq, prefix).is_none());
+        if script_bytes.len() >= 50 {
+            assert_eq!(script_bytes[1], 0x40);
+            let key: [u8; 48] = script_bytes[2..50].try_into().unwrap();
+            assert_eq!(
+                envelope_tapscript_wayscript(&c.envelope, &key),
+                script,
+                "a located Wayscript tapscript is the canonical one for its payload"
             );
         }
     }

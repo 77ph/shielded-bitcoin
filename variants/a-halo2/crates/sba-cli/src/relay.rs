@@ -223,7 +223,7 @@ impl Relayer {
                 .map(|c| c.utxo.value)
         };
         match self.indexer.deployment.carrier {
-            CarrierMode::WitnessShrincs => bail!(
+            CarrierMode::WitnessShrincs | CarrierMode::WitnessWayscript => bail!(
                 "the witness carrier under the drafted post-quantum rules (`witness-shrincs`) is published by family B's wallet (docs/WITNESS-CARRIER.md §9); family A reads it and does not publish it"
             ),
             CarrierMode::Witness => {
@@ -326,7 +326,10 @@ impl Relayer {
     /// Serve until `max_requests` requests were answered (`None`: forever).
     /// The first replay happens here, before the first request.
     pub fn serve(&mut self, listener: TcpListener, max_requests: Option<u32>) -> Result<()> {
-        if matches!(self.indexer.deployment.carrier, CarrierMode::WitnessShrincs) {
+        if matches!(
+            self.indexer.deployment.carrier,
+            CarrierMode::WitnessShrincs | CarrierMode::WitnessWayscript
+        ) {
             bail!(
                 "the witness carrier under the drafted post-quantum rules (`witness-shrincs`) is published by family B's wallet (docs/WITNESS-CARRIER.md §9); family A reads it and does not publish it, so this relayer does not start"
             );

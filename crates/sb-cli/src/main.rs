@@ -1262,7 +1262,8 @@ impl Ctx {
         let outputs = entry.outputs()?;
         let carrier = self.deployment.carrier;
         let witness_mode = carrier.is_witness();
-        let pq = carrier == sb_indexer::carrier::CarrierMode::WitnessShrincs;
+        let pq_rules = carrier.pq_rules();
+        let pq = pq_rules.is_some();
         let json_path = outbox.join(format!("{label}.json"));
         let tx_path = outbox.join(format!("{label}.tx"));
         // the unfunded template: the carrier outputs, or the commit output
@@ -1311,8 +1312,10 @@ impl Ctx {
                     commit_id: &nonce,
                 };
                 let salt = witness::carrier_salt(&fields);
-                let key = fw.carrier_pq_key(&salt)?;
-                let c = witness::CommitmentPq::new(&envelope, key.public(), self.btc_network());
+                let rules = pq_rules.expect("a carrier of the post-quantum rules");
+                let key = fw.carrier_pq_key(&salt, rules)?;
+                let c =
+                    witness::CommitmentPq::new(&envelope, key.public(), self.btc_network(), rules);
                 let value = c.required_value(&extra, memo.as_deref(), fee_rate);
                 entry.carrier_pq = Some(witness::CarrierPqRecord::new(&fields, &salt));
                 w.funding_change = st.change + 1;
@@ -1552,6 +1555,11 @@ impl Ctx {
         // one publisher of this entry at a time: two runs over the same
         // entry would each derive a key and write over the other's record
         let _lock = EntryLock::take(json_path)?;
+        let rules = self
+            .deployment
+            .carrier
+            .pq_rules()
+            .ok_or_else(|| anyhow!("not a witness carrier of the post-quantum rules"))?;
         let publisher = self.publisher()?;
         let fw = self.funding(wallet)?;
         let (coins, st) = fw.coins_except(
@@ -1569,6 +1577,7 @@ impl Ctx {
             memo.as_deref(),
             fee_rate,
             self.btc_network(),
+            rules,
         )?;
         wallet.funding_receive = p.next.receive;
         wallet.funding_change = p.next.change;
@@ -1855,9 +1864,14 @@ impl Ctx {
             commit_id: &commit_id,
         };
         let salt = record.check(&fields)?;
+        let rules = self
+            .deployment
+            .carrier
+            .pq_rules()
+            .ok_or_else(|| anyhow!("not a witness carrier of the post-quantum rules"))?;
         let fw = self.funding(wallet)?;
-        let key = fw.carrier_pq_key(&salt)?;
-        let c = witness::CommitmentPq::new(&envelope, key.public(), self.btc_network());
+        let key = fw.carrier_pq_key(&salt, rules)?;
+        let c = witness::CommitmentPq::new(&envelope, key.public(), self.btc_network(), rules);
         Ok((c, key))
     }
 
@@ -1918,6 +1932,9 @@ enum CarrierArg {
     /// The witness carrier under the drafted post-quantum rules
     /// (`docs/WITNESS-CARRIER.md` §9); only a node of those rules accepts it.
     WitnessShrincs,
+    /// The witness carrier under the Waystone drafts of 30 December 2026
+    /// (`docs/WITNESS-CARRIER.md` §10); only a node of those drafts accepts it.
+    WitnessWayscript,
 }
 
 /// The anchor height a carrier's envelope names (`None` for a mint).
@@ -2399,11 +2416,18 @@ fn main() -> Result<()> {
                 CarrierArg::OpReturn => sb_indexer::carrier::CarrierMode::OpReturn,
                 CarrierArg::Witness => sb_indexer::carrier::CarrierMode::Witness,
                 CarrierArg::WitnessShrincs => sb_indexer::carrier::CarrierMode::WitnessShrincs,
+                CarrierArg::WitnessWayscript => sb_indexer::carrier::CarrierMode::WitnessWayscript,
             },
         };
         if matches!(carrier, CarrierArg::WitnessShrincs) && !matches!(network, SbNetwork::Regtest) {
             println!(
                 "WARNING: `witness-shrincs` is the carrier of the drafted post-quantum rules (docs/WITNESS-CARRIER.md §9); on a network without them OP_CHECKSHRINCS is OP_SUCCESS210 and every reveal is anyone-can-spend: this profile is for a node of the rules (regtest with them, or a test network that runs them), not for {network:?} as it is"
+            );
+        }
+        if matches!(carrier, CarrierArg::WitnessWayscript) && !matches!(network, SbNetwork::Regtest)
+        {
+            println!(
+                "WARNING: `witness-wayscript` is the carrier of the Waystone drafts of 30 December 2026 (docs/WITNESS-CARRIER.md §10); on a network without them a witness version 2 output is anyone-can-spend: this profile is for a node of the drafts (regtest with them), not for {network:?} as it is"
             );
         }
         let d = match batch_insecure {
@@ -2935,7 +2959,7 @@ fn main() -> Result<()> {
                     bail!("--reveal is for witness-carrier deployments");
                 }
                 let mut w = ctx.wallet(&name)?;
-                if ctx.deployment.carrier == sb_indexer::carrier::CarrierMode::WitnessShrincs {
+                if ctx.deployment.carrier.pq_rules().is_some() {
                     ctx.reveal_funded_pq(&w, &label, &entry, &path, fee_rate)?;
                 } else {
                     ctx.reveal_funded(&mut w, &name, &label, &entry, fee_rate)?;

@@ -42,6 +42,35 @@ pub enum CarrierMode {
     /// node of those rules accepts the reveal; a deployment under it sees
     /// no envelope of the other two rules.
     WitnessShrincs,
+    /// The witness carrier under the Waystone drafts of 30 December 2026:
+    /// the same branch behind `<0x40 ‖ 48-byte SHRINCS key> OP_CHECKSIG` in
+    /// a Wayscript leaf (version `0xc2`) of a single-leaf P2MR output
+    /// (`docs/WITNESS-CARRIER.md` §10). Only a node of those drafts accepts
+    /// the reveal; a deployment under it sees no envelope of the other rules.
+    WitnessWayscript,
+}
+
+/// Which drafted post-quantum rules a witness carrier follows: the
+/// Hashcover branch's (`OP_CHECKSHRINCS`, leaf `0xc0`, the branch's message
+/// and context) or the Waystone drafts' (Wayscript leaf `0xc2`, a key-type
+/// byte, `bitcoin0`, Wayscript's message). A key is derived for one set of
+/// rules and never meets the other's message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PqRules {
+    Branch,
+    Wayscript,
+}
+
+impl PqRules {
+    /// The prefix of the info a pair's key is derived with
+    /// (`FundingWallet::carrier_pq_key`): another set of rules, another
+    /// key, so that one key never signs two messages.
+    pub fn key_info(self) -> &'static str {
+        match self {
+            PqRules::Branch => "sb/v1/carrier/shrincs",
+            PqRules::Wayscript => "sb/v1/carrier/wayscript",
+        }
+    }
 }
 
 impl CarrierMode {
@@ -57,6 +86,7 @@ impl CarrierMode {
             CarrierMode::OpReturn => extract_envelope(tx, prefix),
             CarrierMode::Witness => extract_witness(tx, prefix, Head::Schnorr),
             CarrierMode::WitnessShrincs => extract_witness(tx, prefix, Head::Shrincs),
+            CarrierMode::WitnessWayscript => extract_witness(tx, prefix, Head::Wayscript),
         }
     }
 
@@ -67,7 +97,19 @@ impl CarrierMode {
     /// Does the carrier live in a reveal's witness (either witness rule)?
     /// What a light client's block view needs the coinbase for.
     pub fn is_witness(&self) -> bool {
-        matches!(self, CarrierMode::Witness | CarrierMode::WitnessShrincs)
+        matches!(
+            self,
+            CarrierMode::Witness | CarrierMode::WitnessShrincs | CarrierMode::WitnessWayscript
+        )
+    }
+
+    /// The post-quantum rules of this carrier, if it is one of theirs.
+    pub fn pq_rules(&self) -> Option<PqRules> {
+        match self {
+            CarrierMode::OpReturn | CarrierMode::Witness => None,
+            CarrierMode::WitnessShrincs => Some(PqRules::Branch),
+            CarrierMode::WitnessWayscript => Some(PqRules::Wayscript),
+        }
     }
 }
 
@@ -80,6 +122,8 @@ enum Head {
     Schnorr,
     /// `<48-byte SHRINCS key> OP_CHECKSHRINCS` (the drafted rules).
     Shrincs,
+    /// `<0x40 ‖ 48-byte SHRINCS key> OP_CHECKSIG` (the Waystone drafts).
+    Wayscript,
 }
 
 impl Head {
@@ -87,6 +131,16 @@ impl Head {
         match self {
             Head::Schnorr => 32,
             Head::Shrincs => sb_shrincs::PUBLIC_KEY_SIZE,
+            Head::Wayscript => sb_shrincs::wayscript::PUBKEY_SIZE,
+        }
+    }
+    /// Is this push a key of the head's kind? Wayscript's carries its key
+    /// type in its first byte, and only the SHRINCS-alone type is this
+    /// carrier's.
+    fn key_ok(self, key: &[u8]) -> bool {
+        match self {
+            Head::Schnorr | Head::Shrincs => true,
+            Head::Wayscript => key.first() == Some(&sb_shrincs::wayscript::KEY_TYPE_SHRINCS),
         }
     }
 
@@ -94,6 +148,7 @@ impl Head {
         match self {
             Head::Schnorr => OP_CHECKSIG,
             Head::Shrincs => Opcode::from(sb_shrincs::script::OP_CHECKSHRINCS),
+            Head::Wayscript => OP_CHECKSIG,
         }
     }
 }
@@ -126,6 +181,23 @@ pub fn envelope_tapscript_shrincs(
     )
 }
 
+/// The tapscript that carries `envelope` under the Waystone drafts
+/// (`docs/WITNESS-CARRIER.md` §10): `<0x40 ‖ 48-byte SHRINCS key>
+/// OP_CHECKSIG OP_FALSE OP_IF <chunks> OP_ENDIF`, a Wayscript leaf.
+pub fn envelope_tapscript_wayscript(
+    envelope: &[u8],
+    key: &[u8; sb_shrincs::PUBLIC_KEY_SIZE],
+) -> ScriptBuf {
+    let push =
+        PushBytesBuf::try_from(sb_shrincs::wayscript::pubkey(key).to_vec()).expect("49 bytes push");
+    inert_branch(
+        Builder::new()
+            .push_slice(push)
+            .push_opcode(Head::Wayscript.opcode()),
+        envelope,
+    )
+}
+
 /// `OP_FALSE OP_IF <chunks of at most 520 bytes> OP_ENDIF` after `head`.
 fn inert_branch(head: Builder, envelope: &[u8]) -> ScriptBuf {
     let mut b = head.push_opcode(OP_PUSHBYTES_0).push_opcode(OP_IF);
@@ -142,7 +214,8 @@ fn tapscript_payload(script: &ScriptBuf, head: Head) -> Result<Option<Vec<u8>>, 
     let mut it = script.instructions_minimal();
     // <key> <check opcode> OP_FALSE OP_IF
     match it.next() {
-        Some(Ok(Instruction::PushBytes(p))) if p.len() == head.key_len() => {}
+        Some(Ok(Instruction::PushBytes(p)))
+            if p.len() == head.key_len() && head.key_ok(p.as_bytes()) => {}
         _ => return Ok(None),
     }
     match it.next() {
@@ -581,6 +654,53 @@ mod tests {
                 .extract(&good, &CANDIDATE_PREFIX)
                 .is_none()
         );
+        // the Waystone drafts' head: a 49-byte key with its type byte and
+        // OP_CHECKSIG in a Wayscript leaf, located by its rule alone; a
+        // 49-byte push of another key type is not this head
+        let ws = envelope_tapscript_wayscript(&env, &[0xabu8; 48]);
+        assert_eq!(&ws.as_bytes()[..2], &[0x31, 0x40]);
+        assert_eq!(&ws.as_bytes()[50..53], &[0xac, 0x00, 0x63]);
+        let ws_reveal = tx(vec![reveal_input(&ws)], vec![]);
+        assert_eq!(
+            CarrierMode::WitnessWayscript
+                .extract(&ws_reveal, &CANDIDATE_PREFIX)
+                .unwrap()
+                .unwrap()
+                .envelope,
+            env
+        );
+        assert!(
+            CarrierMode::WitnessShrincs
+                .extract(&ws_reveal, &CANDIDATE_PREFIX)
+                .is_none()
+        );
+        assert!(
+            CarrierMode::Witness
+                .extract(&ws_reveal, &CANDIDATE_PREFIX)
+                .is_none()
+        );
+        assert!(
+            CarrierMode::WitnessWayscript
+                .extract(&good, &CANDIDATE_PREFIX)
+                .is_none()
+        );
+        let mut other = ws.to_bytes();
+        other[1] = 0x42;
+        let other_reveal = tx(vec![reveal_input(&ScriptBuf::from_bytes(other))], vec![]);
+        assert!(
+            CarrierMode::WitnessWayscript
+                .extract(&other_reveal, &CANDIDATE_PREFIX)
+                .is_none()
+        );
+        assert_eq!(
+            CarrierMode::WitnessWayscript.pq_rules(),
+            Some(PqRules::Wayscript)
+        );
+        assert_eq!(
+            CarrierMode::WitnessShrincs.pq_rules(),
+            Some(PqRules::Branch)
+        );
+        assert_eq!(CarrierMode::Witness.pq_rules(), None);
         let pq = envelope_tapscript_shrincs(&env, &[0xabu8; 48]);
         assert_eq!(&pq.as_bytes()[..1], &[0x30]);
         assert_eq!(

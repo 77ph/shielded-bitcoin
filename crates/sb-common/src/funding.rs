@@ -291,11 +291,18 @@ impl FundingWallet {
     /// [`crate::witness::carrier_salt`] over everything that fixes the
     /// reveal's message apart from the key, so one key meets one message
     /// and keeps no counter (`docs/POST-QUANTUM.md` §5.1e); the info is
-    /// `sb/v1/carrier/shrincs/<salt hex>`, the tree [`sb_shrincs::Structure::carrier`].
-    pub fn carrier_pq_key(&self, salt: &[u8; 32]) -> Result<sb_shrincs::Key> {
+    /// `<rules' prefix>/<salt hex>` ([`crate::carrier::PqRules::key_info`]:
+    /// `sb/v1/carrier/shrincs` or `sb/v1/carrier/wayscript`, so that the
+    /// same fields under the other rules give another key and no key meets
+    /// two messages), the tree [`sb_shrincs::Structure::carrier`].
+    pub fn carrier_pq_key(
+        &self,
+        salt: &[u8; 32],
+        rules: crate::carrier::PqRules,
+    ) -> Result<sb_shrincs::Key> {
         Ok(sb_shrincs::Key::derive(
             &self.seed,
-            &format!("sb/v1/carrier/shrincs/{}", hex::encode(salt)),
+            &format!("{}/{}", rules.key_info(), hex::encode(salt)),
             sb_shrincs::Structure::carrier(),
         )?)
     }
