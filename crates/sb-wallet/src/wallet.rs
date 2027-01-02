@@ -1208,6 +1208,39 @@ mod private_branches {
     use rand::SeedableRng;
     use rand_chacha::ChaCha20Rng;
 
+    /// The vault key's state file: none until written; a state below the
+    /// file's is refused, one at or above it is written (#69).
+    #[test]
+    fn the_vault_state_file_never_goes_back() {
+        let dir = std::env::temp_dir().join(format!("sb-vault-pq-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let wallet = dir.join("op.json");
+        assert!(vault_pq_path(&wallet).ends_with("op.vault-pq.json"));
+        assert!(load_vault_pq(&wallet).unwrap().is_none());
+        let s = |key_index, counter| VaultPqState {
+            key_index,
+            counter,
+            pending_succession: None,
+        };
+        save_vault_pq(&wallet, &s(0, 3)).unwrap();
+        assert_eq!(load_vault_pq(&wallet).unwrap(), Some(s(0, 3)));
+        assert!(matches!(
+            save_vault_pq(&wallet, &s(0, 2)),
+            Err(WalletError::StaleVaultState {
+                key_index: 0,
+                counter: 3
+            })
+        ));
+        save_vault_pq(&wallet, &s(0, 3)).unwrap();
+        save_vault_pq(&wallet, &s(1, 0)).unwrap();
+        assert!(matches!(
+            save_vault_pq(&wallet, &s(0, 9)),
+            Err(WalletError::StaleVaultState { .. })
+        ));
+        assert_eq!(load_vault_pq(&wallet).unwrap(), Some(s(1, 0)));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn body_version_and_build_send_errors() {
         let body = WalletFile {

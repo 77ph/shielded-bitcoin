@@ -166,6 +166,11 @@ key's index, the leaves reserved, a signed succession not yet in a
 block) is a file of its own, written only by `sb payouts` under its lock
 (taken before anything is read) and never lower than it holds, so that
 no other command's save of the wallet can hand a reserved leaf back.
+The state file is part of the wallet for a backup or a move: once it
+exists, the wallet file's own field from before the file is written as
+the key exhausted, so a wallet file restored or moved without its state
+file signs nothing with a leaf and recovers through the stateless half
+(`sb payouts --succeed --recover`; #69).
 Every check that can refuse or defer a payment — the coins against the
 amount and the fee, the succession's change, the backing rule — comes
 before the reservation, so a payment that never goes out uses no leaf.

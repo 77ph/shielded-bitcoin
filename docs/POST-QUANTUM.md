@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.69)
+# The post-quantum thread: a study before any code (draft v2.70)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -3958,7 +3958,11 @@ the second node (the publisher) and the equal-height fork; both are in
 the paragraph above.
 What remains is a copy whose node has not seen the spend — a
 partition, or a transaction never relayed — which is the operator's
-network, not the wallet's files. That residual is one node's, so the
+network, not the wallet's files; and a standby copy on another host
+that reads the same node at the same moment as the live wallet, since
+the lock holds per data directory and both could sign the same leaf
+before either spend is in the node's mempool (#69): one copy runs
+`payouts`, as one copy publishes an entry. That residual is one node's, so the
 program refuses to sign a stateful payout when `--publish-via` makes
 the publisher a node other than the chain source (the mempool half of
 the bound would be that node's view alone); `payouts
@@ -5037,6 +5041,11 @@ Machine's copy, arXiv directly):
 
 ## 8. Changelog
 
+* **v2.70** (2 January 2027) — §5.1k: the standby on another host
+  reading the same node as the live wallet, which the per-directory
+  lock does not cover, joins what remains (#69, point 3); the wallet
+  file's field marks the key exhausted once the state file exists, and
+  the chain's current key is found past the gap (`docs/BOUNDARY.md`).
 * **v2.69** (2 January 2027) — §5.1h: the HTLC key's path carries a
   random value kept in the swap record, since the agreement names the
   keys before the funding exists (#69, point 2); the claim's fixed

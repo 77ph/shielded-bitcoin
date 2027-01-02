@@ -340,13 +340,28 @@ fn a_shrincs_vault_pays_succeeds_and_recovers() {
         &std::fs::read_to_string(dir.join("wallets").join("operator.json")).unwrap(),
     )
     .unwrap();
-    assert!(wallet_json.get("vault_pq").is_none(), "{wallet_json}");
+    // the wallet's own field marks the key exhausted once the state file
+    // exists: a copy without the file signs nothing with a leaf (#69)
+    assert_eq!(
+        wallet_json["vault_pq"]["counter"], 16,
+        "the exhausted marker: {wallet_json}"
+    );
     let mut w: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&state_path).unwrap()).unwrap();
     assert_eq!(w["counter"], 1);
     w["counter"] = serde_json::json!(0);
     std::fs::write(&state_path, serde_json::to_string_pretty(&w).unwrap()).unwrap();
     withdraw(&cli, &shared, &mut salt, "alice", "2000", &alice_funding);
+    // the wallet file alone, without its state file (a move or a restore
+    // that left it behind): the field marks the key exhausted, nothing is
+    // signed with a leaf, and the recovery is the way (#69)
+    let kept_state = std::fs::read(&state_path).unwrap();
+    std::fs::remove_file(&state_path).unwrap();
+    cli.fails(
+        &["payouts", "--name", "operator", "--fee-rate", "1"],
+        "has 0 of its 16 leaves left",
+    );
+    std::fs::write(&state_path, &kept_state).unwrap();
     cli.fails(
         &["payouts", "--name", "operator", "--fee-rate", "1"],
         "the state is behind the chain",
@@ -480,8 +495,12 @@ fn a_shrincs_vault_pays_succeeds_and_recovers() {
     cli.ok(&["sync"]);
     assert!(cli.ok(&["status"]).contains(": backed"));
 
-    // a succession with nothing pending and a healthy state: every coin
-    // moves to key 3 (one leaf each), none stays on the retired key
+    // two payouts due and a succession, from a healthy state: the first
+    // rides the succession and every coin moves to key 3 (one leaf each,
+    // none stays on the retired key); the second waits for its block and
+    // the run says so (#69: it ended in an error)
+    withdraw(&cli, &shared, &mut salt, "alice", "1500", &alice_funding);
+    withdraw(&cli, &shared, &mut salt, "alice", "1500", &alice_funding);
     let key3 = cli.ok(&["vault-key", "--name", "operator", "--index", "3"]);
     let vault3 = field(&key3, "script:").to_string();
     let handed = cli.ok(&[
@@ -493,7 +512,14 @@ fn a_shrincs_vault_pays_succeeds_and_recovers() {
         "--succeed",
     ]);
     assert!(
-        handed.contains("SHRINCS vault key 3") && handed.contains("handed on in"),
+        handed.contains("2 pending payout(s)")
+            && handed.contains("SHRINCS vault key 3")
+            && handed.contains("hands the vault on in"),
+        "{handed}"
+    );
+    assert_eq!(handed.matches("paid in").count(), 1, "{handed}");
+    assert!(
+        handed.contains("the remaining payout(s) wait for the succession in"),
         "{handed}"
     );
     cli.fails(
@@ -505,11 +531,19 @@ fn a_shrincs_vault_pays_succeeds_and_recovers() {
     cli.ok(&["sync"]);
     assert!(shared.utxos(&script_hex(&vault2)).is_empty());
     assert_eq!(shared.utxos(&script_hex(&vault3)).len(), 1);
+    let paid = cli.ok(&["payouts", "--name", "operator", "--fee-rate", "1"]);
+    assert!(
+        paid.contains("1 pending payout(s)") && paid.contains("paid in"),
+        "{paid}"
+    );
+    salt += 1;
+    shared.mine(salt);
+    cli.ok(&["sync"]);
     let listed = cli.ok(&["payouts", "--name", "operator", "--fee-rate", "1"]);
     assert!(listed.contains("0 pending"), "{listed}");
     let state = cli.ok(&["vault-key", "--name", "operator"]);
     assert!(
-        state.contains("key 3 is current, 0 of its leaves reserved") && !state.contains("pending"),
+        state.contains("key 3 is current, 1 of its leaves reserved") && !state.contains("pending"),
         "{state}"
     );
     assert!(cli.ok(&["status"]).contains(": backed"));

@@ -879,14 +879,22 @@ impl Ctx {
         current: &bitcoin::ScriptBuf,
     ) -> Result<Option<(u32, VaultKeys)>> {
         let upto = state.key_index + funding::GAP;
-        let keys: Vec<(u32, sb_shrincs::Key)> = (0..=upto)
-            .map(|i| Ok((i, self.vault_pq_key(wallet, i)?)))
-            .collect::<Result<_>>()?;
-        let found = keys
-            .iter()
-            .find(|(_, k)| sb_shrincs::script::single_leaf_output(k.public()) == *current)
-            .map(|(i, _)| *i);
-        Ok(found.map(|i| (i, keys)))
+        let found = find_vault_key(
+            &|i| self.vault_pq_key(wallet, i),
+            current,
+            upto,
+            VAULT_KEY_SEARCH,
+        )?;
+        if let Some((i, _)) = &found
+            && *i > upto
+        {
+            eprintln!(
+                "the vault's current script is this wallet's SHRINCS vault key {i}, beyond the state's key {} and the gap of {}: the state is behind the chain (a state file lost, or successions this copy has not seen)",
+                state.key_index,
+                funding::GAP
+            );
+        }
+        Ok(found)
     }
 
     /// A SHRINCS key of the wallet: `info` from its seed, of `structure`.
@@ -1121,8 +1129,16 @@ impl Ctx {
             );
         }
         // what leaves the vault: the outputs paid (the succession's mark is
-        // worth nothing) and the fee
-        let outflow = target + plan.fee;
+        // worth nothing) and the fee; a change below the dust limit is not
+        // returned but left to the fee (the builder drops it), and the whole
+        // total leaves then (#69: the rule saw the plan's fee alone, and up
+        // to 545 sat more could leave)
+        let change_value = plan.total - target - plan.fee;
+        let outflow = if change_value < funding::DUST_LIMIT {
+            plan.total
+        } else {
+            target + plan.fee
+        };
         if let Some(why) = may_spend(outflow) {
             return Ok(VaultPayment::Deferred(why));
         }
@@ -2058,6 +2074,38 @@ enum CarrierArg {
 }
 
 /// The anchor height a carrier's envelope names (`None` for a mint).
+/// How many keys past the state's index and the gap the chain's current
+/// vault script is looked for (#69: a lost state, or a copy six or more
+/// successions behind, found none within the gap and stopped there).
+const VAULT_KEY_SEARCH: u32 = 256;
+
+/// The wallet's vault key whose single-leaf script is `current`: keys
+/// `0..=upto` are derived whatever happens (the callers read coins on every
+/// one of them), then one more at a time until the hit or `upto + further`.
+/// The index found, and every key derived.
+fn find_vault_key(
+    derive: &dyn Fn(u32) -> Result<sb_shrincs::Key>,
+    current: &bitcoin::ScriptBuf,
+    upto: u32,
+    further: u32,
+) -> Result<Option<(u32, Vec<(u32, sb_shrincs::Key)>)>> {
+    let mut keys: Vec<(u32, sb_shrincs::Key)> = Vec::new();
+    let mut found = None;
+    let mut i = 0u32;
+    loop {
+        let k = derive(i)?;
+        if found.is_none() && sb_shrincs::script::single_leaf_output(k.public()) == *current {
+            found = Some(i);
+        }
+        keys.push((i, k));
+        if (i >= upto && found.is_some()) || i >= upto.saturating_add(further) {
+            break;
+        }
+        i += 1;
+    }
+    Ok(found.map(|i| (i, keys)))
+}
+
 fn envelope_anchor(envelope: &[u8]) -> Option<u32> {
     match sb_core::envelope::parse_envelope(envelope).ok()? {
         sb_core::envelope::Envelope::Transfer(e) => Some(e.body.h_anchor),
@@ -3323,12 +3371,10 @@ fn main() -> Result<()> {
             // one run at a time, taken before the wallet and the key's state
             // are read: the rule is checked against what this run signs, and
             // a second run beside it would check the same coins and read the
-            // same counter
-            let _lock = if no_broadcast {
-                None
-            } else {
-                Some(PayoutsLock::acquire(&ctx.data_dir, &name)?)
-            };
+            // same counter. A listing (`--no-broadcast`) takes it too: it
+            // writes as well (a pending succession the chain shows is ended,
+            // a dust refusal recorded, the wallet's field marked; #69)
+            let _lock = PayoutsLock::acquire(&ctx.data_dir, &name)?;
             let (idx, _store) = ctx.indexer()?;
             let mut w = ctx.wallet(&name)?;
             let pq = ctx.vault_is_shrincs();
@@ -3337,6 +3383,23 @@ fn main() -> Result<()> {
             } else {
                 Default::default()
             };
+            // the wallet's own field is from before the state file. Once the
+            // file exists, the field marks the key exhausted, so that a
+            // wallet file restored or moved without its state file signs
+            // nothing with a leaf and recovers through the stateless half
+            // (#69: it signed from the counter the field held when the file
+            // was first written)
+            if pq && sb_wallet::load_vault_pq(&ctx.wallet_path(&name))?.is_some() {
+                let exhausted = sb_wallet::VaultPqState {
+                    key_index: pq_state.key_index,
+                    counter: sb_shrincs::Structure::vault().leaves(),
+                    pending_succession: None,
+                };
+                if w.vault_pq.as_ref() != Some(&exhausted) {
+                    w.vault_pq = Some(exhausted);
+                    w.save(&ctx.wallet_path(&name))?;
+                }
+            }
             let tip = idx
                 .state
                 .last_height()
@@ -3444,10 +3507,15 @@ fn main() -> Result<()> {
                     .map(|(i, _)| i);
                 if shown != Some(pq_state.key_index) {
                     bail!(
-                        "the succession in {} (key {} to key {}) is not in a block yet: it was sent again; wait for its block, or `payouts --succeed --recover` if it will never confirm",
+                        "the succession in {} (key {} to key {}) is not in a block yet: {}; wait for its block, or `payouts --succeed --recover` if it will never confirm",
                         p.txid,
                         p.from_index,
-                        pq_state.key_index
+                        pq_state.key_index,
+                        if no_broadcast {
+                            "a listing run does not send it"
+                        } else {
+                            "it was sent again"
+                        }
                     );
                 }
                 // the chain shows the new key: the wait is over
@@ -3523,7 +3591,17 @@ fn main() -> Result<()> {
             };
             // a recovery pays nothing: the coins move, the burns wait for the next key
             let pending = if recover { Vec::new() } else { pending };
+            // under the drafted rules the payment after a succession in this
+            // run would wait on its block: the rest stays pending for the
+            // next run, and the run says so (#69: it ended in an error)
+            let mut handed_on: Option<bitcoin::Txid> = None;
             for p in pending {
+                if pq && let Some(txid) = handed_on {
+                    println!(
+                        "  the remaining payout(s) wait for the succession in {txid} to be in a block"
+                    );
+                    break;
+                }
                 let spk = bitcoin::ScriptBuf::from_bytes(p.script_pubkey.clone());
                 let dest = funding::destination_label(&spk, ctx.btc_network());
                 println!("  {} sat to {} (burn in {})", p.amount, dest, p.txid);
@@ -3601,6 +3679,7 @@ fn main() -> Result<()> {
                         None => w.funding_receive += 1,
                     }
                     println!("  the change hands the vault on in {txid}");
+                    handed_on = Some(txid);
                 }
                 // the ledger first, then the broadcast
                 w.record_payout(
@@ -3820,6 +3899,34 @@ fn print_wallet(w: &Wallet) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The chain's current vault script is found among the wallet's keys
+    /// past the state's index and the gap too, every key derived on the
+    /// way (#69: a lost state, or a copy many successions behind).
+    #[test]
+    fn the_current_vault_key_is_found_beyond_the_gap() {
+        let derive = |i: u32| -> Result<sb_shrincs::Key> {
+            Ok(sb_shrincs::Key::derive(
+                &[7u8; 32],
+                &format!("sb/v1/vault/shrincs/{i}"),
+                sb_shrincs::Structure::vault(),
+            )?)
+        };
+        let script = |i: u32| sb_shrincs::script::single_leaf_output(derive(i).unwrap().public());
+        let (i, keys) = find_vault_key(&derive, &script(2), 5, 20).unwrap().unwrap();
+        assert_eq!((i, keys.len()), (2, 6), "within the gap: the usual keys");
+        let (i, keys) = find_vault_key(&derive, &script(9), 5, 20).unwrap().unwrap();
+        assert_eq!(
+            (i, keys.len()),
+            (9, 10),
+            "past the gap: derived up to the hit"
+        );
+        assert!(
+            find_vault_key(&derive, &bitcoin::ScriptBuf::new(), 5, 20)
+                .unwrap()
+                .is_none()
+        );
+    }
 
     /// The unfunded template decodes as Bitcoin Core's own framing: a
     /// 2-byte prefix of version + empty inputs, then the outputs, then the
