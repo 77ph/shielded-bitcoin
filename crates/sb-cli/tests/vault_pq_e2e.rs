@@ -473,12 +473,13 @@ fn a_shrincs_vault_pays_succeeds_and_recovers() {
         state.contains("key 2 is current, 1 of its leaves reserved") && !state.contains("pending"),
         "{state}"
     );
+    // (6000: what the withdrawals below take from alice)
     let m = cli.ok(&[
         "mint",
         "--name",
         "alice",
         "--amount",
-        "1000",
+        "6000",
         "--fee-rate",
         "1",
     ]);
@@ -489,7 +490,7 @@ fn a_shrincs_vault_pays_succeeds_and_recovers() {
         shared
             .utxos(&script_hex(&vault2))
             .iter()
-            .any(|(_, v, _)| *v == 1_000),
+            .any(|(_, v, _)| *v == 6_000),
         "the deposit pays the chain's current script"
     );
     cli.ok(&["sync"]);
