@@ -465,7 +465,7 @@ impl Vault {
                     _ => {}
                 }
             }
-            for (i, r) in a.reclaims.iter_mut().enumerate() {
+            for r in a.reclaims.iter_mut() {
                 match accepted.get(&r.h_body) {
                     Some((txid, true)) if *txid == r.txid => {
                         changed |= !r.settled;
