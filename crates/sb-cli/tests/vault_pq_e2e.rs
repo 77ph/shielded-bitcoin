@@ -567,7 +567,7 @@ fn a_shrincs_vault_pays_succeeds_and_recovers() {
     assert_eq!(w["key_index"], 3);
     w["counter"] = serde_json::json!(14);
     std::fs::write(&state_path, serde_json::to_string_pretty(&w).unwrap()).unwrap();
-    withdraw(&cli, &shared, &mut salt, "alice", "500", &alice_funding);
+    withdraw(&cli, &shared, &mut salt, "alice", "800", &alice_funding);
     let key4 = cli.ok(&["vault-key", "--name", "operator", "--index", "4"]);
     let vault4 = field(&key4, "script:").to_string();
     let handed = cli.ok(&[
@@ -620,7 +620,7 @@ fn a_shrincs_vault_pays_succeeds_and_recovers() {
         shared
             .utxos(&script_of(&alice_funding))
             .iter()
-            .any(|(_, v, _)| *v == 500)
+            .any(|(_, v, _)| *v == 800)
     );
 
     // a recovery from a pending succession the node lost: the operator's
