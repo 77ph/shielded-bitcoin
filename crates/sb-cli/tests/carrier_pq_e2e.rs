@@ -1428,6 +1428,7 @@ fn carrier_under_the_drafted_rules_end_to_end() {
     // under a light source alone the pair would wait for ever, and the
     // relayer says so at start. `sb serve` over the fake node, on a copy
     // of alice's state, is the light source
+    cli.ok(&["sync"]);
     let (mut server20, relay_url20) = spawn_relay(&relay_cli, &relay_dir);
     let relayed = cli.ok(&[
         "send",
