@@ -82,11 +82,19 @@ impl Shared {
     /// One broadcast arrived: is it the one `refuse_nth_tx` names? (The
     /// count steps down once per broadcast, in one atomic update.)
     fn refuse_this(&self) -> bool {
-        self.refuse_nth_tx
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
-                (n > 0).then(|| n - 1)
-            })
-            .is_ok_and(|n| n == 1)
+        let mut n = self.refuse_nth_tx.load(Ordering::SeqCst);
+        loop {
+            if n == 0 {
+                return false;
+            }
+            match self
+                .refuse_nth_tx
+                .compare_exchange(n, n - 1, Ordering::SeqCst, Ordering::SeqCst)
+            {
+                Ok(_) => return n == 1,
+                Err(current) => n = current,
+            }
+        }
     }
 
     /// Where the node holds a transaction of this txid already: in a
