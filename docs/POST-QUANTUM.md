@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.66)
+# The post-quantum thread: a study before any code (draft v2.67)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -3107,23 +3107,36 @@ github.com/pqc-workgroup/CHECKSIGMUX,
 `bitcoin/bitcoin` v30.0, `src/script/interpreter.cpp`, for the push
 limit]
 
-**BIP-360 at 0.13.0 (v2.64) [cited].** Read on 1 January 2027: the
-draft moved from 0.12.1 to 0.13.0 by commit 1520e17 of 18 December
-2026 ("clarify tree hashing and script validation"), ten changed
-lines. The branch hash now writes the lexicographic sort of its two
-children explicitly, "as in BIP 341"; the output is restated as "a
-34-byte scriptPubKey `OP_2 OP_PUSHBYTES_32 <hash>`" whose rules "only
-apply when such an output is being spent"; and the size comparison
-with a P2TR script path reads "32 or 34 bytes smaller", for the
-internal key the control block no longer carries. Nothing the carrier
-relies on moved: its tree has one leaf (the program is the leaf hash
-itself, no branch to sort), and `WITNESS-CARRIER.md` §9's sizes
-already count the control block at one byte. Status: Draft. (The
-same form, `OP_2 <32 bytes>` and bech32m `bc1z`/`tb1z`/`bcrt1z`, is
-what a third party's bridge code adopted in December as an adapter
-switched off until activation; on Testnet4 a version-2 program is
-anyone-can-spend, so the only network where such a spend is checked
-is still the custom signet of §5.1i.)
+**BIP-360 at 0.13.0 (v2.64, corrected in v2.67) [cited].** Read on 1
+January 2027. The draft is at 0.13.0 since commit
+`19fd0174b11aaaf31b724c9ba3e5d5a026d4c2ad` of 4 December 2026
+("bip360: restore depth-zero Script execution"; the BIP's changelog:
+"0.13.0 (2026-12-04) - Execute depth-zero leaf scripts; policy may
+discourage such paths"), the move §5.1c and §5.1e already record:
+0.12.x had made a tree of one leaf anyone-can-spend, and 0.13.0
+executes it again. Three clarifying commits followed within 0.13.0,
+none of them changing the version. Commit
+`59520473c15be207f36155a0c83f0351de260436` of 5 December says the root
+of a single-leaf tree is "tagged 'TapLeaf' for a single-leaf tree":
+the carrier's "the program is the leaf hash itself", in the BIP's own
+words. Commit `c383715916d7c25d3840c9689b9c03eb00cfbfe4` of 15
+December makes the size comparison with a P2TR script path read "32 or
+34 bytes smaller", for the internal key the control block no longer
+carries; it replaced "32 bytes smaller … except at m = 7", in since
+`e635387272fa381567967078a850d47a7e37d6ba` of 4 December. Commit
+`1520e170e6a3754924acaf6402bfb400a0f51c7b` of 18 December ("clarify
+tree hashing and script validation", four lines replaced) writes the
+lexicographic sort of a branch's two children explicitly, "as in BIP
+341", and scopes the rules of Script Validation to "a 34-byte
+scriptPubKey `OP_2 OP_PUSHBYTES_32 <hash>`": they "only apply when
+such an output is being spent". Nothing the carrier relies on moved in
+these three: its tree has one leaf, with no branch to sort, and
+`WITNESS-CARRIER.md` §9's sizes already count the control block at one
+byte; the change that did touch a tree of one leaf is 0.13.0 itself.
+Status: Draft. (On Testnet4 a version-2 program is anyone-can-spend by
+consensus, and Bitcoin Core's relay policy treats its spend as
+non-standard; the only network where such a spend is checked is still
+the custom signet of §5.1i.)
 
 ### 5.1e The reveal signed with the reference code (v1.8) [measured]
 
@@ -4886,8 +4899,11 @@ version of the study that moves a row says so in the changelog.
   zk-STARKs* (a toy benchmark: 384 B vs 68 564 B; cited only as one
   more measured ratio).
 * `bitcoin/bips`: bip-0360.mediawiki (Draft; v0.12.1 when first read,
-  v0.13.0 since commit 1520e17 of 18 December 2026), bip-0361.mediawiki
-  (Draft), bip-0347.mediawiki; Bitcoin Core PR #35107.
+  v0.13.0 since commit `19fd0174b11aaaf31b724c9ba3e5d5a026d4c2ad` of 4
+  December 2026, last changed by
+  `1520e170e6a3754924acaf6402bfb400a0f51c7b` of 18 December),
+  bip-0361.mediawiki (Draft), bip-0347.mediawiki; Bitcoin Core
+  PR #35107.
 * Bitcoin Quantum: bitcoinquantum.com (page dated 20 August 2026),
   `btq-ag/btq-core` releases, The Quantum Insider (12 January and 20
   March 2026), Cointelegraph.
@@ -4956,6 +4972,21 @@ Machine's copy, arXiv directly):
 
 ## 8. Changelog
 
+* **v2.67** (2 January 2027) — §5.1d, corrections to v2.64 after its
+  review: BIP 360 is at 0.13.0 since commit
+  `19fd0174b11aaaf31b724c9ba3e5d5a026d4c2ad` of 4 December, as §5.1c
+  and §5.1e record, not since 18 December;
+  `1520e170e6a3754924acaf6402bfb400a0f51c7b` of 18 December is the
+  last of three clarifying commits within 0.13.0 and replaces four
+  lines, not ten; "32 or 34 bytes" came in with
+  `c383715916d7c25d3840c9689b9c03eb00cfbfe4` of 15 December; the
+  single-leaf root in the BIP's words
+  (`59520473c15be207f36155a0c83f0351de260436`) is cited; the one-leaf
+  case is named as the one 0.13.0 changed; the sentence on a third
+  party's bridge code is dropped for want of a source; a version-2
+  spend on Testnet4 is anyone-can-spend by consensus and non-standard
+  by relay policy. `WITNESS-CARRIER.md` §10: the Wayscript reveal's
+  size is in vB. No conclusion moves.
 * **v2.66** (2 January 2027) — §5.1c, corrections to v2.63 after its
   review: the date of the owner's decision on the fee-vault slot is 25
   December (row 10 of §6.1), not 26, in §5.1m too; the page's

@@ -2161,9 +2161,9 @@ pub(crate) struct OutboxEntry {
     memo: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     extra: Vec<ExtraOutput>,
-    /// Under the drafted rules (`carrier: witness-shrincs`): what the
-    /// reveal's key was derived for and what it signed
-    /// (`docs/WITNESS-CARRIER.md` §9).
+    /// Under drafted post-quantum rules (`carrier: witness-shrincs` or
+    /// `witness-wayscript`): what the reveal's key was derived for, under
+    /// which rules, and what it signed (`docs/WITNESS-CARRIER.md` §9, §10).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     carrier_pq: Option<witness::CarrierPqRecord>,
 }

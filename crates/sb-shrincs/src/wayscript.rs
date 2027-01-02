@@ -251,7 +251,9 @@ pub fn verify(pubkey: &[u8], msg: &[u8; 32], sig: &[u8]) -> bool {
 
 /// The signature and the leaf of a script-path witness of this module's
 /// shape (`[sig, leaf, control]`, the control block of [`LEAF_VERSION`]);
-/// `None` otherwise.
+/// `None` otherwise, a witness with an annex included: the last element is
+/// taken as the control block. A reader of a spend that may carry an annex
+/// takes the script with `sb_common::carrier::tapscript_of`.
 pub fn leaf_of_witness(w: &Witness) -> Option<(Vec<u8>, ScriptBuf)> {
     if w.len() < 3 {
         return None;

@@ -136,9 +136,10 @@ pub struct Deployment {
     pub batch: Option<BatchDeployment>,
     /// Where envelopes are published: the base profile's OP_RETURN output
     /// (default), the witness carrier of `docs/WITNESS-CARRIER.md`, or that
-    /// carrier under the drafted post-quantum rules (`witness-shrincs`,
-    /// its §9). A different carrier is a different, non-interoperable
-    /// deployment.
+    /// carrier under drafted post-quantum rules, the Hashcover branch's
+    /// (`witness-shrincs`, its §9) or the Waystone drafts'
+    /// (`witness-wayscript`, its §10). A different carrier is a different,
+    /// non-interoperable deployment.
     #[serde(default)]
     pub carrier: crate::carrier::CarrierMode,
 }

@@ -223,9 +223,9 @@ impl Relayer {
                 .map(|c| c.utxo.value)
         };
         match self.indexer.deployment.carrier {
-            CarrierMode::WitnessShrincs | CarrierMode::WitnessWayscript => bail!(
-                "the witness carrier under the drafted post-quantum rules (`witness-shrincs`) is published by family B's wallet (docs/WITNESS-CARRIER.md §9); family A reads it and does not publish it"
-            ),
+            m @ (CarrierMode::WitnessShrincs | CarrierMode::WitnessWayscript) => {
+                bail!("{}", crate::pq_carrier_refusal(m))
+            }
             CarrierMode::Witness => {
                 let key = self.funding.key(Chain::Receive, 0)?;
                 let p = sb_common::witness::build_pair(
@@ -326,12 +326,11 @@ impl Relayer {
     /// Serve until `max_requests` requests were answered (`None`: forever).
     /// The first replay happens here, before the first request.
     pub fn serve(&mut self, listener: TcpListener, max_requests: Option<u32>) -> Result<()> {
-        if matches!(
-            self.indexer.deployment.carrier,
-            CarrierMode::WitnessShrincs | CarrierMode::WitnessWayscript
-        ) {
+        let mode = self.indexer.deployment.carrier;
+        if mode.pq_rules().is_some() {
             bail!(
-                "the witness carrier under the drafted post-quantum rules (`witness-shrincs`) is published by family B's wallet (docs/WITNESS-CARRIER.md §9); family A reads it and does not publish it, so this relayer does not start"
+                "{}, so this relayer does not start",
+                crate::pq_carrier_refusal(mode)
             );
         }
         self.refresh()?;

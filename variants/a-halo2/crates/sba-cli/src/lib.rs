@@ -36,6 +36,20 @@ mod serve;
 /// The family this crate implements, as a deployment profile names it.
 pub const FAMILY: &str = sba_core::FAMILY;
 
+/// Family A's refusal of a witness carrier under drafted post-quantum
+/// rules, naming the deployment's own mode and its section of
+/// `docs/WITNESS-CARRIER.md`: family B's wallet publishes both, family A
+/// only reads them.
+pub fn pq_carrier_refusal(mode: CarrierMode) -> String {
+    let (name, section) = match mode {
+        CarrierMode::WitnessWayscript => ("witness-wayscript", "§10"),
+        _ => ("witness-shrincs", "§9"),
+    };
+    format!(
+        "the witness carrier under the drafted post-quantum rules (`{name}`) is published by family B's wallet (docs/WITNESS-CARRIER.md {section}); family A reads it and does not publish it"
+    )
+}
+
 /// Does this invocation belong to family A? `profile-new --family a-halo2`,
 /// or a `--profile` whose JSON carries `"family": "a-halo2"`.
 pub fn is_family_a(args: &[String]) -> bool {
@@ -914,9 +928,9 @@ impl Ctx {
                         tx_path.display()
                     );
                 }
-                CarrierMode::WitnessShrincs | CarrierMode::WitnessWayscript => bail!(
-                    "the witness carrier under the drafted post-quantum rules (`witness-shrincs`) is published by family B's wallet (docs/WITNESS-CARRIER.md §9); family A reads it and does not publish it"
-                ),
+                m @ (CarrierMode::WitnessShrincs | CarrierMode::WitnessWayscript) => {
+                    bail!("{}", pq_carrier_refusal(m))
+                }
             }
             return Ok(());
         }
@@ -934,9 +948,9 @@ impl Ctx {
                 let tx = self.pay(wallet, name, entry.outputs()?, fee_rate)?;
                 println!("broadcast {} ({} vB)", tx.compute_txid(), tx.vsize());
             }
-            CarrierMode::WitnessShrincs | CarrierMode::WitnessWayscript => bail!(
-                "the witness carrier under the drafted post-quantum rules (`witness-shrincs`) is published by family B's wallet (docs/WITNESS-CARRIER.md §9); family A reads it and does not publish it"
-            ),
+            m @ (CarrierMode::WitnessShrincs | CarrierMode::WitnessWayscript) => {
+                bail!("{}", pq_carrier_refusal(m))
+            }
         }
         Ok(())
     }
