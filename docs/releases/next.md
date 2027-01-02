@@ -64,3 +64,12 @@ remember them. The release's own file replaces this one when it is tagged.
   replay has not accepted its transfer (the anchor left the window before the carrier was mined) is reverted
   `K_min` blocks after the first such answer, where it stayed charged and pending for ever. The ledger entry
   gains an optional `carrier_in_chain_at`; older ledgers load unchanged.
+- **The relayer under a light chain source reads the kept pairs' blocks from the full source after `|`**
+  (item 7 of the review of #77): a light block holds the deployment's transactions alone and never shows a
+  conflicting spend of the relayer's coin, so under `light:<url>` alone a pair whose commit can never
+  confirm waited for ever, with its transfer's nullifiers, the fee vault's charge and a reclaim's locked
+  notes; the relayer now says so on its error output at start, and with `light:<url>|<full source>` the
+  pass reads the full source's blocks.
+- **The relayer's client waits a second, not three, between the tries of a reveal refused for a commit the
+  node has not seen** (item 9): at most four seconds inside the request where it was twelve; the kept pair
+  covers what the tries do not.

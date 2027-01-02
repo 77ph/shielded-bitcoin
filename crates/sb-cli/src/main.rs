@@ -3309,6 +3309,17 @@ fn main() -> Result<()> {
             )?;
             r.max_checks_per_minute = max_checks_per_minute;
             r.sync_interval = std::time::Duration::from_secs(sync_interval);
+            // a light block holds the deployment's transactions alone: the
+            // kept pairs' blocks are read from the full source after `|`
+            if ctx.chain.starts_with("light:") {
+                match ctx.full_chain_source()? {
+                    Some(full) => r.full = Some(full),
+                    None => eprintln!(
+                        "relay: the chain source `{}` is a light one with no full source after `|`: a light block holds the deployment's own transactions, so a kept pair whose commit can never confirm (its coin spent by another transaction) is never seen to end here, and its transfer's nullifiers, the fee vault's charge and a reclaim's locked notes wait with it; give `light:<url>|<full source>`",
+                        ctx.chain
+                    ),
+                }
+            }
             r.serve(listener, max_requests)?;
         }
         Cmd::Payouts {

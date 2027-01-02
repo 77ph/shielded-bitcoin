@@ -430,9 +430,11 @@ commit spends an output of such a dead pair's commit or reveal (a
 relayer short of confirmed coins chains its commits) spends an output
 that will never exist, which no block can show, and it is dropped in
 the same pass, down the chain (a light chain source hands over the
-deployment's transactions alone, so under one the conflict end never
-comes and the entry waits, and so do the fee vault's charge and a
-reclaim's locked notes behind it). While the tip is the one at which a
+deployment's transactions alone, so the blocks are read from the full
+source after `|` of a `light:` spec, at its tip; under a light source
+alone the conflict end never comes, the relayer says so on its error
+output at start, and the entry waits, and so do the fee vault's charge
+and a reclaim's locked notes behind it). While the tip is the one at which a
 pass read every block it needed, the blocks are not read again, and
 the node alone is asked. Short of either end, the reveal is sent again
 while the node lists the commit output unspent, and when the node
@@ -450,6 +452,10 @@ reveal is tried once at that moment (taken, the commit was in the
 node's mempool and the pair is complete; refused, the next refresh
 sends both), the transfer stands, and the relayer's client is given
 the reveal's txid; a refused reveal is no refusal of the pair either.
+A reveal refused for the missing commit right after the commit was
+taken is tried again a second apart, four more times at most, where a
+wallet waits three seconds between its tries: the wait is the client's,
+inside its request, and the kept pair covers what the tries do not.
 A pair's age ends nothing, not past the deployment's window either
 (the chain rejects the envelope then, and the reveal still returns the
 commit's coin); an entry from an older ledger, without the commit's
