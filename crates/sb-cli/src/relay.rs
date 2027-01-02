@@ -142,11 +142,23 @@ pub(crate) fn tx_fee(tx: &Transaction, value_of: impl Fn(&OutPoint) -> Option<u6
         .ok_or_else(|| anyhow!("fee: outputs exceed inputs"))
 }
 
+/// The pause between a relayer's tries of a reveal refused for a commit
+/// the node has not seen (`witness::REVEAL_PAUSE` is a wallet's, three
+/// seconds): the wait is the client's, inside its request, and the kept
+/// pair covers what the tries do not (the review of #77).
+pub const RELAY_REVEAL_PAUSE: Duration = Duration::from_secs(1);
+
 /// A running relayer: indexer, chain, fee wallet and the policy knobs.
 pub struct Relayer {
     pub indexer: Indexer,
     pub store: Box<dyn StateStore>,
     pub chain: Box<dyn ChainSource>,
+    /// The full chain source after `|` of a `light:` spec, when `chain` is
+    /// a light one: the kept pairs' blocks are read from it, since a light
+    /// block holds the deployment's transactions alone and never shows a
+    /// conflicting spend of the relayer's coin (the review of #77). None
+    /// when `chain` is full itself, or light with no full source named.
+    pub full: Option<Box<dyn ChainSource>>,
     pub publisher: Box<dyn Publisher>,
     pub funding: FundingWallet,
     pub wallet: Wallet,
@@ -203,6 +215,7 @@ impl Relayer {
             indexer,
             store,
             chain,
+            full: None,
             publisher,
             funding,
             wallet,
@@ -220,6 +233,12 @@ impl Relayer {
             sync_interval: Duration::from_secs(5),
             last_sync: None,
         })
+    }
+
+    /// The source the kept pairs' blocks are read from: the full one after
+    /// `|` when the chain source is light, else the chain source.
+    fn blocks_source(&self) -> &dyn ChainSource {
+        self.full.as_deref().unwrap_or(self.chain.as_ref())
     }
 
     /// Write the pending nullifiers and the payment times.
@@ -255,7 +274,13 @@ impl Relayer {
             self.kept_tip = None;
             return Ok(());
         }
-        let tip_id = self.chain.block_hash(tip)?.map(|h| (tip, h));
+        // under a light chain source the blocks come from the full source
+        // after `|`, at its own tip
+        let tip = match &self.full {
+            Some(full) => full.tip()?.height,
+            None => tip,
+        };
+        let tip_id = self.blocks_source().block_hash(tip)?.map(|h| (tip, h));
         let blocks_unchanged = tip_id.is_some() && tip_id == self.kept_tip;
         let mut keep = Vec::with_capacity(self.kept.len());
         let mut changed = false;
@@ -374,11 +399,14 @@ impl Relayer {
         // commit output, or of one of the commit's inputs by another
         // transaction, ends the pair once it is k_min deep, and is read
         // again next pass while shallower; `checked_to` advances over the
-        // deep blocks alone, so each is read once (a light source hands
-        // over the deployment's transactions: the reveal is one of them,
-        // a conflicting spend of the relayer's coin is not, and under such
-        // a source that end never comes)
+        // deep blocks alone, so each is read once, and over full blocks
+        // alone: a light source hands over the deployment's transactions
+        // (the reveal is one of them, a conflicting spend of the relayer's
+        // coin is not), so under such a source that end never comes, and
+        // a block it read is not marked read, for the full source a later
+        // pass may be given to read it
         let from = k.checked_to.max(k.at_height) + 1;
+        let partial = self.blocks_source().partial_blocks();
         let mut spent_at: Option<u32> = None;
         let mut conflict: Option<(u32, OutPoint)> = None;
         let mut read_to = from - 1;
@@ -390,10 +418,10 @@ impl Relayer {
             if blocks_unchanged {
                 break;
             }
-            let Some(hash) = self.chain.block_hash(h)? else {
+            let Some(hash) = self.blocks_source().block_hash(h)? else {
                 break;
             };
-            let block = self.chain.block(&hash)?;
+            let block = self.blocks_source().block(&hash)?;
             for t in &block.txdata {
                 if t.input.iter().any(|i| i.previous_output == funding) {
                     spent_at.get_or_insert(h);
@@ -416,7 +444,7 @@ impl Relayer {
             if spent_at.is_some() || conflict.is_some() {
                 break;
             }
-            if h <= deep_to {
+            if h <= deep_to && !partial {
                 k.checked_to = h;
             }
         }
@@ -820,7 +848,13 @@ impl Relayer {
             self.publisher.as_ref(),
             first.compute_txid(),
             reveal,
-            crate::witness::REVEAL_PAUSE,
+            // a kept pair is sent again by the next refresh: the client
+            // waits a second between tries here, not a wallet's three
+            if kept_hex.is_some() {
+                RELAY_REVEAL_PAUSE
+            } else {
+                crate::witness::REVEAL_PAUSE
+            },
         ) {
             Ok(t) => Ok(t),
             Err(e) if kept_hex.is_some() => {

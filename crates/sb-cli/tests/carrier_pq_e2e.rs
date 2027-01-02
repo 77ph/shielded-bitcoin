@@ -205,8 +205,20 @@ fn spawn_relay(relay_cli: &Cli, relay_dir: &Path) -> (KillOnDrop, String) {
 
 /// `spawn_relay` with global arguments (`--publish-via …`) before the command.
 fn spawn_relay_via(relay_cli: &Cli, relay_dir: &Path, global: &[&str]) -> (KillOnDrop, String) {
-    let server = Command::new(env!("CARGO_BIN_EXE_sb"))
-        .arg("--profile")
+    let (server, url, _) = spawn_relay_full(relay_cli, relay_dir, global, false);
+    (server, url)
+}
+
+/// `spawn_relay_via`, with the error output captured when `capture_err`
+/// (to read once the relayer has exited).
+fn spawn_relay_full(
+    relay_cli: &Cli,
+    relay_dir: &Path,
+    global: &[&str],
+    capture_err: bool,
+) -> (KillOnDrop, String, Option<std::process::ChildStderr>) {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_sb"));
+    cmd.arg("--profile")
         .arg(&relay_cli.profile)
         .arg("--data-dir")
         .arg(&relay_cli.data)
@@ -226,10 +238,13 @@ fn spawn_relay_via(relay_cli: &Cli, relay_dir: &Path, global: &[&str]) -> (KillO
             "--max-requests",
             "1",
         ])
-        .stdout(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
+        .stdout(std::process::Stdio::piped());
+    if capture_err {
+        cmd.stderr(std::process::Stdio::piped());
+    }
+    let server = cmd.spawn().unwrap();
     let mut server = KillOnDrop(server);
+    let err = server.0.stderr.take();
     let url = {
         use std::io::BufRead;
         let mut line = String::new();
@@ -239,7 +254,7 @@ fn spawn_relay_via(relay_cli: &Cli, relay_dir: &Path, global: &[&str]) -> (KillO
         let start = line.find("http://").unwrap();
         line[start..].split_whitespace().next().unwrap().to_string()
     };
-    (server, url)
+    (server, url, err)
 }
 
 /// One `GET /info` to a relayer: its one request, after which it exits.
@@ -1405,6 +1420,127 @@ fn carrier_under_the_drafted_rules_end_to_end() {
     assert!(relay_info(&relay_url19).contains("\"tip\""));
     assert!(server19.0.wait().unwrap().success());
     assert_eq!(kept_count(&ledger_path), 0);
+
+    // a relayer under a light chain source (the review of #77, item 7): a
+    // light block holds the deployment's transactions alone and never
+    // shows the spend of the relayer's coin by another transaction, so
+    // the kept pairs' blocks are read from the full source after `|`;
+    // under a light source alone the pair would wait for ever, and the
+    // relayer says so at start. `sb serve` over the fake node, on a copy
+    // of alice's state, is the light source
+    cli.ok(&["sync"]);
+    let (mut server20, relay_url20) = spawn_relay(&relay_cli, &relay_dir);
+    let relayed = cli.ok(&[
+        "send",
+        "--name",
+        "alice",
+        "--to",
+        &bob_shielded,
+        "--amount",
+        "100",
+        "--relay",
+        &relay_url20,
+    ]);
+    assert!(relayed.contains("relayed by"), "{relayed}");
+    assert!(server20.0.wait().unwrap().success());
+    let (light_commit, _) = check_pair(&shared);
+    assert_eq!(kept_count(&ledger_path), 1);
+    // the node loses the pair, and another transaction spends the
+    // commit's coin
+    shared.mempool.lock().unwrap().clear();
+    let coin = light_commit.input[0].previous_output;
+    let conflict = bitcoin::Transaction {
+        version: bitcoin::transaction::Version::TWO,
+        lock_time: bitcoin::absolute::LockTime::ZERO,
+        input: vec![bitcoin::TxIn {
+            previous_output: coin,
+            ..Default::default()
+        }],
+        output: vec![bitcoin::TxOut {
+            value: bitcoin::Amount::from_sat(1_000),
+            script_pubkey: script_of(&bob_funding),
+        }],
+    };
+    let posted = ureq::post(&format!("{}/tx", http.esplora_url()))
+        .send_string(&hex::encode(bitcoin::consensus::serialize(&conflict)))
+        .unwrap();
+    assert_eq!(posted.status(), 200);
+    shared.mine(3570);
+    shared.mine(3571);
+    cli.ok(&["sync"]);
+    let api_dir = dir.join("api");
+    std::fs::create_dir_all(&api_dir).unwrap();
+    for f in std::fs::read_dir(&cli.data).unwrap() {
+        let f = f.unwrap().path();
+        let name = f.file_name().unwrap().to_owned();
+        if name.to_str().unwrap().starts_with("state-") {
+            std::fs::copy(&f, api_dir.join(name)).unwrap();
+        }
+    }
+    let api = Command::new(env!("CARGO_BIN_EXE_sb"))
+        .arg("--profile")
+        .arg(&cli.profile)
+        .arg("--data-dir")
+        .arg(&api_dir)
+        .arg("--chain")
+        .arg(&cli.chain)
+        .args(["serve", "--listen", "127.0.0.1:0"])
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut api = KillOnDrop(api);
+    let api_url = {
+        use std::io::BufRead;
+        let mut line = String::new();
+        std::io::BufReader::new(api.0.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        let start = line.find("http://").unwrap();
+        line[start..].split_whitespace().next().unwrap().to_string()
+    };
+    // light alone: the pass reads light blocks, the conflict is not in
+    // them, the pair stays; the warning is on the error output
+    let light_alone = Cli {
+        data: relay_cli.data.clone(),
+        profile: relay_cli.profile.clone(),
+        chain: format!("light:{api_url}"),
+    };
+    let (mut server21, relay_url21, err21) = spawn_relay_full(
+        &light_alone,
+        &relay_dir,
+        &["--publish-via", &cli.chain],
+        true,
+    );
+    assert!(relay_info(&relay_url21).contains("\"tip\""));
+    assert!(server21.0.wait().unwrap().success());
+    let mut warned = String::new();
+    std::io::Read::read_to_string(&mut err21.unwrap(), &mut warned).unwrap();
+    assert!(
+        warned.contains("a light one with no full source after `|`"),
+        "{warned}"
+    );
+    assert_eq!(
+        kept_count(&ledger_path),
+        1,
+        "under a light source alone the conflict is never seen"
+    );
+    // light with the full source after `|`: the conflict is read from the
+    // full source, the pair is dropped and its nullifiers are free
+    let light_full = Cli {
+        data: relay_cli.data.clone(),
+        profile: relay_cli.profile.clone(),
+        chain: format!("light:{api_url}|{}", cli.chain),
+    };
+    let (mut server22, relay_url22) = spawn_relay(&light_full, &relay_dir);
+    assert!(relay_info(&relay_url22).contains("\"tip\""));
+    assert!(server22.0.wait().unwrap().success());
+    assert_eq!(
+        kept_count(&ledger_path),
+        0,
+        "the conflict is read from the full source after `|`"
+    );
+    assert_eq!(pending_count(&ledger_path), 0);
+    drop(api);
 }
 
 /// The pair under the Waystone drafts (`docs/WITNESS-CARRIER.md` §10):
