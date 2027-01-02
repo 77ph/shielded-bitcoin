@@ -98,6 +98,25 @@ fn balance(text: &str) -> u64 {
         .unwrap()
 }
 
+/// The commit output's value and address from the `witness carrier: commit
+/// output <value> sat to <address> …` line.
+fn commit_of(built: &str) -> (u64, String) {
+    let line = built
+        .lines()
+        .find(|l| l.starts_with("witness carrier"))
+        .unwrap();
+    let value: u64 = line.split_whitespace().nth(4).unwrap().parse().unwrap();
+    let address = line
+        .split(" to ")
+        .nth(1)
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .to_string();
+    (value, address)
+}
+
 fn outbox_label(text: &str) -> String {
     let path = field(text, "envelope (");
     Path::new(path)
@@ -891,6 +910,70 @@ fn carrier_under_the_drafted_rules_end_to_end() {
         status.contains(": backed") && !status.contains("breach"),
         "{status}"
     );
+
+    // a transfer's commit funded, then left past its anchor's window (100
+    // blocks): the chain would reject the envelope, and the entry's key
+    // signs the reveal alone, so the reveal is the one way the coin comes
+    // back to the wallet (#69, point 1; the review of #76)
+    let whole = balance(&cli.ok(&["scan", "--name", "alice"]));
+    let built = cli.ok(&[
+        "send",
+        "--name",
+        "alice",
+        "--to",
+        &bob_shielded,
+        "--amount",
+        "300",
+        "--no-broadcast",
+    ]);
+    // the template names the deadline: the funding's block and the
+    // reveal's tip at the latest
+    assert!(
+        built.contains("at the latest and the reveal at a tip of"),
+        "{built}"
+    );
+    let stale_label = outbox_label(&built);
+    let (value, commit_addr) = commit_of(&built);
+    cli.ok(&[
+        "fund-send",
+        "--name",
+        "bob",
+        "--to",
+        &commit_addr,
+        "--amount",
+        &value.to_string(),
+        "--fee-rate",
+        "1",
+    ]);
+    shared.mine(3201);
+    for salt in 3202..3305 {
+        shared.mine(salt);
+    }
+    cli.ok(&["sync"]);
+    // without --reveal: refused, and the way the coin comes back is named
+    let refused = cli.fails(
+        &["publish", &stale_label, "--name", "alice"],
+        "is outside the window",
+    );
+    assert!(refused.contains("--reveal"), "{refused}");
+    let stale = cli.ok(&["publish", &stale_label, "--name", "alice", "--reveal"]);
+    assert!(
+        stale.contains("WARNING: anchor") && stale.contains("reveal "),
+        "{stale}"
+    );
+    {
+        let pool = shared.mempool.lock().unwrap();
+        assert_eq!(pool.len(), 1, "the stale envelope's reveal");
+        let tx = &pool[0];
+        assert_eq!(tx.output.len(), 1, "the change alone: {tx:?}");
+        assert!(tx.output[0].value.to_sat() < value && tx.output[0].value.to_sat() > 0);
+    }
+    shared.mine(3305);
+    let synced = cli.ok(&["sync"]);
+    assert!(synced.contains("accepted: 0"), "{synced}");
+    // the transfer's inputs, locked by the build, come back by hand
+    assert!(balance(&cli.ok(&["scan", "--name", "alice"])) < whole);
+    assert_eq!(balance(&cli.ok(&["unlock", "--name", "alice"])), whole);
 }
 
 /// The pair under the Waystone drafts (`docs/WITNESS-CARRIER.md` §10):

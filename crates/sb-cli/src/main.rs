@@ -1432,6 +1432,19 @@ impl Ctx {
                     "fund that address with at least {value} sat from any wallet, then reveal from this one:"
                 );
                 println!("  sb publish {label} --name <this wallet> --reveal");
+                if let Some(h_anchor) = envelope_anchor(&envelope) {
+                    // the reveal must be broadcast while the anchor is inside
+                    // the window (a tip of h_anchor + W - 1 at the latest) with
+                    // the funding anchor_depth deep: its block at
+                    // h_anchor + W - anchor_depth at the latest (#69)
+                    let w = self.deployment.window_w;
+                    let depth = self.deployment.anchor_depth;
+                    println!(
+                        "  with the funding in a block at height {} at the latest and the reveal at a tip of {} at the latest: the anchor {h_anchor} leaves the window W={w} after that, the chain rejects the envelope, and the reveal then only brings the coin back to this wallet",
+                        (h_anchor + w).saturating_sub(depth),
+                        (h_anchor + w).saturating_sub(1)
+                    );
+                }
                 None
             }
             PublishMode::Outbox => {
@@ -1518,17 +1531,24 @@ impl Ctx {
     /// rejects the transfer and the carrier was paid for nothing: an outbox
     /// entry that waited too long is refused here, to be built afresh.
     fn check_anchor_window(&self, envelope: &[u8]) -> Result<()> {
-        let Some(h_anchor) = envelope_anchor(envelope) else {
-            return Ok(());
-        };
-        let tip = self.chain_source()?.tip()?.height;
-        let w = self.deployment.window_w;
-        if (h_anchor as u64 + w as u64) < tip as u64 + 1 {
+        if let Some((h_anchor, w, tip)) = self.anchor_window_left(envelope)? {
             bail!(
                 "anchor {h_anchor} is outside the window W={w} at tip {tip}: the chain would reject this transfer; release its inputs with `sb unlock --name <wallet>` and build it afresh"
             );
         }
         Ok(())
+    }
+
+    /// Has the envelope's anchor left the window at the chain source's tip?
+    /// `(h_anchor, W, tip)` when it has; none for an envelope without an
+    /// anchor (a mint) or one still inside.
+    fn anchor_window_left(&self, envelope: &[u8]) -> Result<Option<(u32, u32, u32)>> {
+        let Some(h_anchor) = envelope_anchor(envelope) else {
+            return Ok(None);
+        };
+        let tip = self.chain_source()?.tip()?.height;
+        let w = self.deployment.window_w;
+        Ok(((h_anchor as u64 + w as u64) < tip as u64 + 1).then_some((h_anchor, w, tip)))
     }
 
     /// Commit and reveal from the wallet's fee coins (`docs/WITNESS-CARRIER.md` §3).
@@ -3159,8 +3179,42 @@ fn main() -> Result<()> {
                 }
             }
             // an entry that waited past its anchor's window is refused
-            // before anything is paid for it
-            ctx.check_anchor_window(&hex::decode(&entry.envelope)?)?;
+            // before anything is paid for it. Under the drafted rules an
+            // entry with a reveal key is the exception (#69, point 1): its
+            // key signs the reveal and nothing else, so the reveal is the
+            // one way a coin at the commit address comes back to the wallet;
+            // `--reveal` goes on past the window with a warning, the chain
+            // rejects the envelope, the coin returns as the change, less
+            // the fee, and the inputs are released by hand
+            let keyed = ctx.deployment.carrier.pq_rules().is_some()
+                && entry
+                    .carrier_pq
+                    .as_ref()
+                    .is_some_and(|r| r.revealed.is_none());
+            let envelope = hex::decode(&entry.envelope)?;
+            match ctx.anchor_window_left(&envelope)? {
+                None => {}
+                Some((h_anchor, w, tip)) if reveal && keyed => {
+                    let extra = entry.extra_outputs()?;
+                    if !extra.is_empty() {
+                        bail!(
+                            "anchor {h_anchor} is outside the window W={w} at tip {tip}: the chain would reject this envelope, and its reveal would pay {} extra output(s) for it; release its inputs with `sb unlock --name {name}` and build it afresh",
+                            extra.len()
+                        );
+                    }
+                    eprintln!(
+                        "WARNING: anchor {h_anchor} is outside the window W={w} at tip {tip}: the chain will reject this envelope; the reveal spends the coin at the commit address back to this wallet's change address, less the fee, and pays nothing else; then release the inputs with `sb unlock --name {name}` and build the transfer afresh"
+                    );
+                }
+                Some((h_anchor, w, tip)) => bail!(
+                    "anchor {h_anchor} is outside the window W={w} at tip {tip}: the chain would reject this transfer; release its inputs with `sb unlock --name {name}` and build it afresh{}",
+                    if keyed {
+                        "; a coin at its commit address comes back to this wallet through `sb publish <label> --reveal`"
+                    } else {
+                        ""
+                    }
+                ),
+            }
             if reveal {
                 let mut w = ctx.wallet(&name)?;
                 if ctx.deployment.carrier.pq_rules().is_some() {

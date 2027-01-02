@@ -31,4 +31,7 @@ remember them. The release's own file replaces this one when it is tagged.
 - **A first `--reveal` finds its funding at any depth** (#69, point 1): the funding's block is the one
   the publisher names, confirmed in the chain source's block at that height, instead of a walk back
   through the deployment's window that refused an older funding for good. A `light:` chain source is
-  refused for this first reveal unless a full source follows `|`, which is then read.
+  refused for this first reveal unless a full source follows `|`, which is then read. A funded
+  transfer whose anchor has left the window is revealed all the same, with a warning: the chain
+  rejects the envelope and the coin comes back to the wallet as the change; the template prints the
+  deadline for the funding's block and the reveal.
