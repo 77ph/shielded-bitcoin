@@ -2088,8 +2088,8 @@ fn find_vault_key(
     current: &bitcoin::ScriptBuf,
     upto: u32,
     further: u32,
-) -> Result<Option<(u32, Vec<(u32, sb_shrincs::Key)>)>> {
-    let mut keys: Vec<(u32, sb_shrincs::Key)> = Vec::new();
+) -> Result<Option<(u32, VaultKeys)>> {
+    let mut keys: VaultKeys = Vec::new();
     let mut found = None;
     let mut i = 0u32;
     loop {
