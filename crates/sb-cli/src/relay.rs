@@ -25,7 +25,7 @@ use bitcoin::{OutPoint, Transaction, Txid};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use sb_indexer::carrier::{CarrierMode, MEMO_MAGIC, carrier_output, memo_output};
+use sb_indexer::carrier::{MEMO_MAGIC, carrier_output, memo_output};
 use sb_indexer::{ChainSource, Indexer, StateStore, TransferCheck};
 use sb_primitives::Fr;
 use sb_wallet::Wallet;
@@ -381,7 +381,7 @@ impl Relayer {
         };
         if self.indexer.deployment.carrier.is_witness() {
             let mut pq_record = None;
-            let p = if self.indexer.deployment.carrier == CarrierMode::WitnessShrincs {
+            let p = if let Some(rules) = self.indexer.deployment.carrier.pq_rules() {
                 // the key derived for this pair (`docs/WITNESS-CARRIER.md`
                 // §9); a relayer keeps no outbox, so the signed reveal's
                 // bytes go to its ledger instead, from where a refused
@@ -395,6 +395,7 @@ impl Relayer {
                     memo,
                     self.fee_rate,
                     self.network,
+                    rules,
                 )?;
                 pq_record = Some(p.record);
                 crate::witness::Published {

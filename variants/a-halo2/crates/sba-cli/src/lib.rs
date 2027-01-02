@@ -914,7 +914,7 @@ impl Ctx {
                         tx_path.display()
                     );
                 }
-                CarrierMode::WitnessShrincs => bail!(
+                CarrierMode::WitnessShrincs | CarrierMode::WitnessWayscript => bail!(
                     "the witness carrier under the drafted post-quantum rules (`witness-shrincs`) is published by family B's wallet (docs/WITNESS-CARRIER.md §9); family A reads it and does not publish it"
                 ),
             }
@@ -934,7 +934,7 @@ impl Ctx {
                 let tx = self.pay(wallet, name, entry.outputs()?, fee_rate)?;
                 println!("broadcast {} ({} vB)", tx.compute_txid(), tx.vsize());
             }
-            CarrierMode::WitnessShrincs => bail!(
+            CarrierMode::WitnessShrincs | CarrierMode::WitnessWayscript => bail!(
                 "the witness carrier under the drafted post-quantum rules (`witness-shrincs`) is published by family B's wallet (docs/WITNESS-CARRIER.md §9); family A reads it and does not publish it"
             ),
         }

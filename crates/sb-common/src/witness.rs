@@ -19,7 +19,10 @@ use bitcoin::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::carrier::{envelope_tapscript, envelope_tapscript_shrincs, memo_output};
+use crate::carrier::{
+    PqRules, envelope_tapscript, envelope_tapscript_shrincs, envelope_tapscript_wayscript,
+    memo_output,
+};
 
 use crate::funding::{Coin, DUST_LIMIT, FundingKey, FundingState, FundingWallet, Publisher};
 
@@ -238,23 +241,47 @@ pub struct CommitmentPq {
     /// The leaf's tapleaf hash, which is the P2MR output's root.
     pub root: [u8; 32],
     pub address: Address,
+    /// Which drafted rules the leaf, the control block, the message and
+    /// the signature follow.
+    pub rules: PqRules,
 }
 
-/// The bytes a carrier key's one signature takes: its first leaf, stateful.
-fn carrier_sig_len() -> usize {
-    sb_shrincs::stateful_signature_len(sb_shrincs::Structure::carrier(), 0)
-        .expect("counter 0 is within a carrier key")
+/// The bytes a carrier key's one signature takes: its first leaf, stateful;
+/// under Wayscript one more, the hash-type byte.
+fn carrier_sig_len(rules: PqRules) -> usize {
+    let body = sb_shrincs::stateful_signature_len(sb_shrincs::Structure::carrier(), 0)
+        .expect("counter 0 is within a carrier key");
+    match rules {
+        PqRules::Branch => body,
+        PqRules::Wayscript => body + 1,
+    }
 }
 
 impl CommitmentPq {
-    pub fn new(envelope: &[u8], key: &[u8; sb_shrincs::PUBLIC_KEY_SIZE], network: Network) -> Self {
-        let script = envelope_tapscript_shrincs(envelope, key);
-        let root = sb_shrincs::script::tapleaf_hash(&script);
+    pub fn new(
+        envelope: &[u8],
+        key: &[u8; sb_shrincs::PUBLIC_KEY_SIZE],
+        network: Network,
+        rules: PqRules,
+    ) -> Self {
+        let (script, root) = match rules {
+            PqRules::Branch => {
+                let script = envelope_tapscript_shrincs(envelope, key);
+                let root = sb_shrincs::script::tapleaf_hash(&script);
+                (script, root)
+            }
+            PqRules::Wayscript => {
+                let script = envelope_tapscript_wayscript(envelope, key);
+                let root = sb_shrincs::wayscript::tapleaf_hash(&script);
+                (script, root)
+            }
+        };
         let address = sb_shrincs::script::p2mr_address(&root, network);
         CommitmentPq {
             script,
             root,
             address,
+            rules,
         }
     }
 
@@ -264,20 +291,26 @@ impl CommitmentPq {
 
     /// The key the leaf names.
     pub fn key(&self) -> [u8; sb_shrincs::PUBLIC_KEY_SIZE] {
+        // after the push's length byte; under Wayscript after the key-type
+        // byte too
+        let start = match self.rules {
+            PqRules::Branch => 1,
+            PqRules::Wayscript => 2,
+        };
         let mut k = [0u8; sb_shrincs::PUBLIC_KEY_SIZE];
-        k.copy_from_slice(&self.script.as_bytes()[1..1 + sb_shrincs::PUBLIC_KEY_SIZE]);
+        k.copy_from_slice(&self.script.as_bytes()[start..start + sb_shrincs::PUBLIC_KEY_SIZE]);
         k
     }
 
-    /// `[signature, leaf, control block]`, the control block the one byte
-    /// `0xc1` (leaf version `0xc0`, the bit the rules require set, no path).
+    /// `[signature, leaf, control block]`, the control block one byte and no
+    /// path: `0xc1` under the branch (leaf version `0xc0`, the bit the rules
+    /// require set), `0xc2` under Wayscript (the leaf version, whole).
     fn witness(&self, sig: &[u8]) -> Witness {
-        sb_shrincs::script::witness(
-            &[],
-            sig,
-            &self.script,
-            &sb_shrincs::script::control_block(&[]),
-        )
+        let control = match self.rules {
+            PqRules::Branch => sb_shrincs::script::control_block(&[]),
+            PqRules::Wayscript => sb_shrincs::wayscript::control_block(&[]),
+        };
+        sb_shrincs::script::witness(&[], sig, &self.script, &control)
     }
 
     /// The reveal with a placeholder signature of the right size, and its
@@ -313,7 +346,7 @@ impl CommitmentPq {
             }],
             output: outputs,
         };
-        tx.input[0].witness = self.witness(&vec![0u8; carrier_sig_len()]);
+        tx.input[0].witness = self.witness(&vec![0u8; carrier_sig_len(self.rules)]);
         let fee = tx.vsize() as u64 * fee_rate;
         if value < extra_sum + fee + DUST_LIMIT {
             bail!(
@@ -322,11 +355,7 @@ impl CommitmentPq {
         }
         let last = tx.output.len() - 1;
         tx.output[last].value = Amount::from_sat(value - extra_sum - fee);
-        let prevout = TxOut {
-            value: Amount::from_sat(value),
-            script_pubkey: self.script_pubkey(),
-        };
-        let msg = sb_shrincs::sighash::script_path(&tx, 0, &[prevout], &self.root);
+        let msg = self.message_of(&tx, value);
         Ok((tx, msg))
     }
 
@@ -355,7 +384,10 @@ impl CommitmentPq {
                 "the reveal's message is not the recorded one; the key signs only what is on record (one key, one message)"
             );
         }
-        let sig = key.sign_stateful(&msg, 0)?;
+        let sig = match self.rules {
+            PqRules::Branch => key.sign_stateful(&msg, 0)?,
+            PqRules::Wayscript => sb_shrincs::wayscript::sign_stateful(key, &msg, 0)?,
+        };
         tx.input[0].witness = self.witness(&sig);
         Ok(())
     }
@@ -368,7 +400,17 @@ impl CommitmentPq {
             value: Amount::from_sat(value),
             script_pubkey: self.script_pubkey(),
         };
-        sb_shrincs::sighash::script_path(tx, 0, &[prevout], &self.root)
+        match self.rules {
+            PqRules::Branch => sb_shrincs::sighash::script_path(tx, 0, &[prevout], &self.root),
+            PqRules::Wayscript => sb_shrincs::wayscript::sighash(
+                tx,
+                0,
+                &[prevout],
+                &self.root,
+                &[],
+                &sb_shrincs::wayscript::pubkey(&self.key()),
+            ),
+        }
     }
 
     /// What the commit output must hold for a reveal with these outputs at
@@ -395,7 +437,7 @@ impl CommitmentPq {
             }],
             output: outputs,
         };
-        tx.input[0].witness = self.witness(&vec![0u8; carrier_sig_len()]);
+        tx.input[0].witness = self.witness(&vec![0u8; carrier_sig_len(self.rules)]);
         extra_sum + tx.vsize() as u64 * fee_rate + DUST_LIMIT
     }
 }
@@ -459,6 +501,13 @@ pub fn carrier_salt(f: &CarrierKeyFields) -> [u8; 32] {
 /// not the entry's own, and the message once signed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CarrierPqRecord {
+    /// The rules the pair was built under. A record is read back only
+    /// under a deployment of the same rules ([`Self::check`]): the key it
+    /// names was derived for these rules' message and signs no other.
+    /// Absent in records written before the Waystone mode existed, which
+    /// were all the branch's.
+    #[serde(default)]
+    pub rules: PqRules,
     /// Hex of [`CarrierKeyFields::commit_id`].
     pub commit_id: String,
     /// Hex of the salt, for the check that the fields still hash to it.
@@ -491,8 +540,9 @@ pub struct CarrierPqRecord {
 }
 
 impl CarrierPqRecord {
-    pub fn new(f: &CarrierKeyFields, salt: &[u8; 32]) -> Self {
+    pub fn new(f: &CarrierKeyFields, salt: &[u8; 32], rules: PqRules) -> Self {
         CarrierPqRecord {
+            rules,
             commit_id: hex::encode(f.commit_id),
             salt: hex::encode(salt),
             change: f.change.to_string(),
@@ -561,11 +611,21 @@ impl CarrierPqRecord {
             .require_network(network)?)
     }
 
-    /// Does the salt still hash from these fields? Refuses a reveal whose
-    /// fields were changed after the key was derived (another fee rate,
-    /// another change): the key would not be the leaf's, and the rule that
-    /// one key meets one message holds by construction.
-    pub fn check(&self, f: &CarrierKeyFields) -> Result<[u8; 32]> {
+    /// Does the salt still hash from these fields, and is the record of
+    /// the deployment's rules? Refuses a reveal whose fields were changed
+    /// after the key was derived (another fee rate, another change): the
+    /// key would not be the leaf's, and the rule that one key meets one
+    /// message holds by construction. Refuses a record made under the
+    /// other rules before any key is derived: the same salt under other
+    /// rules is another key, and the commit's leaf is the record's rules'.
+    pub fn check(&self, f: &CarrierKeyFields, rules: PqRules) -> Result<[u8; 32]> {
+        if self.rules != rules {
+            bail!(
+                "the record was made under {:?} rules and this deployment runs {:?}: a reveal is signed under the rules its commit was built under, by the deployment that built it",
+                self.rules,
+                rules
+            );
+        }
         let salt = carrier_salt(f);
         if hex::encode(salt) != self.salt {
             bail!(
@@ -603,8 +663,14 @@ pub fn build_pair_pq(
     memo: Option<&[u8]>,
     fee_rate: u64,
     network: Network,
+    rules: PqRules,
 ) -> Result<PublishedPq> {
-    let zero = CommitmentPq::new(envelope, &[0u8; sb_shrincs::PUBLIC_KEY_SIZE], network);
+    let zero = CommitmentPq::new(
+        envelope,
+        &[0u8; sb_shrincs::PUBLIC_KEY_SIZE],
+        network,
+        rules,
+    );
     let value = zero.required_value(&extra, memo, fee_rate);
     let output = |spk: ScriptBuf| {
         vec![TxOut {
@@ -624,9 +690,9 @@ pub fn build_pair_pq(
         commit_id: &commit_id,
     };
     let salt = carrier_salt(&fields);
-    let mut record = CarrierPqRecord::new(&fields, &salt);
-    let key = fw.carrier_pq_key(&salt)?;
-    let c = CommitmentPq::new(envelope, key.public(), network);
+    let mut record = CarrierPqRecord::new(&fields, &salt, rules);
+    let key = fw.carrier_pq_key(&salt, rules)?;
+    let c = CommitmentPq::new(envelope, key.public(), network, rules);
     let (commit, next2) = fw.build_tx(coins, state, output(c.script_pubkey()), fee_rate)?;
     let same = next2 == next
         && commit.input.len() == commit0.input.len()
@@ -924,6 +990,126 @@ mod tests {
     }
 
     #[test]
+    fn the_pair_under_the_waystone_drafts() {
+        use crate::carrier::CarrierMode;
+        let fw = FundingWallet::new([3u8; 32], Network::Regtest);
+        let mut env = vec![0u8; 700];
+        env[..4].copy_from_slice(&CANDIDATE_PREFIX);
+        let coins = vec![Coin {
+            utxo: Utxo {
+                outpoint: OutPoint {
+                    txid: Txid::all_zeros(),
+                    vout: 0,
+                },
+                value: 50_000,
+                confirmed: true,
+            },
+            chain: Chain::Receive,
+            index: 0,
+        }];
+        let p = build_pair_pq(
+            &fw,
+            &coins,
+            FundingState::default(),
+            &env,
+            vec![],
+            None,
+            2,
+            Network::Regtest,
+            PqRules::Wayscript,
+        )
+        .unwrap();
+        // the commit pays a P2MR output whose root is the Wayscript leaf's
+        // hash; the reveal spends it with [signature ‖ 0x01, leaf, 0xc2]
+        let vout = p.reveal.input[0].previous_output.vout as usize;
+        let out = &p.commit.output[vout];
+        let root = sb_shrincs::script::p2mr_root(&out.script_pubkey).unwrap();
+        let w = &p.reveal.input[0].witness;
+        assert_eq!(w.len(), 3);
+        assert_eq!(w.nth(2), Some(&[0xc2u8][..]));
+        let (sig, leaf) = sb_shrincs::wayscript::leaf_of_witness(w).unwrap();
+        assert_eq!(sig.len(), 549);
+        assert_eq!(*sig.last().unwrap(), sb_shrincs::wayscript::SIGHASH_ALL);
+        assert_eq!(sb_shrincs::wayscript::tapleaf_hash(&leaf), root);
+        assert_eq!(&leaf.as_bytes()[..2], &[0x31, 0x40]);
+        assert_eq!(&leaf.as_bytes()[50..53], &[0xac, 0x00, 0x63]);
+        // the signature verifies under Wayscript's message for the leaf's
+        // key, and under nothing else: not the branch's message, not the
+        // branch's context
+        let pubkey = leaf.as_bytes()[1..50].to_vec();
+        let msg = sb_shrincs::wayscript::sighash(
+            &p.reveal,
+            0,
+            std::slice::from_ref(out),
+            &root,
+            &[],
+            &pubkey,
+        );
+        assert!(sb_shrincs::wayscript::verify(&pubkey, &msg, &sig));
+        let branch_msg =
+            sb_shrincs::sighash::script_path(&p.reveal, 0, std::slice::from_ref(out), &root);
+        assert_ne!(branch_msg, msg);
+        let pk: [u8; 48] = pubkey[1..].try_into().unwrap();
+        assert!(!sb_shrincs::verify(&pk, &msg, &sig[..548]));
+        assert!(!sb_shrincs::verify(&pk, &branch_msg, &sig[..548]));
+        // the rule locates the envelope, and the other rules see nothing
+        let located = CarrierMode::WitnessWayscript
+            .extract(&p.reveal, &CANDIDATE_PREFIX)
+            .unwrap()
+            .unwrap();
+        assert_eq!(located.envelope, env);
+        assert!(
+            CarrierMode::WitnessShrincs
+                .extract(&p.reveal, &CANDIDATE_PREFIX)
+                .is_none()
+        );
+        assert!(
+            CarrierMode::Witness
+                .extract(&p.reveal, &CANDIDATE_PREFIX)
+                .is_none()
+        );
+        // the same salt under the branch's rules is another key: one key
+        // never meets the two messages
+        let salt: [u8; 32] = hex::decode(&p.record.salt).unwrap().try_into().unwrap();
+        assert_eq!(
+            fw.carrier_pq_key(&salt, PqRules::Wayscript)
+                .unwrap()
+                .public(),
+            &pk
+        );
+        assert_ne!(
+            fw.carrier_pq_key(&salt, PqRules::Branch).unwrap().public(),
+            &pk
+        );
+        // the record and the fail-closed signer work as under the branch
+        assert!(p.record.reveal_hex.is_some() && p.record.funding.is_some());
+        assert_eq!(p.record.rules, PqRules::Wayscript);
+        // a record written before the Waystone mode existed reads as the
+        // branch's
+        let old: CarrierPqRecord =
+            serde_json::from_str(r#"{"commit_id":"00","salt":"00","change":"x","fee_rate":1}"#)
+                .unwrap();
+        assert_eq!(old.rules, PqRules::Branch);
+        assert!(
+            serde_json::to_string(&p.record)
+                .unwrap()
+                .contains("\"rules\":\"wayscript\"")
+        );
+        let c = CommitmentPq::new(&env, &pk, Network::Regtest, PqRules::Wayscript);
+        assert_eq!(c.key(), pk);
+        assert_eq!(c.root, root);
+        assert_eq!(c.message_of(&p.reveal, out.value.to_sat()), msg);
+        let key = fw.carrier_pq_key(&salt, PqRules::Wayscript).unwrap();
+        let mut again = p.reveal.clone();
+        let e = c
+            .sign(&key, &mut again, out.value.to_sat(), &[0u8; 32])
+            .unwrap_err();
+        assert!(e.to_string().contains("only what is on record"));
+        c.sign(&key, &mut again, out.value.to_sat(), &msg).unwrap();
+        assert_eq!(again, p.reveal, "signing again gives the same bytes");
+    }
+
+    #[test]
     fn the_pair_under_the_drafted_rules_is_one_key_one_message() {
         use crate::carrier::CarrierMode;
         let fw = FundingWallet::new([3u8; 32], Network::Regtest);
@@ -956,6 +1142,7 @@ mod tests {
                 Some(memo),
                 fee_rate,
                 Network::Regtest,
+                PqRules::Branch,
             )
             .unwrap()
         };
@@ -1031,13 +1218,28 @@ mod tests {
             fee_rate: 2,
             commit_id: &id,
         };
-        let salt = p.record.check(&f).unwrap();
+        let salt = p.record.check(&f, PqRules::Branch).unwrap();
+        // the record crossing into a deployment of the other rules is
+        // refused before a key is derived
+        assert!(
+            p.record
+                .check(&f, PqRules::Wayscript)
+                .unwrap_err()
+                .to_string()
+                .contains("made under Branch rules")
+        );
+        let mut crossed = p.record.clone();
+        crossed.rules = PqRules::Wayscript;
+        assert!(crossed.check(&f, PqRules::Branch).is_err());
         assert_eq!(hex::encode(salt), p.record.salt);
-        assert_eq!(fw.carrier_pq_key(&salt).unwrap().public(), &pk);
+        assert_eq!(
+            fw.carrier_pq_key(&salt, PqRules::Branch).unwrap().public(),
+            &pk
+        );
         let other_fee = CarrierKeyFields { fee_rate: 3, ..f };
         assert!(
             p.record
-                .check(&other_fee)
+                .check(&other_fee, PqRules::Branch)
                 .unwrap_err()
                 .to_string()
                 .contains("never re-signed")
@@ -1047,11 +1249,11 @@ mod tests {
             change: &other_change,
             ..f
         };
-        assert!(p.record.check(&f2).is_err());
+        assert!(p.record.check(&f2, PqRules::Branch).is_err());
         // a key that is not the leaf's is refused before anything is signed
-        let c = CommitmentPq::new(&env, &pk, Network::Regtest);
+        let c = CommitmentPq::new(&env, &pk, Network::Regtest, PqRules::Branch);
         assert_eq!(c.key(), pk);
-        let stranger = fw.carrier_pq_key(&[9u8; 32]).unwrap();
+        let stranger = fw.carrier_pq_key(&[9u8; 32], PqRules::Branch).unwrap();
         let (mut tx, m) = c
             .reveal_message(
                 OutPoint {
@@ -1073,7 +1275,7 @@ mod tests {
         );
         // and the leaf's own key signs only the message on record: another
         // message is refused before any signature exists
-        let own = fw.carrier_pq_key(&salt).unwrap();
+        let own = fw.carrier_pq_key(&salt, PqRules::Branch).unwrap();
         let e = c.sign(&own, &mut tx, value, &[0u8; 32]).unwrap_err();
         assert!(e.to_string().contains("only what is on record"));
         assert!(tx.input[0].witness.nth(0).unwrap().iter().all(|b| *b == 0));

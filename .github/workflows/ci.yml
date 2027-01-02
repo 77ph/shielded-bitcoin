@@ -79,6 +79,13 @@ jobs:
         env:
           CC_x86_64_unknown_linux_musl: musl-gcc
       - run: file target/x86_64-unknown-linux-musl/release/sb && target/x86_64-unknown-linux-musl/release/sb --version
+      # every path dependency of a published crate is published too
+      # (docs/RELEASES.md); then the check's own test: a list without
+      # sb-shrincs, the crate #51 brought in, must fail and name it
+      - run: scripts/publish-crates.sh --folders | python3 scripts/publish_list_check.py
+      - run: >-
+          out=$(scripts/publish-crates.sh --folders | grep -vx crates/sb-shrincs | python3 scripts/publish_list_check.py) && exit 1;
+          echo "$out" && echo "$out" | grep -q 'crates/sb-common depends on crates/sb-shrincs,'
   # The accumulated replay proof's recursion end to end in the mock prover
   # (docs/REPLAY-PROOF-A.md §3.3–3.8), weekly and on demand: the `#[ignore]`d
   # tests of `sba-replay` that fit a hosted runner (k ≤ 17, minutes each) —

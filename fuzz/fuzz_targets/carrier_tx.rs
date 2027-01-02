@@ -19,6 +19,7 @@ fuzz_target!(|data: &[u8]| {
             CarrierMode::OpReturn,
             CarrierMode::Witness,
             CarrierMode::WitnessShrincs,
+            CarrierMode::WitnessWayscript,
         ] {
             let r = mode.extract(&tx, prefix);
             assert_eq!(r.is_some(), mode.is_carrier(&tx, prefix));

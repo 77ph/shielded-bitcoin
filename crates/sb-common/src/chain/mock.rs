@@ -96,6 +96,31 @@ pub fn carrier_tx_witness_shrincs(envelope: &[u8], nonce: u32, outputs: Vec<TxOu
     }
 }
 
+/// [`carrier_tx_witness_shrincs`] under the Waystone drafts: the leaf's
+/// head is `<0x40 ‖ key> OP_CHECKSIG`, the control block `0xc2`, the
+/// signature 549 bytes with its hash-type byte.
+pub fn carrier_tx_witness_wayscript(
+    envelope: &[u8],
+    nonce: u32,
+    outputs: Vec<TxOut>,
+) -> Transaction {
+    let key = [0x42u8; sb_shrincs::PUBLIC_KEY_SIZE];
+    let script = crate::carrier::envelope_tapscript_wayscript(envelope, &key);
+    let mut w = Witness::new();
+    w.push([1u8; 549]);
+    w.push(script.as_bytes());
+    w.push([0xc2u8]);
+    let mut input = fake_input(nonce);
+    input.script_sig = ScriptBuf::new();
+    input.witness = w;
+    Transaction {
+        version: Version::TWO,
+        lock_time: LockTime::ZERO,
+        input: vec![input],
+        output: outputs,
+    }
+}
+
 /// A transaction whose only output is the carrier for `envelope`; `nonce`
 /// makes repeated publications of the same envelope distinct transactions.
 pub fn carrier_tx(envelope: &[u8], nonce: u32) -> Transaction {

@@ -197,6 +197,7 @@ fn main() -> Result<()> {
                 None,
                 FEE_RATE,
                 Network::Regtest,
+                sb_common::carrier::PqRules::Branch,
             )?;
             let (vout, out) = p
                 .commit

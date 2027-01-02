@@ -291,11 +291,18 @@ impl FundingWallet {
     /// [`crate::witness::carrier_salt`] over everything that fixes the
     /// reveal's message apart from the key, so one key meets one message
     /// and keeps no counter (`docs/POST-QUANTUM.md` §5.1e); the info is
-    /// `sb/v1/carrier/shrincs/<salt hex>`, the tree [`sb_shrincs::Structure::carrier`].
-    pub fn carrier_pq_key(&self, salt: &[u8; 32]) -> Result<sb_shrincs::Key> {
+    /// `<rules' prefix>/<salt hex>` ([`crate::carrier::PqRules::key_info`]:
+    /// `sb/v1/carrier/shrincs` or `sb/v1/carrier/wayscript`, so that the
+    /// same fields under the other rules give another key and no key meets
+    /// two messages), the tree [`sb_shrincs::Structure::carrier`].
+    pub fn carrier_pq_key(
+        &self,
+        salt: &[u8; 32],
+        rules: crate::carrier::PqRules,
+    ) -> Result<sb_shrincs::Key> {
         Ok(sb_shrincs::Key::derive(
             &self.seed,
-            &format!("sb/v1/carrier/shrincs/{}", hex::encode(salt)),
+            &format!("{}/{}", rules.key_info(), hex::encode(salt)),
             sb_shrincs::Structure::carrier(),
         )?)
     }
@@ -522,6 +529,19 @@ pub trait Publisher {
     /// spent whose spender it cannot return included — is an error, never
     /// a shorter list.
     fn spenders_seen(&self, address: &Address, outpoints: &[OutPoint]) -> Result<Vec<Transaction>>;
+
+    /// Does [`Self::spenders_seen`] return every transaction that spends
+    /// from `address`, confirmed or in the node's mempool, and not only
+    /// the spenders of the outpoints named? A one-time key's guard
+    /// proves a negative ("this leaf never signed") from that list, and
+    /// a backend that cannot give the whole list cannot prove it: the
+    /// caller refuses rather than signs. Esplora (address history, paged
+    /// to its end) and Electrum (`get_history`) can; Core's
+    /// `scantxoutset` RPC without a wallet cannot list an address's
+    /// spent history.
+    fn address_history_complete(&self) -> bool {
+        false
+    }
 }
 
 fn tx_from_hex(hex: &str) -> Result<Transaction> {
@@ -581,10 +601,25 @@ impl Publisher for EsploraPublisher {
     }
 
     /// `/tx/:txid/outspend/:vout` for every outpoint (exact, one answer
-    /// each, confirmed or not), plus `/address/:addr/txs/mempool` (which
-    /// Esplora caps, so it is the extra, not the ground); `/tx/:txid/hex`
-    /// for each spender.
+    /// each, confirmed or not), plus `/address/:addr/txs/mempool` and the
+    /// address's confirmed history (`/address/:addr/txs/chain`, paged
+    /// through to its end): the spenders of coins the caller cannot
+    /// name, for a one-time key's address. Both lists are checked against
+    /// the counts `/address/:addr` reports (`mempool_stats.tx_count`,
+    /// `chain_stats.tx_count`): a list shorter than its count (Esplora
+    /// caps the mempool page; a custom server may cap either) is an
+    /// error, not a shorter answer. `/tx/:txid/hex` for each.
     fn spenders_seen(&self, address: &Address, outpoints: &[OutPoint]) -> Result<Vec<Transaction>> {
+        let stats: serde_json::Value = crate::net::json(
+            crate::net::get(&format!("{}/address/{}", self.base, address))
+                .context("esplora address")?,
+        )?;
+        let count_of = |v: &serde_json::Value| -> Result<usize> {
+            let n = v["tx_count"].as_u64().context("address stats: tx_count")?;
+            usize::try_from(n).context("tx_count")
+        };
+        let mempool_count = count_of(&stats["mempool_stats"])?;
+        let chain_count = count_of(&stats["chain_stats"])?;
         let mut txids: Vec<String> = Vec::new();
         for o in outpoints {
             let url = format!("{}/tx/{}/outspend/{}", self.base, o.txid, o.vout);
@@ -602,10 +637,55 @@ impl Publisher for EsploraPublisher {
         let url = format!("{}/address/{}/txs/mempool", self.base, address);
         let list: Vec<serde_json::Value> =
             crate::net::json(crate::net::get(&url).context("esplora mempool")?)?;
+        // the list against the count the server itself reports: a caller
+        // proving a negative from this list must not take a capped page
+        // for the whole mempool view
+        if list.len() != mempool_count {
+            bail!(
+                "esplora lists {} unconfirmed transactions for {address} but counts {mempool_count}: the mempool view of the address is not complete (or it moved; run again)",
+                list.len()
+            );
+        }
         for t in list {
             let txid = t["txid"].as_str().context("txid")?;
             if !txids.iter().any(|x| x == txid) {
                 txids.push(txid.to_string());
+            }
+        }
+        // the confirmed history, paged by the last txid of each page until
+        // a page comes back empty (no assumption on the page size), then
+        // checked against the count
+        let mut chain_ids: Vec<String> = Vec::new();
+        let mut last: Option<String> = None;
+        loop {
+            let url = match &last {
+                None => format!("{}/address/{}/txs/chain", self.base, address),
+                Some(l) => format!("{}/address/{}/txs/chain/{l}", self.base, address),
+            };
+            let page: Vec<serde_json::Value> =
+                crate::net::json(crate::net::get(&url).context("esplora address history")?)?;
+            let Some(tail) = page.last() else { break };
+            let tail_id = tail["txid"].as_str().context("txid")?.to_string();
+            for t in &page {
+                let txid = t["txid"].as_str().context("txid")?;
+                if !chain_ids.iter().any(|x| x == txid) {
+                    chain_ids.push(txid.to_string());
+                }
+            }
+            if last.as_deref() == Some(tail_id.as_str()) {
+                break;
+            }
+            last = Some(tail_id);
+        }
+        if chain_ids.len() != chain_count {
+            bail!(
+                "esplora lists {} confirmed transactions for {address} but counts {chain_count}: the history of the address is not complete (or it moved; run again)",
+                chain_ids.len()
+            );
+        }
+        for txid in chain_ids {
+            if !txids.contains(&txid) {
+                txids.push(txid);
             }
         }
         let mut out = Vec::new();
@@ -617,6 +697,10 @@ impl Publisher for EsploraPublisher {
             out.push(tx_from_hex(&hex)?);
         }
         Ok(out)
+    }
+
+    fn address_history_complete(&self) -> bool {
+        true
     }
 }
 
@@ -671,6 +755,10 @@ impl Publisher for ElectrumPublisher {
             out.push(tx_from_hex(hex.as_str().context("tx hex")?)?);
         }
         Ok(out)
+    }
+
+    fn address_history_complete(&self) -> bool {
+        true
     }
 }
 

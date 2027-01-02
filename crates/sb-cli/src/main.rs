@@ -304,6 +304,10 @@ enum Cmd {
         /// Witness carrier: reveal an entry whose commit output was funded elsewhere.
         #[arg(long)]
         reveal: bool,
+        /// Sign a first reveal under the drafted post-quantum rules although `--publish-via` names a node
+        /// other than the chain source (a second view of the chain; the flag makes nothing safer).
+        #[arg(long, requires = "reveal")]
+        accept_publisher_view: bool,
         /// Draw the carrier's fee from credit at a fee vault (`http://host:port`, docs/FEE-VAULT.md).
         #[arg(long, conflicts_with_all = ["relay", "reveal"])]
         fee_vault: Option<String>,
@@ -1262,7 +1266,8 @@ impl Ctx {
         let outputs = entry.outputs()?;
         let carrier = self.deployment.carrier;
         let witness_mode = carrier.is_witness();
-        let pq = carrier == sb_indexer::carrier::CarrierMode::WitnessShrincs;
+        let pq_rules = carrier.pq_rules();
+        let pq = pq_rules.is_some();
         let json_path = outbox.join(format!("{label}.json"));
         let tx_path = outbox.join(format!("{label}.tx"));
         // the unfunded template: the carrier outputs, or the commit output
@@ -1311,10 +1316,12 @@ impl Ctx {
                     commit_id: &nonce,
                 };
                 let salt = witness::carrier_salt(&fields);
-                let key = fw.carrier_pq_key(&salt)?;
-                let c = witness::CommitmentPq::new(&envelope, key.public(), self.btc_network());
+                let rules = pq_rules.expect("a carrier of the post-quantum rules");
+                let key = fw.carrier_pq_key(&salt, rules)?;
+                let c =
+                    witness::CommitmentPq::new(&envelope, key.public(), self.btc_network(), rules);
                 let value = c.required_value(&extra, memo.as_deref(), fee_rate);
-                entry.carrier_pq = Some(witness::CarrierPqRecord::new(&fields, &salt));
+                entry.carrier_pq = Some(witness::CarrierPqRecord::new(&fields, &salt, rules));
                 w.funding_change = st.change + 1;
                 w.save(&self.wallet_path(name))?;
                 Some((c.address.clone(), c.script_pubkey(), value))
@@ -1552,6 +1559,11 @@ impl Ctx {
         // one publisher of this entry at a time: two runs over the same
         // entry would each derive a key and write over the other's record
         let _lock = EntryLock::take(json_path)?;
+        let rules = self
+            .deployment
+            .carrier
+            .pq_rules()
+            .ok_or_else(|| anyhow!("not a witness carrier of the post-quantum rules"))?;
         let publisher = self.publisher()?;
         let fw = self.funding(wallet)?;
         let (coins, st) = fw.coins_except(
@@ -1569,6 +1581,7 @@ impl Ctx {
             memo.as_deref(),
             fee_rate,
             self.btc_network(),
+            rules,
         )?;
         wallet.funding_receive = p.next.receive;
         wallet.funding_change = p.next.change;
@@ -1612,12 +1625,37 @@ impl Ctx {
         entry: &OutboxEntry,
         json_path: &Path,
         fee_rate: u64,
+        accept_publisher_view: bool,
     ) -> Result<bitcoin::Txid> {
         let record = entry.carrier_pq.as_ref().ok_or_else(|| {
             anyhow!(
                 "the entry {label} records no reveal key: under the drafted rules the pair is built by `sb publish` from the wallet that wrote the entry"
             )
         })?;
+        // a first signature is at stake only while the record holds no
+        // signed reveal; then the guard below asks the publisher's node
+        // for the mempool half of the chain and the chain source for the
+        // blocks, and a `--publish-via` node other than the chain source
+        // is a second view: a reveal another copy of this wallet put in
+        // the chain source's mempool is not in the publisher's, and the
+        // coin is chosen from the publisher's view. As for the vault key
+        // (`sb payouts`), the run refuses before it reads anything,
+        // unless the operator says the split view is theirs to accept
+        // (a re-send of kept bytes signs nothing and is not refused)
+        if record.reveal_hex.is_none()
+            && record.revealed.is_none()
+            && !self.publisher_is_chain_node()
+        {
+            let note = "the one-time reveal key's leaf-reuse check reads the mempool at the publisher's node and the blocks at the chain source, and `--publish-via` makes the publisher a node other than the chain source: a second view of the chain, where a reveal another copy of this wallet signed may be missing while the coin is chosen from it";
+            if !accept_publisher_view {
+                bail!(
+                    "{note}; drop `--publish-via`, point it at the chain source, or pass `--accept-publisher-view`, which only says that you accept this for the run and makes nothing safer"
+                );
+            }
+            eprintln!(
+                "WARNING: {note}; `--accept-publisher-view` given: the run signs on that node's view, and the flag makes nothing safer"
+            );
+        }
         if fee_rate != record.fee_rate {
             println!(
                 "the reveal is signed at the recorded fee rate {} sat/vB, not {fee_rate}: a reveal is never re-signed at another rate",
@@ -1784,6 +1822,45 @@ impl Ctx {
                 "another run of this entry signed its reveal meanwhile; run again to send the same bytes"
             );
         }
+        // the chain's own reading, beside the record's: a record restored
+        // from a copy taken before the reveal, or a second copy of this
+        // wallet, holds no message, and the record alone would let the
+        // one-time leaf sign a second coin at the public commit address
+        // (the auditor's finding of 1 January 2027, the vault's hazard of
+        // §5.1k on the carrier). So before the first signature the leaf
+        // is looked for in every spend from the commit address the node
+        // knows (its mempool and blocks, by backend) and in the chain
+        // source's blocks through the deployment's window, and a leaf
+        // seen spending refuses the signature whatever the record says.
+        // The chain source's tip is read before and after, by height and
+        // hash: a block arriving between the two readings could hold the
+        // spend neither saw
+        let chain = self.chain_source()?;
+        let before = chain.tip()?;
+        let unspent: Vec<bitcoin::OutPoint> = coins.iter().map(|u| u.outpoint).collect();
+        if let Some(seen) = leaf_spend_seen(
+            publisher.as_ref(),
+            chain.as_ref(),
+            &c,
+            &unspent,
+            before.height,
+            self.deployment.activation_height,
+        )? {
+            bail!(
+                "the reveal key's leaf has already signed: {seen} spends the commit address {} with this entry's leaf, and the record does not say so (restored from a copy made before the reveal, or another copy of this wallet signed); the one-time leaf signs nothing else, and a further coin at the address is not this key's to spend",
+                c.address
+            );
+        }
+        let after = chain.tip()?;
+        if after.height != before.height || after.hash != before.hash {
+            bail!(
+                "the chain moved while the reveal key's leaf was being looked for (tip {} at {} before, {} at {} after): run again",
+                before.hash,
+                before.height,
+                after.hash,
+                after.height
+            );
+        }
         let (mut reveal, msg) = c.reveal_message(
             coin.outpoint,
             coin.value,
@@ -1854,10 +1931,15 @@ impl Ctx {
             fee_rate: record.fee_rate,
             commit_id: &commit_id,
         };
-        let salt = record.check(&fields)?;
+        let rules = self
+            .deployment
+            .carrier
+            .pq_rules()
+            .ok_or_else(|| anyhow!("not a witness carrier of the post-quantum rules"))?;
+        let salt = record.check(&fields, rules)?;
         let fw = self.funding(wallet)?;
-        let key = fw.carrier_pq_key(&salt)?;
-        let c = witness::CommitmentPq::new(&envelope, key.public(), self.btc_network());
+        let key = fw.carrier_pq_key(&salt, rules)?;
+        let c = witness::CommitmentPq::new(&envelope, key.public(), self.btc_network(), rules);
         Ok((c, key))
     }
 
@@ -1918,6 +2000,9 @@ enum CarrierArg {
     /// The witness carrier under the drafted post-quantum rules
     /// (`docs/WITNESS-CARRIER.md` §9); only a node of those rules accepts it.
     WitnessShrincs,
+    /// The witness carrier under the Waystone drafts of 30 December 2026
+    /// (`docs/WITNESS-CARRIER.md` §10); only a node of those drafts accepts it.
+    WitnessWayscript,
 }
 
 /// The anchor height a carrier's envelope names (`None` for a mint).
@@ -2090,6 +2175,78 @@ struct ExtraOutput {
 /// random value a reveal key is derived from, and for an externally
 /// funded commit it is the only copy: a crash or a full disk must leave
 /// the old entry or the new one, never an empty file.
+/// A transaction that spends from the commitment's address with its
+/// leaf, if the publisher's node or the chain source shows one; `None`
+/// only when both views are complete and show none. The reveal key's
+/// leaf is one-time, and "it never signed" is a negative proven from
+/// what is read, so a view that cannot be complete is an error, not an
+/// empty answer: a publisher whose backend cannot list the address's
+/// whole history (`Publisher::address_history_complete`), a chain source
+/// that serves blocks in part, or a block between the tip and the
+/// deployment's activation that the source does not have. The leaf is
+/// read as the consensus reads it, annex-aware
+/// (`carrier::tapscript_of`: the script before the control block, or
+/// before the control block and an annex), under either set of rules;
+/// a spend with the leaf behind an annex is a spend of the leaf.
+fn leaf_spend_seen(
+    publisher: &dyn funding::Publisher,
+    chain: &dyn ChainSource,
+    c: &witness::CommitmentPq,
+    unspent: &[bitcoin::OutPoint],
+    tip: u32,
+    activation_height: u32,
+) -> Result<Option<bitcoin::Txid>> {
+    if !publisher.address_history_complete() {
+        bail!(
+            "the chain backend cannot list the history of the commit address {}, so it cannot show that this entry's one-time leaf has not signed already; an externally funded reveal is signed only over a complete view: give this deployment an Esplora or Electrum chain for the reveal",
+            c.address
+        );
+    }
+    if chain.partial_blocks() {
+        bail!(
+            "the chain source serves blocks in part (a light source), so it cannot show that this entry's one-time leaf has not signed already; an externally funded reveal is signed only over full blocks"
+        );
+    }
+    if tip < activation_height {
+        bail!(
+            "the chain source's tip ({tip}) is below the deployment's activation ({activation_height}): it cannot show that this entry's one-time leaf has not signed already; run again when it has the chain to the tip"
+        );
+    }
+    let spends_with_leaf = |t: &bitcoin::Transaction| {
+        t.input
+            .iter()
+            .any(|i| sb_indexer::carrier::tapscript_of(&i.witness).as_ref() == Some(&c.script))
+    };
+    for t in publisher
+        .spenders_seen(&c.address, unspent)
+        .context("looking for an earlier reveal at the node")?
+    {
+        if spends_with_leaf(&t) {
+            return Ok(Some(t.compute_txid()));
+        }
+    }
+    // every block from the tip to the deployment's activation: no pair of
+    // this deployment is older, and a block the source does not have is
+    // a gap in the proof, not a block without the spend
+    let floor = activation_height;
+    let mut h = tip;
+    loop {
+        let Some(hash) = chain.block_hash(h)? else {
+            bail!(
+                "the chain source has no block at height {h} (tip {tip}): it cannot show that this entry's one-time leaf has not signed already; run again when it has the chain from the deployment's activation ({activation_height}) to the tip"
+            );
+        };
+        let block = chain.block(&hash)?;
+        if let Some(t) = block.txdata.iter().find(|t| spends_with_leaf(t)) {
+            return Ok(Some(t.compute_txid()));
+        }
+        if h <= floor {
+            return Ok(None);
+        }
+        h -= 1;
+    }
+}
+
 /// The height of the block that holds `outpoint`'s transaction, read from
 /// the chain source alone, from `tip` back through `back` blocks; `None`
 /// when that view does not show it.
@@ -2399,11 +2556,18 @@ fn main() -> Result<()> {
                 CarrierArg::OpReturn => sb_indexer::carrier::CarrierMode::OpReturn,
                 CarrierArg::Witness => sb_indexer::carrier::CarrierMode::Witness,
                 CarrierArg::WitnessShrincs => sb_indexer::carrier::CarrierMode::WitnessShrincs,
+                CarrierArg::WitnessWayscript => sb_indexer::carrier::CarrierMode::WitnessWayscript,
             },
         };
         if matches!(carrier, CarrierArg::WitnessShrincs) && !matches!(network, SbNetwork::Regtest) {
             println!(
                 "WARNING: `witness-shrincs` is the carrier of the drafted post-quantum rules (docs/WITNESS-CARRIER.md §9); on a network without them OP_CHECKSHRINCS is OP_SUCCESS210 and every reveal is anyone-can-spend: this profile is for a node of the rules (regtest with them, or a test network that runs them), not for {network:?} as it is"
+            );
+        }
+        if matches!(carrier, CarrierArg::WitnessWayscript) && !matches!(network, SbNetwork::Regtest)
+        {
+            println!(
+                "WARNING: `witness-wayscript` is the carrier of the Waystone drafts of 30 December 2026 (docs/WITNESS-CARRIER.md §10); on a network without them a witness version 2 output is anyone-can-spend: this profile is for a node of the drafts (regtest with them), not for {network:?} as it is"
             );
         }
         let d = match batch_insecure {
@@ -2907,6 +3071,7 @@ fn main() -> Result<()> {
             fee_rate,
             relay,
             reveal,
+            accept_publisher_view,
             fee_vault,
             max_fee,
         } => {
@@ -2935,8 +3100,15 @@ fn main() -> Result<()> {
                     bail!("--reveal is for witness-carrier deployments");
                 }
                 let mut w = ctx.wallet(&name)?;
-                if ctx.deployment.carrier == sb_indexer::carrier::CarrierMode::WitnessShrincs {
-                    ctx.reveal_funded_pq(&w, &label, &entry, &path, fee_rate)?;
+                if ctx.deployment.carrier.pq_rules().is_some() {
+                    ctx.reveal_funded_pq(
+                        &w,
+                        &label,
+                        &entry,
+                        &path,
+                        fee_rate,
+                        accept_publisher_view,
+                    )?;
                 } else {
                     ctx.reveal_funded(&mut w, &name, &label, &entry, fee_rate)?;
                 }

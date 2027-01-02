@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.65)
+# The post-quantum thread: a study before any code (draft v2.66)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -2786,7 +2786,9 @@ not in the suite.
    Bitcoin's own test network when one carries the type, and before
    that a reading of the BIP drafts for the two questions above: does
    the reveal's inert branch fit the new leaf, and what does a
-   SHRINCS signature cost a payout.
+   SHRINCS signature cost a payout. *Status (1 January 2027): the
+   drafts exist since 30 December; §5.1m reads them and ports the
+   carrier.*
 
 **The follow-up statement of 30 December, and NIST's dates (v2.63)
 [cited].** On 30 December 2026 five agencies (ODNI, ONCD, NSA, CISA,
@@ -4614,6 +4616,142 @@ witness carrier. And they are, by their own description, unpolished
 working notes; where they state a theorem, its conditions are in the
 files pointed to, and this study has not checked the Lean proofs.
 
+### 5.1m The Waystone drafts of 30 December, and the carrier ported to them (v2.65) [cited; the port measured on the fake node and against a third party's vectors]
+
+**What appeared.** On 30 December 2026 three draft BIPs were opened
+as pull requests to a repository of the design's authors
+(`BitcoinWaystone/bips` PRs 1–3: *Waystone*, the output type, header
+"Replaces: 360"; *Wayscript*, the leaf language; *Schnorr signatures
+over secp521r1*), with a discussion topic on Delving Bitcoin
+("Waystone Updates", topic 4108, about fifty posts by 1 January). They
+are the first text from the design's own authors; §5.1d–§5.1l were
+built against the Hashcover branch's rules, which are not these.
+Read here on 31 December and 1 January.
+
+**The output type.** BIP 360's is kept: `OP_2 <32 bytes>` (witness
+version 2), a control block of `1 + 32·m` bytes for a path of `m`
+hashes, `m ≤ 128`. What changes is the leaf. A Wayscript leaf has
+version `0xc2`. *Any other leaf version is undefined, and a spend
+under an undefined version succeeds without executing the script*
+(the drafts reserve them for soft forks). So the leaf of §5.1d–§5.1l
+(`0xc0`, control byte `0xc1`, `OP_CHECKSHRINCS` = `0xd2`) is, on a node
+of the drafts, an anyone-can-spend output once its leaf and path are
+published, and the reveal's signature is never checked. That leaf
+stays valid where the branch's rules run (SHRINCSnet, §5.1i; the
+branch's regtest, §5.1f) and nowhere the drafts run. A carrier that
+wants both has two modes, not one.
+
+**Wayscript, as it touches the carrier.** Public keys are
+`key_type ‖ key_data`: `0x01` secp256k1 (32 bytes of data, 64 of
+signature, 50 of cost), `0x02` secp521r1 (66, 131, 131), `0x40`
+SHRINCS (48 bytes of data, a variable signature, cost = its size). The
+ordinary `OP_CHECKSIG`, `OP_CHECKSIGVERIFY` and `OP_CHECKSIGADD`
+dispatch on the type byte; unknown types pass (the drafts' upgrade
+hook). Hybrids are made in Script from single-key leaves; the
+"recommended default" in the topic is a secp521r1 leaf and a SHRINCS
+leaf, and a standalone secp256k1 leaf is allowed (added, a co-author
+wrote on 30 December, for agreement; 256-bit elliptic curves were put
+in "an implied 80–90-bit range" there). The SHRINCS context is
+`bitcoin0` (the branch: `bitcoin/tapscript`). A hash-type byte is
+required and explicit, one of `0x01 0x02 0x03 0x81 0x82 0x83`; `0x00`
+is not allowed (the branch: no byte). The message is
+`hash_TapSighash(0x01 ‖ …)` (epoch 1), with a hash of the inputs'
+annexes after the sequences, a `spend_type` of `2 + annex_present`,
+and an extension of `hash_TapLeafPath(tapleaf_hash ‖ merkle_path)`,
+the whole public key and the code-separator position (the branch:
+BIP 342's message with `key_version` `0x03`). Initial witness
+elements may be up to 6,000 bytes; a large element may only be moved,
+dropped, sized or consumed by a signature opcode. The fee budget is
+the witness size with no 50-byte allowance. The drafts name their
+reference implementation and test vectors as to come.
+
+**Rule by rule against the branch.**
+
+| | Hashcover branch (§5.1d–§5.1l) | Waystone drafts (this section) |
+|---|---|---|
+| output | `OP_2 <32>`, P2MR | the same |
+| leaf version / control byte | `0xc0` / `0xc1` | `0xc2` / `0xc2` |
+| SHRINCS check | `OP_CHECKSHRINCS` (`0xd2`) against a 48-byte key | `OP_CHECKSIG` against `0x40 ‖ key` (49 bytes) |
+| hash-type byte | none | required, `0x01`… |
+| message | BIP 342's, `key_version` `0x03`, epoch 0 | epoch 1, annexes hashed, leaf bound through its path hash, whole key in the message |
+| SHRINCS context | `bitcoin/tapscript` | `bitcoin0` |
+| stateful first-leaf signature | 548 bytes | 549 bytes |
+| a leaf of the other's version | undefined → `OP_SUCCESS`-like, spend succeeds | undefined → spend succeeds |
+| where it runs | SHRINCSnet, the branch's regtest | a third party's Core branch (below); no network |
+
+**The carrier ported (`witness-wayscript`).** `docs/WITNESS-CARRIER.md`
+§10. The same inert branch behind `<0x40 ‖ key> OP_CHECKSIG` in a
+Wayscript leaf; the reveal signed once with the key's first leaf
+under the drafts' message and context, the hash-type byte appended;
+the key derived per pair as in §5.1e with the rules in the derivation
+(`sb/v1/carrier/wayscript/<salt>` against `sb/v1/carrier/shrincs/<salt>`),
+so that the same pair's fields under the two rules are two keys and
+no key meets two messages; the record and the fail-closed signer
+unchanged, the signer computing the message under the commit's rules.
+The three witness rules are disjoint by their heads, and the fuzz and
+property tests check it. The branch's mode stays as it was for the
+networks that run it. In the crate the rules are a module beside the
+branch's (`crates/sb-shrincs/src/wayscript.rs`): leaf, control block,
+annex definition, message, signing with the context and the byte,
+verification that refuses another key type, a missing or other
+hash-type byte, an element over 6,000 bytes, and the branch's context.
+
+**What checked it.** No node of the drafts has run here yet. A third
+party published, on 1 January 2027, a branch of Bitcoin Core with the
+drafts (an organisation named `bitcoin-2050`: a Core branch
+`waystone` behind a build flag, a Python reference of Wayscript in its
+functional test framework, a demo, and a file of 365 spends, 161 of
+them valid, of which eight carry SHRINCS messages and five are
+SHRINCS-only valid spends), along with a Rust SHRINCS crate
+(`bitcoin2050-shrincs` 1.0.0, following the BIP draft at its
+28–30 December revision, with the pinned `shrincs` crate as its
+differential oracle) and a proof repository. The five SHRINCS-only
+spends and one refused one (a SHRINCS signature made over BIP 342's
+message under a `0x40` key) were extracted into
+`crates/sb-shrincs/tests/data/wayscript_shrincs_vectors.json` with
+their provenance, and `tests/wayscript_vectors.rs` recomputes each
+message and hash from the module and verifies each witness's large
+element with it: 5 accepted, the refused one refused, the flipped
+hash, another key type and a missing hash byte refused. That is an
+agreement between two independent readings of the drafts on the
+message and the check, not a node's acceptance. The port's own pair
+runs through the fake node end to end
+(`carrier_under_the_waystone_drafts_end_to_end`: the reveal
+`[549-byte signature, leaf, 0xc2]`, the signature verified under the
+drafts' message and refused under the branch's, a branch deployment
+over the same chain seeing nothing). Building the third party's node
+here and offering the pair to it is the next step; it was not done on
+1 January.
+
+**What this does to the study's earlier answers.**
+
+* §5.1d–§5.1g, §5.1i, §5.1k: measured under the branch's rules, they
+  stand for the networks that run them and are not measurements of
+  the drafts. The sizes carry over within two bytes.
+* §5.1c item 5 ("nothing to build against") is closed: there is a
+  text from the design's authors, and the two questions it asked are
+  answered: the reveal's inert branch fits the new leaf unchanged
+  (the drafts restrict what a *large* element may do, not what a
+  script may push inside `OP_IF`), and a SHRINCS signature costs a
+  payout its size in budget, 549 bytes stateful first leaf.
+* §5.1h, §5.1l (the vault's key, the fee vault's authorisation): the
+  signing shapes are the same under the drafts with the type byte and
+  the hash-type byte; the owner's decision that the fee vault's slot
+  stays BIP 340-only (25 December) is unchanged by this section.
+* §6.1 row 3 gains the second set of rules; row 12 notes that the
+  network with the output type (SHRINCSnet) runs the branch's rules,
+  not the drafts', so a reveal under the drafts has no public network
+  yet.
+
+**Context, not a finding.** The drafts' remark on 256-bit curves
+comes with no published algorithm. Two preprints of late 2026 claim
+sub-exponential elliptic-curve discrete logarithms (one of 16 December
+claiming `L[1/2]` for any curve); the public analyses read on
+31 December put the claimed cost at or above Pollard rho's `2^126.5`
+for secp256k1 and show no practical attack. The study records the
+claims as the reason the drafts give, not as a change to what it
+relies on; its line B uses no curve.
+
 ## 6. Recommendation of the study
 
 1. **A: no**, unless the owner wants the ceremony-free property or a
@@ -4694,7 +4832,7 @@ version of the study that moves a row says so in the changelog.
 |---|---|---|---|
 | 1 | Does the witness carrier fit Bitcoin's next output type? | yes for both families, on the drafts; **a node built from one draft mined the reveal** (regtest), and since 13 December the draft's own relay rule passes it between nodes | §5.1d, §5.1f |
 | 2 | What does a signature cost the carrier and the boundary? | computed; the reveal's SHRINCS rows measured against the reference; **the P-521 and hybrid rows measured on SHRINCSnet (a public test network running the draft)** under a draft of 22 December that fixes the encoding: the inputs within half a vbyte of the estimates, the reveals 12 vB above for the output script's size | §5.1d, §5.1e, §5.1j |
-| 3 | How does a reveal key keep its state? | it keeps none: one key, one message, by derivation; run in the experiment (§5.1e) and **in the wallet** (v2.62: `carrier: witness-shrincs`, the key derived per pair in the fee wallet, the entry's record and its refusals), the wallet's own pair accepted by a regtest node of the rules | §5.1e, §5.1k |
+| 3 | How does a reveal key keep its state? | it keeps none: one key, one message, by derivation; run in the experiment (§5.1e) and **in the wallet** (v2.62: `carrier: witness-shrincs`, the key derived per pair in the fee wallet, the entry's record and its refusals), the wallet's own pair accepted by a regtest node of the rules; **v2.65: the same derivation under the Waystone drafts** (`carrier: witness-wayscript`, the rules in the key's info so that one key never meets the two messages), checked on the fake node and against a third party's vectors, not yet on a node of the drafts | §5.1e, §5.1k, §5.1m |
 | 4 | How does the vault's key keep its state, one key signing every payout? | analysed and **run on a regtest node**: a key of 16 leaves signs 16 payouts (277–333 vB against 141 today) and hands the vault on through the change; the stateless half moves the coins once after a restore, and a withheld payout cannot follow; the ledger's rule for the chain of scripts **in `sb`** (v2.52: the succession mark, `sb payouts --succeed`); **the signer itself in `sb`** (v2.57: `vault_scheme: shrincs`, leaf reservation before signing, the chain-read counter bound, succession and recovery; v2.61, after review: the state in its own file, never lowered; the bound exact to the leaf; the recovery from the chain's key; the signed succession kept; checks before reservation; every succession a full sweep), its payouts accepted by a regtest node of the rules (v2.58) | §5.1d, §5.1h, §5.1k |
 | 5 | Does variant B have a carrier? | **yes under P2MR with OP_CHECKSHRINCS**: a 123.5 KB batch envelope relayed and mined on regtest; no under a script limit of 10 000 bytes, where a reveal over several inputs is not designed | §5.1g, §5.1d |
 | 6 | Is there a hash-based zero-knowledge proof within the footprint gate? | not one per transfer (69 KB at best); **yes for a batch of two or more under one recursive proof**, 2.4–15 KB per transfer measured | §4.0, §4.0a |
@@ -4707,10 +4845,20 @@ version of the study that moves a row says so in the changelog.
 | 14 | Is "zero knowledge only in the inner proof" sound as a composition? | written out (and set beside note 000012's logged design and re-proof barrier in §5.5): a post-processing argument that holds in an oracle model where proofs can speak about the oracle, and by the usual instantiation heuristic outside it; the transfer proof's own zero knowledge is the library's claim | §4.0f |
 | 15 | The hash-only transfer relation: review, note encryption, addresses | note delivery and addresses added in §4.1b; two independent readings of the relation and the cycle in v2.62 found no break, closed the demo's unbound verification and the overlapping tags, and named what soundness rests on; a review from outside the project is still not done | §4.0a, §4.1b |
 | 16 | The same batch in a maintained system (Plonky3 recursion) and at a stated full soundness | first measurement: Plonky3's recursion library builds and aggregates; its last proof is 1.3 × Plonky2's in bytes and far heavier to make; **the transfer relation is ported**, hidden and verified in a layer, and damaged proofs are refused without a panic; **a batch of eight with its statements bound is 222 KB in 286 s** (Plonky2: 130 KB, about 105 s); **the root alone at a blow-up of 64–256 is 170–153 KB** for a last level of 4–14 minutes, so the blow-up does not close the gap; **folded by 8 the root is 164–145.5 KB**, about 29 KB of it the statement's width, which a hash of the statements at every node removes: **119.1 KB in about 290 s, 106.7 KB in about 590 s, under Plonky2's 130 KB in bytes and 2.8–5.6 × over it in time**, by a local patch to the library that nobody has reviewed; **with the aggregator's key bound, 121–125 KB for 8 to 32 transfers: the same object as Plonky2's 130 KB envelope**; **the step is built as a leaf of the library's state-transition tree** (no cyclic recursion there): 214 KB and about a minute for a batch of eight at a blow-up of 16, two steps merged into one proof; **with mints, burns, the log and its sums, a chain of three steps from an empty state merges left to right into one proof of 224 KB** (28 s a step, 42 s a merge for a batch of eight); **a cycle built by leaving the left child's key on wires (a local patch): one verifier key for any length from the second node on, 232 KB and about 90 s a step**; the patch and the argument are unreviewed | §4.0g–§4.0m |
-| 12 | A test network of Bitcoin's own with the output type | a public one exists since December 2026 (SHRINCSnet, a custom signet) and **the reveal was mined on it** on 22 December 2026: four spends by one key, counters 0–2 and stateless, read back through its explorer, and then found by a node built here that checked every script from the genesis block; a further spend went out through that node, which names the reason for each of five damaged copies. A regtest of a Core branch is run here as before | §5.1f, §5.1i |
+| 12 | A test network of Bitcoin's own with the output type | a public one exists since December 2026 (SHRINCSnet, a custom signet) and **the reveal was mined on it** on 22 December 2026: four spends by one key, counters 0–2 and stateless, read back through its explorer, and then found by a node built here that checked every script from the genesis block; a further spend went out through that node, which names the reason for each of five damaged copies. A regtest of a Core branch is run here as before. **v2.65**: that network runs the Hashcover branch's rules; the Waystone drafts of 30 December (§5.1m) have no public network and no reference node yet, a third party's Core branch only | §5.1f, §5.1i, §5.1m |
 
 ## 7. Sources
 
+* The Waystone drafts (§5.1m): `github.com/BitcoinWaystone/bips`
+  pull requests 1 (Waystone), 2 (Wayscript) and 3 (Schnorr over
+  secp521r1), opened 30 December 2026; delvingbitcoin.org topic 4108
+  ("Waystone Updates"), read 31 December and 1 January. The third
+  party's artefacts: `github.com/bitcoin-2050` (`bitcoin-core`, branch
+  `waystone`, commit `2d8a60d`, 1 January 2027; `shrincs-rs`, crates.io
+  `bitcoin2050-shrincs` 1.0.0, 31 December 2026; `shrincs-proofs`);
+  delvingbitcoin.org topic 4187. The elliptic-curve claims: the
+  preprint of 16 December 2026 and the public analyses read on
+  31 December (postquantum.com, mpcvault.com, bitdevs).
 * `anthropics/crypto-notes`, notes `000011-bitcoin-upgrade` and
   `000012-pq-zcash` (22 December 2026, "By Claude", MIT or CC0):
   their `README.md`, chapters as cited in §5.5,
@@ -4808,15 +4956,24 @@ Machine's copy, arXiv directly):
 
 ## 8. Changelog
 
-* **v2.65** (2 January 2027) — §5.1c, corrections to v2.63 after its
-  review: the date of the owner's decision on the fee-vault slot is
-  25 December (row 10 of §6.1), not 26; the page's dual-signature
-  condition on every curve row is quoted, so BIP 340 is dated alone,
-  not beside an approved scheme, and the fee-vault paragraph says so;
-  the hashes with no end date are SHA-256 and up and SHA3-256 and up,
-  the 224-bit ones are dated 2031; the rule by security level is
-  quoted from the page (its summary and the Annex C.A clause), not
-  inferred; "a year ahead" is eleven months. No conclusion moves.
+* **v2.66** (2 January 2027) — §5.1c, corrections to v2.63 after its
+  review: the date of the owner's decision on the fee-vault slot is 25
+  December (row 10 of §6.1), not 26, in §5.1m too; the page's
+  dual-signature condition on every curve row is quoted, so BIP 340 is
+  dated alone, not beside an approved scheme, and the fee-vault
+  paragraph says so; the hashes with no end date are SHA-256 and up
+  and SHA3-256 and up, the 224-bit ones are dated 2031; the rule by
+  security level is quoted from the page (its summary and the Annex
+  C.A clause), not inferred; "a year ahead" is eleven months. No
+  conclusion moves.
+* **v2.65** (1 January 2027) — §5.1m: the Waystone drafts of
+  30 December read (leaf `0xc2`, key-type byte, `bitcoin0`, explicit
+  hash type, the new message, 6,000-byte elements; any other leaf
+  version anyone-can-spend) and compared rule by rule with the
+  Hashcover branch; the carrier ported as `witness-wayscript`
+  (`docs/WITNESS-CARRIER.md` §10) with the rules in the key's
+  derivation; the crate's module checked against a third party's
+  vectors; §5.1c item 5 closed; §6.1 rows 3 and 12.
 * **v2.64** (1 January 2027) — §5.1d: BIP-360 at 0.13.0 since
   18 December (explicit child sort, restated spending rules, "32 or 34
   bytes"); nothing the carrier relies on moved. Sources updated.
