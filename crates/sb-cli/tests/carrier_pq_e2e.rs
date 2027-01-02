@@ -434,6 +434,24 @@ fn carrier_under_the_drafted_rules_end_to_end() {
         "not the ones its key was derived for",
     );
     std::fs::write(&entry_path, &entry).unwrap();
+    // a publisher other than the chain source is a second view of the
+    // chain: the first signature is refused before anything is read (the
+    // node named here does not exist, and is never asked), unless the
+    // operator accepts the split view for the run
+    let split = cli.fails(
+        &[
+            "publish",
+            &label,
+            "--name",
+            "alice",
+            "--reveal",
+            "--publish-via",
+            "esplora:http://127.0.0.1:9/none",
+        ],
+        "a second view of the chain",
+    );
+    assert!(split.contains("--accept-publisher-view"), "{split}");
+    assert_eq!(std::fs::read_to_string(&entry_path).unwrap(), entry);
     // the command line's fee rate does not move the reveal: the recorded one signs
     let revealed = cli.ok(&[
         "publish",

@@ -388,6 +388,24 @@ fn esplora(s: &Shared, path: &str) -> (u16, &'static str, Vec<u8>) {
             Some(b) => (200, "application/octet-stream", serialize(&b)),
             None => (404, "text/plain", b"Block not found".to_vec()),
         },
+        // Esplora's address summary: the counts of confirmed and
+        // unconfirmed transactions touching the address
+        ["address", addr] => {
+            drop(chain);
+            let script = addr
+                .parse::<bitcoin::Address<bitcoin::address::NetworkUnchecked>>()
+                .map(|a| a.assume_checked().script_pubkey())
+                .unwrap_or_default();
+            let all = s.txs_touching(&script);
+            let confirmed = all.iter().filter(|(_, h)| h.is_some()).count();
+            let unconfirmed = all.len() - confirmed;
+            let v = json!({
+                "address": addr,
+                "chain_stats": {"tx_count": confirmed},
+                "mempool_stats": {"tx_count": unconfirmed},
+            });
+            (200, "application/json", serde_json::to_vec(&v).unwrap())
+        }
         ["address", addr, "utxo"] => {
             drop(chain);
             let script = addr

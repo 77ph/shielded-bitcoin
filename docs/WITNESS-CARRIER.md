@@ -379,11 +379,19 @@ answer "never signed" is a negative proven from what was read, so a
 view that cannot be complete refuses instead of signing: a backend
 that cannot list an address's history (Core's `scantxoutset` RPC
 without a wallet; Esplora and Electrum can), a light chain source
-that serves blocks in part, a block the source lacks, or an Esplora
-mempool page at its cap. The tip is read before and after by height
-and hash. What a read cannot show is a second copy of the wallet whose
-reveal sits in another node's mempool only; the rule that one copy
-publishes an entry stands, as for the vault's key (§5.1k); a relayer under this
+that serves blocks in part, a block the source lacks, a chain source
+whose tip is below the deployment's activation, or an Esplora list
+shorter than the count the server reports for the address (Esplora
+caps its mempool page; the counts are read first and each list is
+checked against them). The tip is read before and after by height and
+hash. The mempool half is the publisher's node's view, so a
+`--publish-via` node other than the chain source is a second view of
+the chain, and the first signature is refused before anything is read
+unless `--accept-publisher-view` is given for the run, as for the
+vault's key (`sb payouts`). What a read cannot show is a second copy
+of the wallet whose reveal sits in a third node's mempool only; the
+rule that one copy publishes an entry stands, as for the vault's key
+(§5.1k); a relayer under this
 carrier publishes pairs the same way and, keeping no outbox, keeps the
 signed reveal's bytes in its ledger (`<wallet>.relay.json`, `kept`)
 from before the broadcast and sends them again while the commit output

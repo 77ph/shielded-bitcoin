@@ -548,9 +548,6 @@ fn tx_from_hex(hex: &str) -> Result<Transaction> {
     bitcoin::consensus::deserialize(&hex::decode(hex.trim()).context("tx hex")?).context("tx bytes")
 }
 
-/// Esplora's cap on `/address/:addr/txs/mempool`.
-const ESPLORA_MEMPOOL_CAP: usize = 50;
-
 /// Esplora HTTP (`/address/:addr/utxo`, `POST /tx`).
 pub struct EsploraPublisher {
     base: String,
@@ -604,12 +601,25 @@ impl Publisher for EsploraPublisher {
     }
 
     /// `/tx/:txid/outspend/:vout` for every outpoint (exact, one answer
-    /// each, confirmed or not), plus `/address/:addr/txs/mempool` (which
-    /// Esplora caps, so it is the extra, not the ground) and the
+    /// each, confirmed or not), plus `/address/:addr/txs/mempool` and the
     /// address's confirmed history (`/address/:addr/txs/chain`, paged
-    /// through to its end: the spenders of coins the caller cannot name,
-    /// for a one-time key's address); `/tx/:txid/hex` for each.
+    /// through to its end): the spenders of coins the caller cannot
+    /// name, for a one-time key's address. Both lists are checked against
+    /// the counts `/address/:addr` reports (`mempool_stats.tx_count`,
+    /// `chain_stats.tx_count`): a list shorter than its count (Esplora
+    /// caps the mempool page; a custom server may cap either) is an
+    /// error, not a shorter answer. `/tx/:txid/hex` for each.
     fn spenders_seen(&self, address: &Address, outpoints: &[OutPoint]) -> Result<Vec<Transaction>> {
+        let stats: serde_json::Value = crate::net::json(
+            crate::net::get(&format!("{}/address/{}", self.base, address))
+                .context("esplora address")?,
+        )?;
+        let count_of = |v: &serde_json::Value| -> Result<usize> {
+            let n = v["tx_count"].as_u64().context("address stats: tx_count")?;
+            usize::try_from(n).context("tx_count")
+        };
+        let mempool_count = count_of(&stats["mempool_stats"])?;
+        let chain_count = count_of(&stats["chain_stats"])?;
         let mut txids: Vec<String> = Vec::new();
         for o in outpoints {
             let url = format!("{}/tx/{}/outspend/{}", self.base, o.txid, o.vout);
@@ -627,13 +637,12 @@ impl Publisher for EsploraPublisher {
         let url = format!("{}/address/{}/txs/mempool", self.base, address);
         let list: Vec<serde_json::Value> =
             crate::net::json(crate::net::get(&url).context("esplora mempool")?)?;
-        // Esplora returns at most 50 unconfirmed transactions for an
-        // address and says nothing of the rest: a full page is not the
-        // whole mempool view, and a caller proving a negative from this
-        // list must not take it for one
-        if list.len() >= ESPLORA_MEMPOOL_CAP {
+        // the list against the count the server itself reports: a caller
+        // proving a negative from this list must not take a capped page
+        // for the whole mempool view
+        if list.len() != mempool_count {
             bail!(
-                "esplora lists {} unconfirmed transactions for {address}, its cap: the mempool view of the address is not complete",
+                "esplora lists {} unconfirmed transactions for {address} but counts {mempool_count}: the mempool view of the address is not complete (or it moved; run again)",
                 list.len()
             );
         }
@@ -644,7 +653,9 @@ impl Publisher for EsploraPublisher {
             }
         }
         // the confirmed history, paged by the last txid of each page until
-        // a page comes back empty (no assumption on the page size)
+        // a page comes back empty (no assumption on the page size), then
+        // checked against the count
+        let mut chain_ids: Vec<String> = Vec::new();
         let mut last: Option<String> = None;
         loop {
             let url = match &last {
@@ -657,14 +668,25 @@ impl Publisher for EsploraPublisher {
             let tail_id = tail["txid"].as_str().context("txid")?.to_string();
             for t in &page {
                 let txid = t["txid"].as_str().context("txid")?;
-                if !txids.iter().any(|x| x == txid) {
-                    txids.push(txid.to_string());
+                if !chain_ids.iter().any(|x| x == txid) {
+                    chain_ids.push(txid.to_string());
                 }
             }
             if last.as_deref() == Some(tail_id.as_str()) {
                 break;
             }
             last = Some(tail_id);
+        }
+        if chain_ids.len() != chain_count {
+            bail!(
+                "esplora lists {} confirmed transactions for {address} but counts {chain_count}: the history of the address is not complete (or it moved; run again)",
+                chain_ids.len()
+            );
+        }
+        for txid in chain_ids {
+            if !txids.contains(&txid) {
+                txids.push(txid);
+            }
         }
         let mut out = Vec::new();
         for txid in txids {

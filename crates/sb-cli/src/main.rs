@@ -304,6 +304,10 @@ enum Cmd {
         /// Witness carrier: reveal an entry whose commit output was funded elsewhere.
         #[arg(long)]
         reveal: bool,
+        /// Sign a first reveal under the drafted post-quantum rules although `--publish-via` names a node
+        /// other than the chain source (a second view of the chain; the flag makes nothing safer).
+        #[arg(long, requires = "reveal")]
+        accept_publisher_view: bool,
         /// Draw the carrier's fee from credit at a fee vault (`http://host:port`, docs/FEE-VAULT.md).
         #[arg(long, conflicts_with_all = ["relay", "reveal"])]
         fee_vault: Option<String>,
@@ -1621,12 +1625,37 @@ impl Ctx {
         entry: &OutboxEntry,
         json_path: &Path,
         fee_rate: u64,
+        accept_publisher_view: bool,
     ) -> Result<bitcoin::Txid> {
         let record = entry.carrier_pq.as_ref().ok_or_else(|| {
             anyhow!(
                 "the entry {label} records no reveal key: under the drafted rules the pair is built by `sb publish` from the wallet that wrote the entry"
             )
         })?;
+        // a first signature is at stake only while the record holds no
+        // signed reveal; then the guard below asks the publisher's node
+        // for the mempool half of the chain and the chain source for the
+        // blocks, and a `--publish-via` node other than the chain source
+        // is a second view: a reveal another copy of this wallet put in
+        // the chain source's mempool is not in the publisher's, and the
+        // coin is chosen from the publisher's view. As for the vault key
+        // (`sb payouts`), the run refuses before it reads anything,
+        // unless the operator says the split view is theirs to accept
+        // (a re-send of kept bytes signs nothing and is not refused)
+        if record.reveal_hex.is_none()
+            && record.revealed.is_none()
+            && !self.publisher_is_chain_node()
+        {
+            let note = "the one-time reveal key's leaf-reuse check reads the mempool at the publisher's node and the blocks at the chain source, and `--publish-via` makes the publisher a node other than the chain source: a second view of the chain, where a reveal another copy of this wallet signed may be missing while the coin is chosen from it";
+            if !accept_publisher_view {
+                bail!(
+                    "{note}; drop `--publish-via`, point it at the chain source, or pass `--accept-publisher-view`, which only says that you accept this for the run and makes nothing safer"
+                );
+            }
+            eprintln!(
+                "WARNING: {note}; `--accept-publisher-view` given: the run signs on that node's view, and the flag makes nothing safer"
+            );
+        }
         if fee_rate != record.fee_rate {
             println!(
                 "the reveal is signed at the recorded fee rate {} sat/vB, not {fee_rate}: a reveal is never re-signed at another rate",
@@ -2178,6 +2207,11 @@ fn leaf_spend_seen(
             "the chain source serves blocks in part (a light source), so it cannot show that this entry's one-time leaf has not signed already; an externally funded reveal is signed only over full blocks"
         );
     }
+    if tip < activation_height {
+        bail!(
+            "the chain source's tip ({tip}) is below the deployment's activation ({activation_height}): it cannot show that this entry's one-time leaf has not signed already; run again when it has the chain to the tip"
+        );
+    }
     let spends_with_leaf = |t: &bitcoin::Transaction| {
         t.input
             .iter()
@@ -2194,7 +2228,7 @@ fn leaf_spend_seen(
     // every block from the tip to the deployment's activation: no pair of
     // this deployment is older, and a block the source does not have is
     // a gap in the proof, not a block without the spend
-    let floor = activation_height.min(tip);
+    let floor = activation_height;
     let mut h = tip;
     loop {
         let Some(hash) = chain.block_hash(h)? else {
@@ -3037,6 +3071,7 @@ fn main() -> Result<()> {
             fee_rate,
             relay,
             reveal,
+            accept_publisher_view,
             fee_vault,
             max_fee,
         } => {
@@ -3066,7 +3101,14 @@ fn main() -> Result<()> {
                 }
                 let mut w = ctx.wallet(&name)?;
                 if ctx.deployment.carrier.pq_rules().is_some() {
-                    ctx.reveal_funded_pq(&w, &label, &entry, &path, fee_rate)?;
+                    ctx.reveal_funded_pq(
+                        &w,
+                        &label,
+                        &entry,
+                        &path,
+                        fee_rate,
+                        accept_publisher_view,
+                    )?;
                 } else {
                     ctx.reveal_funded(&mut w, &name, &label, &entry, fee_rate)?;
                 }
