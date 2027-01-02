@@ -63,11 +63,32 @@ pub struct Carrier {
 pub struct KeptReveal {
     pub commit_address: String,
     pub reveal_hex: String,
+    /// The commit's bytes, kept with the reveal's (#69): a commit the node
+    /// accepted and then lost is sent again before the reveal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commit_hex: Option<String>,
     /// The chain height when the pair was built: no spend is earlier.
     pub at_height: u32,
     /// Blocks up to this height were searched for a spend of the commit.
     #[serde(default)]
     pub checked_to: u32,
+    /// The tip at which the waiting was last reported.
+    #[serde(default)]
+    pub reported_at: u32,
+    /// The transfer's nullifiers (hex), marked pending when the pair was
+    /// paid for: free again if the pair is dropped. Absent in records from
+    /// before the field.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub nullifiers: Vec<String>,
+}
+
+/// What a pass over a kept pair decided (`Relayer::resend_kept`).
+enum Kept {
+    /// The entry stays, its fields perhaps advanced.
+    Keep,
+    /// The spend of its commit output is deep, or its commit can never
+    /// confirm: the entry goes.
+    Drop,
 }
 
 impl Carrier {
@@ -181,79 +202,231 @@ impl Relayer {
         .save(&self.ledger_path)
     }
 
-    /// Send again every kept reveal whose commit output is still unspent;
-    /// forget the ones `k_min` blocks old. A refusal is reported and the
-    /// reveal kept for the next pass.
+    /// Every kept pair, once per refresh: the blocks since the last pass
+    /// are read for a spend of the commit output (the pair's end once it
+    /// is `k_min` deep) and for a spend of one of the commit's own inputs
+    /// by another transaction (`k_min` deep, the commit can never confirm:
+    /// nothing of the pair is at stake, it is dropped and its nullifiers
+    /// are free again); otherwise the reveal is sent again while the
+    /// commit output is unspent, and the commit before it when the node
+    /// holds neither the output nor a spend of it. An entry whose own
+    /// step fails (the node or the chain source gave no answer) is kept
+    /// as it was for the next pass; no error here empties the ledger.
     fn resend_kept(&mut self, tip: u32) -> Result<()> {
         if self.kept.is_empty() {
             return Ok(());
         }
-        let k_min = self.indexer.deployment.k_min;
-        // a block at height h is tip - h + 1 deep: deep enough up to here
-        let deep_to = tip.saturating_add(1).saturating_sub(k_min);
-        let before = self.kept.len();
-        let mut keep = Vec::with_capacity(before);
+        let mut keep = Vec::with_capacity(self.kept.len());
         let mut changed = false;
+        let mut released: Vec<String> = Vec::new();
         for mut k in std::mem::take(&mut self.kept) {
-            let tx: Transaction = bitcoin::consensus::deserialize(&hex::decode(&k.reveal_hex)?)?;
-            let address = k
-                .commit_address
-                .parse::<bitcoin::Address<bitcoin::address::NetworkUnchecked>>()?
-                .require_network(self.network)?;
-            let funding = tx.input[0].previous_output;
-            // a spend of the commit output in a block k_min deep ends the
-            // keeping; the blocks since the pair are read once each (a light
-            // source hands over the deployment's transactions, and the
-            // reveal is one of them)
-            let from = k.checked_to.max(k.at_height) + 1;
-            let mut spent_deep = false;
-            for h in from..=deep_to {
-                let Some(hash) = self.chain.block_hash(h)? else {
-                    break;
-                };
-                let block = self.chain.block(&hash)?;
-                if block
-                    .txdata
-                    .iter()
-                    .any(|t| t.input.iter().any(|i| i.previous_output == funding))
-                {
-                    spent_deep = true;
-                    break;
+            let before = (k.checked_to, k.reported_at);
+            match self.resend_one(&mut k, tip) {
+                Ok(Kept::Drop) => {
+                    changed = true;
+                    released.extend(k.nullifiers.iter().cloned());
                 }
-                k.checked_to = h;
-                changed = true;
+                Ok(Kept::Keep) => {
+                    changed |= (k.checked_to, k.reported_at) != before;
+                    keep.push(k);
+                }
+                Err(e) => {
+                    eprintln!(
+                        "relay: the kept pair built at height {}: {e:#}; kept as it was for the next pass",
+                        k.at_height
+                    );
+                    changed |= (k.checked_to, k.reported_at) != before;
+                    keep.push(k);
+                }
             }
-            if spent_deep {
-                changed = true;
-                continue;
-            }
-            if self
-                .publisher
-                .utxos(&address)?
-                .iter()
-                .any(|u| u.outpoint == funding)
-                && let Err(e) = self.publisher.broadcast(&tx)
-            {
-                eprintln!(
-                    "relay: the kept reveal {} was refused again ({e}); kept for the next pass",
-                    tx.compute_txid()
-                );
-            }
-            if tip.saturating_sub(k.at_height) >= 144 && tip.saturating_sub(k.at_height) % 144 == 0
-            {
-                eprintln!(
-                    "relay: the reveal {} of a pair built at height {} is not in a block {k_min} deep yet; its bytes are kept",
-                    tx.compute_txid(),
-                    k.at_height
-                );
-            }
-            keep.push(k);
         }
         self.kept = keep;
+        for nf in &released {
+            if let Ok(b) = hex::decode(nf)
+                && let Ok(fr) = sb_primitives::encoding::fr_from_bytes(&b)
+            {
+                self.pending.remove(&fr);
+            }
+        }
         if changed {
             self.save_ledger()?;
         }
         Ok(())
+    }
+
+    /// One pass over one kept pair (`resend_kept`).
+    fn resend_one(&self, k: &mut KeptReveal, tip: u32) -> Result<Kept> {
+        let k_min = self.indexer.deployment.k_min;
+        // a block at height h is tip - h + 1 deep: deep enough up to here
+        let deep_to = tip.saturating_add(1).saturating_sub(k_min);
+        let tx: Transaction = bitcoin::consensus::deserialize(&hex::decode(&k.reveal_hex)?)?;
+        let reveal_id = tx.compute_txid();
+        let commit: Option<Transaction> = match &k.commit_hex {
+            Some(h) => Some(bitcoin::consensus::deserialize(&hex::decode(h)?)?),
+            None => None,
+        };
+        let address = k
+            .commit_address
+            .parse::<bitcoin::Address<bitcoin::address::NetworkUnchecked>>()?
+            .require_network(self.network)?;
+        let funding = tx.input[0].previous_output;
+        // the blocks since the last pass, to the tip: a spend of the
+        // commit output, or of one of the commit's inputs by another
+        // transaction, ends the pair once it is k_min deep, and is read
+        // again next pass while shallower; `checked_to` advances over the
+        // deep blocks alone, so each is read once (a light source hands
+        // over the deployment's transactions: the reveal is one of them,
+        // a conflicting spend of the relayer's coin is not, and under such
+        // a source that end never comes)
+        let from = k.checked_to.max(k.at_height) + 1;
+        let mut spent_at: Option<u32> = None;
+        let mut conflict: Option<(u32, OutPoint)> = None;
+        let mut read_to = from - 1;
+        for h in from..=tip {
+            let Some(hash) = self.chain.block_hash(h)? else {
+                break;
+            };
+            let block = self.chain.block(&hash)?;
+            for t in &block.txdata {
+                if t.input.iter().any(|i| i.previous_output == funding) {
+                    spent_at.get_or_insert(h);
+                }
+                if let Some(c) = &commit
+                    && t.compute_txid() != c.compute_txid()
+                    && let Some(i) = t.input.iter().find(|i| {
+                        c.input
+                            .iter()
+                            .any(|ci| ci.previous_output == i.previous_output)
+                    })
+                {
+                    conflict.get_or_insert((h, i.previous_output));
+                }
+            }
+            read_to = h;
+            if spent_at.is_some() || conflict.is_some() {
+                break;
+            }
+            if h <= deep_to {
+                k.checked_to = h;
+            }
+        }
+        if spent_at.is_some_and(|h| h <= deep_to) {
+            return Ok(Kept::Drop);
+        }
+        if let Some((h, input)) = conflict
+            && h <= deep_to
+        {
+            eprintln!(
+                "relay: the input {input} of the kept commit {} is spent by another transaction in a block {k_min} deep: the commit can never confirm, nothing of the pair (reveal {reveal_id}, built at height {}) is at stake, and its bytes are dropped",
+                commit
+                    .as_ref()
+                    .map(|c| c.compute_txid().to_string())
+                    .unwrap_or_default(),
+                k.at_height
+            );
+            return Ok(Kept::Drop);
+        }
+        if spent_at.is_none() && conflict.is_none() {
+            // every block to the tip read, none spends the output or
+            // conflicts with the commit
+            let chain_read = read_to == tip;
+            let listed = self
+                .publisher
+                .utxos(&address)?
+                .iter()
+                .any(|u| u.outpoint == funding);
+            if listed {
+                // the commit output is there, unspent: the reveal goes
+                // again (past the deployment's window too: the envelope
+                // is stale then, the transaction is the chain's to take
+                // and it returns the change)
+                if let Err(e) = self.publisher.broadcast(&tx) {
+                    eprintln!(
+                        "relay: the kept reveal {reveal_id} was refused again ({e:#}); kept for the next pass"
+                    );
+                }
+            } else {
+                // not listed: spent by the reveal in the mempool (in a
+                // block, the read above found it), or the commit never
+                // reached the chain (the node accepted it and lost it; a
+                // commit refused at the broadcast drops the entry at
+                // once). The node's spenders say which. Core's `gettxout`
+                // cannot tell an output spent in a block from one that
+                // never existed, and the publisher errs: then the blocks
+                // read to the tip decide, and with no spend among them
+                // the commit is not on the chain
+                let spent = match self
+                    .publisher
+                    .spenders_seen(&address, std::slice::from_ref(&funding))
+                {
+                    Ok(sp) => Some(
+                        sp.iter()
+                            .any(|t| t.input.iter().any(|i| i.previous_output == funding)),
+                    ),
+                    Err(e) if chain_read => {
+                        eprintln!(
+                            "relay: the node could not say whether the commit output {funding} of the kept reveal {reveal_id} is spent ({e:#}); the blocks to the tip show no spend of it, so the commit is taken as not on the chain"
+                        );
+                        Some(false)
+                    }
+                    Err(e) => {
+                        eprintln!(
+                            "relay: the node could not say whether the commit output {funding} of the kept reveal {reveal_id} is spent ({e:#}), and the chain source has not given every block to the tip; kept for the next pass"
+                        );
+                        None
+                    }
+                };
+                // (an older ledger kept no commit bytes: nothing to send,
+                // and the line below names the entry)
+                if spent == Some(false)
+                    && let Some(c) = &commit
+                {
+                    match self.publisher.broadcast(c) {
+                        Ok(_) => {
+                            if let Err(e) = self.publisher.broadcast(&tx) {
+                                eprintln!(
+                                    "relay: the kept commit {} went out again but the reveal {reveal_id} was refused ({e:#}); kept for the next pass",
+                                    c.compute_txid()
+                                );
+                            }
+                        }
+                        Err(e) => {
+                            eprintln!(
+                                "relay: the node holds neither the commit output {funding} nor a spend of it, and refused the kept commit {} again ({e:#}); kept for the next pass (the pair ends once a spend of the commit's input by another transaction is {k_min} deep)",
+                                c.compute_txid()
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        // once every 144 blocks of waiting (a refresh that missed the
+        // exact multiple missed the line before, #69)
+        if tip.saturating_sub(k.at_height) >= 144 && tip.saturating_sub(k.reported_at) >= 144 {
+            eprintln!(
+                "relay: the reveal {reveal_id} of a pair built at height {} is not in a block {k_min} deep yet; its bytes are kept{}",
+                k.at_height,
+                if commit.is_none() {
+                    "; its commit's are not (an older ledger): if the commit is not on the chain, remove the entry from the ledger by hand"
+                } else {
+                    ""
+                }
+            );
+            k.reported_at = tip;
+        }
+        Ok(Kept::Keep)
+    }
+
+    /// Is the pair whose reveal is `reveal_txid` kept, to be sent again
+    /// by `refresh` until its end? The fee vault leaves such a carrier to
+    /// the relayer instead of its own re-broadcast and revert.
+    pub(crate) fn is_kept(&self, reveal_txid: &str) -> bool {
+        self.kept.iter().any(|k| {
+            hex::decode(&k.reveal_hex)
+                .ok()
+                .and_then(|b| bitcoin::consensus::deserialize::<Transaction>(&b).ok())
+                .is_some_and(|t| t.compute_txid().to_string() == reveal_txid)
+        })
     }
 
     pub(crate) fn funding_state(&self) -> FundingState {
@@ -451,20 +624,28 @@ impl Relayer {
         }
     }
 
-    /// Persist the counters the carrier advanced, then broadcast it.
-    pub(crate) fn broadcast_carrier(&mut self, c: &Carrier) -> Result<Txid> {
+    /// Persist the counters the carrier advanced, then broadcast it. Under
+    /// the drafted rules the signed pair's bytes are in the ledger before
+    /// anything is sent, and from there `refresh` sends them again until
+    /// the pair's end; so the commit's refusal alone — the node's answer
+    /// that it never entered its mempool — is an error here (the pair is
+    /// dead, its entry goes with it, the caller takes the transfer back
+    /// and the next attempt derives another key), while no answer for the
+    /// commit, and any failure of the reveal (after the retries a node
+    /// that has not seen the commit yet gets), leave the pair kept and
+    /// the transfer standing: the caller is given the reveal's txid.
+    pub(crate) fn broadcast_carrier(&mut self, c: &Carrier, nullifiers: &[Fr]) -> Result<Txid> {
         // counters first: a crash after the broadcast must not reuse the
         // change address (an unused index is the harmless outcome)
         self.wallet.funding_receive = c.next.receive;
         self.wallet.funding_change = c.next.change;
         self.wallet.save(&self.wallet_path)?;
-        // the signed reveal's bytes are in the ledger before anything is
-        // broadcast: a reveal the network refuses or drops is sent again
-        // from them by `refresh`, and the key signs nothing a second time
+        let mut kept_hex: Option<String> = None;
         if let Some(r) = &c.pq_record
             && let Some(hex) = &r.reveal_hex
             && c.txs.len() == 2
         {
+            kept_hex = Some(hex.clone());
             let funding = c.txs[1].input[0].previous_output;
             let spk = &c.txs[0].output[funding.vout as usize].script_pubkey;
             let commit_address = bitcoin::Address::from_script(spk, self.network)?.to_string();
@@ -475,16 +656,62 @@ impl Relayer {
             self.kept.push(KeptReveal {
                 commit_address,
                 reveal_hex: hex.clone(),
+                commit_hex: Some(hex::encode(bitcoin::consensus::serialize(&c.txs[0]))),
                 at_height,
                 checked_to: 0,
+                reported_at: 0,
+                nullifiers: nullifiers
+                    .iter()
+                    .map(|nf| hex::encode(sb_primitives::encoding::fr_to_bytes(nf)))
+                    .collect(),
             });
             self.save_ledger()?;
         }
-        let mut txid = None;
-        for tx in &c.txs {
-            txid = Some(self.publisher.broadcast(tx)?);
+        let first = &c.txs[0];
+        if let Err(e) = self.publisher.broadcast(first) {
+            if let Some(reveal) = c.txs.get(1)
+                && kept_hex.is_some()
+                && !crate::funding::is_refusal(&e)
+            {
+                // no answer is not a refusal: the commit may be in the
+                // node's mempool, and the kept pair is sent again from its
+                // bytes by the next refresh
+                let reveal = reveal.compute_txid();
+                log::warn!(
+                    "the commit {} of the pair with reveal {reveal} got no answer from the node ({e:#}); the pair is kept and sent again",
+                    first.compute_txid()
+                );
+                return Ok(reveal);
+            }
+            // refused: the pair never left, and its kept reveal would wait
+            // for a commit output that never comes (#69)
+            if let Some(h) = &kept_hex {
+                self.kept.retain(|k| k.reveal_hex != *h);
+                self.save_ledger()?;
+            }
+            return Err(e);
         }
-        txid.ok_or_else(|| anyhow!("empty carrier"))
+        let Some(reveal) = c.txs.get(1) else {
+            return Ok(first.compute_txid());
+        };
+        match crate::witness::broadcast_reveal_paced(
+            self.publisher.as_ref(),
+            first.compute_txid(),
+            reveal,
+            crate::witness::REVEAL_PAUSE,
+        ) {
+            Ok(t) => Ok(t),
+            Err(e) if kept_hex.is_some() => {
+                // the commit is out: the reveal is sent again while the
+                // commit output is unspent
+                let txid = reveal.compute_txid();
+                log::warn!(
+                    "the reveal {txid} was not taken ({e:#}); its bytes are kept and sent again while the commit output is unspent"
+                );
+                Ok(txid)
+            }
+            Err(e) => Err(e),
+        }
     }
 
     /// Check, pay and broadcast one envelope.
@@ -507,7 +734,7 @@ impl Relayer {
         self.mark_pending(check.nullifiers.iter().copied());
         self.paid_at.push(now);
         self.save_ledger()?;
-        let txid = match self.broadcast_carrier(&carrier) {
+        let txid = match self.broadcast_carrier(&carrier, &check.nullifiers) {
             Ok(txid) => txid,
             Err(e) => {
                 for nf in &check.nullifiers {
@@ -684,8 +911,11 @@ mod tests {
             kept: vec![KeptReveal {
                 commit_address: "bcrt1z".into(),
                 reveal_hex: "0200".into(),
+                commit_hex: Some("0100".into()),
                 at_height: 9,
-                checked_to: 0,
+                checked_to: 7,
+                reported_at: 153,
+                nullifiers: vec!["ab".into()],
             }],
         }
         .save(&path)
@@ -694,7 +924,25 @@ mod tests {
         assert!(back.pending.contains(&nf));
         assert_eq!(back.paid_at, vec![1, 2, 3]);
         assert_eq!(back.kept.len(), 1);
-        assert_eq!(back.kept[0].at_height, 9);
+        let k = &back.kept[0];
+        assert_eq!(
+            (k.at_height, k.checked_to, k.reported_at),
+            (9, 7, 153),
+            "{k:?}"
+        );
+        assert_eq!(k.commit_hex.as_deref(), Some("0100"));
+        assert_eq!(k.nullifiers, vec!["ab".to_string()]);
+        // a ledger from before the commit bytes, the report height and the
+        // nullifiers: the fields default, nothing is refused
+        std::fs::write(
+            &path,
+            br#"{"pending":[],"paid_at":[],"kept":[{"commit_address":"bcrt1z","reveal_hex":"0200","at_height":4}]}"#,
+        )
+        .unwrap();
+        let old = RelayLedger::load(&path).unwrap();
+        let k = &old.kept[0];
+        assert!(k.commit_hex.is_none() && k.nullifiers.is_empty());
+        assert_eq!((k.at_height, k.checked_to, k.reported_at), (4, 0, 0));
         std::fs::write(&path, b"{").unwrap();
         assert!(RelayLedger::load(&path).is_err());
         std::fs::remove_dir_all(&dir).unwrap();

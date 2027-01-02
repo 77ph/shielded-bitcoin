@@ -771,10 +771,23 @@ pub fn broadcast_paced(
     pause: std::time::Duration,
 ) -> Result<(bitcoin::Txid, bitcoin::Txid)> {
     let c = publisher.broadcast(&p.commit)?;
+    let r = broadcast_reveal_paced(publisher, c, &p.reveal, pause)?;
+    Ok((c, r))
+}
+
+/// The reveal of a pair whose commit `c` is out: retried `pause` apart
+/// while the node has not seen the commit, at most `REVEAL_ATTEMPTS`
+/// times; any other refusal, or the last, is the error.
+pub fn broadcast_reveal_paced(
+    publisher: &dyn Publisher,
+    c: bitcoin::Txid,
+    reveal: &Transaction,
+    pause: std::time::Duration,
+) -> Result<bitcoin::Txid> {
     let mut attempt = 1;
     loop {
-        match publisher.broadcast(&p.reveal) {
-            Ok(r) => return Ok((c, r)),
+        match publisher.broadcast(reveal) {
+            Ok(r) => return Ok(r),
             Err(e) if attempt < REVEAL_ATTEMPTS && commit_not_seen(&e) => {
                 log::warn!(
                     "reveal refused ({e:#}): the commit {c} may not have reached that node yet; attempt {attempt} of {REVEAL_ATTEMPTS}"

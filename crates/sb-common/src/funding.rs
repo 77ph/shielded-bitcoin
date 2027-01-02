@@ -550,6 +550,28 @@ pub trait Publisher {
     }
 }
 
+/// A broadcast the node answered with a refusal — Esplora's 4xx, a
+/// JSON-RPC error object from Core or from an Electrum server: the
+/// transaction never entered that node's mempool. Any other failure (a
+/// timeout, a reply that did not parse) leaves it unknown whether it did,
+/// and a caller that holds the signed bytes keeps them for another try
+/// rather than treat the transaction as never sent.
+#[derive(Debug)]
+pub struct Refused(pub String);
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Refused {}
+
+/// Was this broadcast error the node's refusal, as against no answer?
+pub fn is_refusal(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| c.downcast_ref::<Refused>().is_some())
+}
+
 fn tx_from_hex(hex: &str) -> Result<Transaction> {
     bitcoin::consensus::deserialize(&hex::decode(hex.trim()).context("tx hex")?).context("tx bytes")
 }
@@ -595,12 +617,16 @@ impl Publisher for EsploraPublisher {
             .send_string(&hex)
             .map_err(|e| match e {
                 // Esplora answers policy rejections (dust, fee, missing inputs…) with 400 and a text body.
-                ureq::Error::Status(code, r) => {
-                    anyhow!(
+                ureq::Error::Status(code, r) if (400..500).contains(&code) => {
+                    anyhow::Error::new(Refused(format!(
                         "broadcast rejected ({code}): {}",
                         r.into_string().unwrap_or_default().trim()
-                    )
+                    )))
                 }
+                ureq::Error::Status(code, r) => anyhow!(
+                    "broadcast: HTTP {code}: {}",
+                    r.into_string().unwrap_or_default().trim()
+                ),
                 other => anyhow!("broadcast: {other}{}", crate::net::route()),
             })?;
         let txid = resp.into_string()?;
@@ -734,9 +760,13 @@ impl Publisher for ElectrumPublisher {
     }
 
     fn broadcast(&self, tx: &Transaction) -> Result<Txid> {
-        self.electrum
-            .broadcast(tx)
-            .map_err(|e| anyhow!("electrum broadcast: {e}"))
+        self.electrum.broadcast(tx).map_err(|e| match e {
+            // the server's error object is its answer
+            crate::chain::ChainError::Rpc(m) => {
+                anyhow::Error::new(Refused(format!("electrum broadcast: {m}")))
+            }
+            other => anyhow!("electrum broadcast: {other}"),
+        })
     }
 
     /// `scripthash.get_history` (every transaction of the script the
@@ -821,7 +851,14 @@ impl Publisher for RpcPublisher {
         let res = self
             .rpc
             .call("sendrawtransaction", serde_json::json!([hex]))
-            .map_err(|e| anyhow!("sendrawtransaction: {e}"))?;
+            .map_err(|e| match e {
+                // an error object with a code is the node's answer; a body
+                // that did not parse, or no reply, is none
+                crate::chain::ChainError::Rpc(m) if crate::chain::rpc::rpc_code(&m).is_some() => {
+                    anyhow::Error::new(Refused(format!("sendrawtransaction: {m}")))
+                }
+                other => anyhow!("sendrawtransaction: {other}"),
+            })?;
         res.as_str().context("txid")?.parse().context("txid")
     }
 

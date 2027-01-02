@@ -633,14 +633,17 @@ impl Vault {
             .iter()
             .map(|e| hex_fr(&e.h_body))
             .collect();
+        // a pair the relayer keeps (under the drafted rules: its signed
+        // bytes in the relay ledger, sent again by every refresh until
+        // its end) is the relayer's to send and to give up: neither the
+        // re-broadcast nor the revert below touches it, so that the two
+        // paths cannot disagree — a revert here with the pair resent
+        // later would pay a reclaim twice, or a draw's carrier for nothing
         let mut revert: Vec<(String, bool, usize)> = Vec::new();
         for (key, a) in &self.ledger.accounts {
-            for (i, d) in a
-                .draws
-                .iter()
-                .enumerate()
-                .filter(|(_, d)| !d.settled && !in_chain.contains(&d.h_body))
-            {
+            for (i, d) in a.draws.iter().enumerate().filter(|(_, d)| {
+                !d.settled && !in_chain.contains(&d.h_body) && !self.r.is_kept(&d.txid)
+            }) {
                 if !self.rebroadcast(&d.raw)? {
                     log::warn!(
                         "draw {} of {} refused by the network; reverting",
@@ -650,12 +653,9 @@ impl Vault {
                     revert.push((key.clone(), true, i));
                 }
             }
-            for (i, r) in a
-                .reclaims
-                .iter()
-                .enumerate()
-                .filter(|(_, r)| !r.settled && !in_chain.contains(&r.h_body))
-            {
+            for (i, r) in a.reclaims.iter().enumerate().filter(|(_, r)| {
+                !r.settled && !in_chain.contains(&r.h_body) && !self.r.is_kept(&r.txid)
+            }) {
                 if !self.rebroadcast(&r.raw)? {
                     log::warn!(
                         "reclaim {} of {} refused by the network; reverting",
@@ -844,7 +844,7 @@ impl Vault {
             a.draws.push(entry);
         }
         self.ledger.save(&self.ledger_path)?;
-        match self.r.broadcast_carrier(&carrier) {
+        match self.r.broadcast_carrier(&carrier, &check.nullifiers) {
             Ok(txid) => {
                 self.r.mark_pending(check.nullifiers);
                 log::info!(
@@ -970,7 +970,10 @@ impl Vault {
         }
         self.ledger.save(&self.ledger_path)?;
         self.r.wallet.save(&self.r.wallet_path)?;
-        match self.r.broadcast_carrier(&carrier) {
+        match self
+            .r
+            .broadcast_carrier(&carrier, &built.statement.nullifiers)
+        {
             Ok(txid) => {
                 self.r.mark_pending(built.statement.nullifiers);
                 log::info!(
