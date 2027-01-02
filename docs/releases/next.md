@@ -52,6 +52,7 @@ remember them. The release's own file replaces this one when it is tagged.
   and such a claim is refused by name, with `--stateless` as the way.
 - **The vault's succession** (#69, point 3, second part): with more coins on the current key than leaves
   left, the leaves go to the largest coins and the rest move through the stateless half instead of a
-  refusal; a recovery no longer sends the succession it gives up; every chosen coin goes into the built
-  spend, so a reserved leaf is never left unused; the vault's e2e runs a payout through an Electrum
-  publisher.
+  refusal; a recovery no longer sends the succession it gives up, and a payout that rode that succession
+  is pending again instead of counted as paid by a transaction that never confirms; every chosen coin
+  goes into the built spend, so a reserved leaf is never left unused; the vault's e2e runs a payout
+  through an Electrum publisher.

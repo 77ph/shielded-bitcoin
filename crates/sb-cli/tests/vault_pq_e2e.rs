@@ -625,7 +625,10 @@ fn a_shrincs_vault_pays_succeeds_and_recovers() {
 
     // a recovery from a pending succession the node lost: the operator's
     // word that it will never confirm, so it is not sent again first (#69);
-    // the recovery's own transaction is the only one the node gets
+    // the recovery's own transaction is the only one the node gets, and
+    // the payout that rode the lost succession is pending again, paid from
+    // the new key by the next run
+    withdraw(&cli, &shared, &mut salt, "alice", "600", &alice_funding);
     let key5 = cli.ok(&["vault-key", "--name", "operator", "--index", "5"]);
     let vault5 = field(&key5, "script:").to_string();
     let handed = cli.ok(&[
@@ -636,7 +639,10 @@ fn a_shrincs_vault_pays_succeeds_and_recovers() {
         "1",
         "--succeed",
     ]);
-    assert!(handed.contains("SHRINCS vault key 5"), "{handed}");
+    assert!(
+        handed.contains("SHRINCS vault key 5") && handed.contains("hands the vault on in"),
+        "{handed}"
+    );
     let lost = {
         let mut pool = shared.mempool.lock().unwrap();
         assert_eq!(pool.len(), 1);
@@ -654,7 +660,9 @@ fn a_shrincs_vault_pays_succeeds_and_recovers() {
         "--recover",
     ]);
     assert!(
-        recovered.contains("SHRINCS vault key 5") && recovered.contains("handed on in"),
+        recovered.contains("1 payout(s) rode the given-up succession")
+            && recovered.contains("SHRINCS vault key 5")
+            && recovered.contains("handed on in"),
         "{recovered}"
     );
     {
@@ -675,6 +683,25 @@ fn a_shrincs_vault_pays_succeeds_and_recovers() {
     let state = cli.ok(&["vault-key", "--name", "operator"]);
     assert!(
         state.contains("key 5 is current, 0 of its leaves reserved") && !state.contains("pending"),
+        "{state}"
+    );
+    let paid = cli.ok(&["payouts", "--name", "operator", "--fee-rate", "1"]);
+    assert!(
+        paid.contains("1 pending payout(s)") && paid.contains("paid in"),
+        "{paid}"
+    );
+    salt += 1;
+    shared.mine(salt);
+    cli.ok(&["sync"]);
+    assert!(
+        shared
+            .utxos(&script_of(&alice_funding))
+            .iter()
+            .any(|(_, v, _)| *v == 600)
+    );
+    let state = cli.ok(&["vault-key", "--name", "operator"]);
+    assert!(
+        state.contains("key 5 is current, 1 of its leaves reserved"),
         "{state}"
     );
 
@@ -710,7 +737,7 @@ fn a_shrincs_vault_pays_succeeds_and_recovers() {
     );
     let state = cli.ok(&["vault-key", "--name", "operator"]);
     assert!(
-        state.contains("key 5 is current, 1 of its leaves reserved"),
+        state.contains("key 5 is current, 2 of its leaves reserved"),
         "{state}"
     );
     assert!(cli.ok(&["status"]).contains(": backed"));

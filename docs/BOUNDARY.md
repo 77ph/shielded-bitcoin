@@ -180,8 +180,9 @@ left, the leaves to the largest coins and the rest through the
 stateless half; a payout may ride on it), after which the counter
 starts at zero for the new key; the signed succession is kept with its
 bytes, sent again at each run (not by a recovery, which is the
-operator's word that it will never confirm) and, until the chain shows
-it, a run is told to wait rather than to recover. Two refusals keep the
+operator's word that it will never confirm, and which puts a payout
+that rode it back among the pending, to be paid from the new key) and,
+until the chain shows it, a run is told to wait rather than to recover. Two refusals keep the
 state honest: a payment that would need more leaves than the key has
 left (`--succeed` always fits, the recovery signs with none), and a
 wallet whose counter is below what the chain's

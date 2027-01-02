@@ -3498,6 +3498,26 @@ fn main() -> Result<()> {
             // does not show yet, against what the pool's notes sum to
             let backing = idx.state.backing(tip);
             let confirmed = idx.state.vault.confirmed_spends();
+            // a recovery gives the pending succession up: a payout that rode
+            // it is pending again (#69), else its record would name a
+            // payment that never confirms, hold its outflow against the
+            // vault and send the dead transaction at every run
+            if pq
+                && recover
+                && let Some(p) = &pq_state.pending_succession
+            {
+                let before = w.payouts.len();
+                w.payouts
+                    .retain(|r| r.paid_txid.as_deref() != Some(p.txid.as_str()));
+                if w.payouts.len() != before {
+                    println!(
+                        "{} payout(s) rode the given-up succession {}: pending again, paid from the next key",
+                        before - w.payouts.len(),
+                        p.txid
+                    );
+                    w.save(&ctx.wallet_path(&name))?;
+                }
+            }
             let in_flight = w.in_flight(&confirmed);
             println!(
                 "vault {} sat ({} sat in flight), pool {} sat, {} breach(es), {} overdue",
