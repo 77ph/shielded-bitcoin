@@ -1,6 +1,8 @@
 //! The output and the witness under the Waystone drafts of 30 December 2026
-//! (`BitcoinWaystone/bips`: bip-waystone at f471883, bip-wayscript at
-//! 4e627ca; `docs/POST-QUANTUM.md` §5.1m): the same P2MR output as
+//! (`BitcoinWaystone/bips`: bip-waystone at
+//! f471883ebea23c1e34f819443d942920bb8dba96, bip-wayscript at
+//! 4e627caf9271a343999ce7711e1ddbca647cccdd; `docs/POST-QUANTUM.md`
+//! §5.1m): the same P2MR output as
 //! [`crate::script`] (BIP 360's form, which Waystone keeps), but the leaf is
 //! a Wayscript leaf, version `0xc2`, of `<key type ‖ key> OP_CHECKSIG`, and
 //! the signature is a SHRINCS signature under the context `bitcoin0` over
