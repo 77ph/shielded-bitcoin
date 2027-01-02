@@ -418,6 +418,10 @@ enum Leaf {
     Stateless(u64),
 }
 
+/// Which half of the HTLC key signs this spend, and the wallet's settled
+/// reading of the chain to keep, if it moved. `used` is the leaf's record
+/// as the spend found it (the leaf file first, then the wallet's mirror).
+#[allow(clippy::too_many_arguments)]
 fn pq_leaf_rule(
     ctx: &Ctx,
     r: &SwapRecord,
@@ -425,11 +429,13 @@ fn pq_leaf_rule(
     outpoint: bitcoin::OutPoint,
     fee_rate: Option<u64>,
     stateless: bool,
-) -> Result<Leaf> {
+    claim: bool,
+    used: Option<&sb_wallet::HtlcLeafUse>,
+) -> Result<(Leaf, Option<sb_wallet::HtlcScan>)> {
     let agreed = r.htlc_fee_rate;
     if stateless {
         eprintln!("signing with the key's stateless half (5 777 bytes), as asked");
-        return Ok(Leaf::Stateless(fee_rate.or(agreed).unwrap_or(2)));
+        return Ok((Leaf::Stateless(fee_rate.or(agreed).unwrap_or(2)), None));
     }
     let Some(agreed) = agreed else {
         bail!(
@@ -446,7 +452,7 @@ fn pq_leaf_rule(
     }
     // the record's word first: a leaf that signed already signs its one
     // message again (below) and nothing else
-    if let Some(used) = &r.htlc_leaf0
+    if let Some(used) = used
         && used.outpoint != outpoint.to_string()
     {
         eprintln!(
@@ -454,17 +460,47 @@ fn pq_leaf_rule(
              stateless half signs (5 777 bytes)",
             used.outpoint
         );
-        return Ok(Leaf::Stateless(agreed));
+        return Ok((Leaf::Stateless(agreed), None));
     }
     // then the chain's: one output to the script, this one, buried by the
     // anchor depth
     let chain = ctx.chain_source()?;
-    let from = match r.since {
+    let since = match r.since {
         Some(h) => h,
         None => idx_from_height(ctx)?,
     };
     let tip = chain.tip()?.height;
-    let outputs = sb_common::htlc::outputs_to(chain.as_ref(), &htlc.script_pubkey(), from)?;
+    let need = ctx.deployment.anchor_depth;
+    // the blocks an earlier spend read and the chain has buried since are
+    // in the record (#69: every block since `since` was read again at
+    // each spend); the rest is read now
+    let (from, mut outputs) = match &r.htlc_scan {
+        Some(s) if s.through >= since && s.through <= tip => (
+            s.through + 1,
+            s.outputs
+                .iter()
+                .map(|(h, o)| Ok((*h, parse_outpoint(o)?)))
+                .collect::<Result<Vec<_>>>()?,
+        ),
+        _ => (since, Vec::new()),
+    };
+    if from <= tip {
+        outputs.extend(sb_common::htlc::outputs_to(
+            chain.as_ref(),
+            &htlc.script_pubkey(),
+            from,
+        )?);
+    }
+    // what this reading settles: the blocks buried by the anchor depth
+    let through = (tip + 1).saturating_sub(need);
+    let scan = (through >= from && through >= since).then(|| sb_wallet::HtlcScan {
+        through,
+        outputs: outputs
+            .iter()
+            .filter(|(h, _)| *h <= through)
+            .map(|(h, o)| (*h, o.to_string()))
+            .collect(),
+    });
     match outputs.as_slice() {
         [] => bail!(
             "the chain shows no confirmed output to the HTLC since height {from}; wait for the \
@@ -472,15 +508,27 @@ fn pq_leaf_rule(
         ),
         [(h, only)] if *only == outpoint => {
             let depth = tip.saturating_sub(*h) + 1;
-            let need = ctx.deployment.anchor_depth;
             if depth < need {
+                // the wait ends when the funding's block is `need` deep; a
+                // claim that would wait to the HTLC's timeout, when the
+                // refund path opens, cannot be the leaf's (#69: the timeouts
+                // check at the agreement does not know this wait)
+                let ready = (*h + need).saturating_sub(1);
+                if claim && ready >= r.t_htlc {
+                    bail!(
+                        "the funding is {depth} block(s) deep and the key's one leaf waits for the \
+                         anchor depth, {need}: the wait ends at height {ready}, not before the \
+                         HTLC's timeout {}, when the refund path opens; `--stateless` signs now",
+                        r.t_htlc
+                    );
+                }
                 bail!(
                     "the funding is {depth} block(s) deep; the key's one leaf waits for the anchor \
                      depth, {need} (a shallower funding can still be replaced, and the replacement \
                      would be a second message), or `--stateless` signs now"
                 );
             }
-            Ok(Leaf::Stateful)
+            Ok((Leaf::Stateful, scan))
         }
         [(_, only)] => bail!(
             "the chain's one output to the HTLC is {only}, not {outpoint}; the key's leaf signs \
@@ -492,7 +540,7 @@ fn pq_leaf_rule(
                  the stateless half signs (5 777 bytes)",
                 many.len()
             );
-            Ok(Leaf::Stateless(agreed))
+            Ok((Leaf::Stateless(agreed), scan))
         }
     }
 }
@@ -532,7 +580,20 @@ fn spend_htlc(
             let to = fw.receive_address(crate::funding::FundingState::default())?;
             let key = htlc_pq_key(ctx, w, &r.hash, &r.role, r.htlc_key_salt.as_deref())?;
             let claim = secret.is_some();
-            let (counter, tx, msg) = match pq_leaf_rule(ctx, r, h, outpoint, fee_rate, stateless)? {
+            // the leaf's record in its own file first (`docs/SWAP.md` §9
+            // step 3): another command's save of the wallet, from a copy
+            // read before a spend, cannot write that file over
+            let wallet_path = ctx.wallet_path(name);
+            let leaves = sb_wallet::load_htlc_leaves(&wallet_path)?;
+            let used = leaves.get(&r.hash).or(r.htlc_leaf0.as_ref());
+            let (leaf, scan) = pq_leaf_rule(ctx, r, h, outpoint, fee_rate, stateless, claim, used)?;
+            if let Some(s) = scan
+                && let Some(rec) = w.swap_mut(&r.hash)
+            {
+                rec.htlc_scan = Some(s);
+                w.save(&wallet_path)?;
+            }
+            let (counter, tx, msg) = match leaf {
                 Leaf::Stateless(rate) => {
                     let (tx, msg) = h.unsigned(
                         outpoint,
@@ -553,23 +614,29 @@ fn spend_htlc(
                         outpoint: outpoint.to_string(),
                         message: hex::encode(msg),
                     };
-                    match &r.htlc_leaf0 {
-                        // the recorded message again: the same bytes
-                        Some(used) if *used == this => {}
+                    match used {
+                        // the recorded message again: the same bytes (and
+                        // the file gets the record a wallet from before the
+                        // file held alone)
+                        Some(u) if *u == this => {
+                            sb_wallet::record_htlc_leaf(&wallet_path, &r.hash, &this)?;
+                        }
                         // the same output, another message (the agreement's
                         // terms cannot change, so this is a damaged record):
                         // the leaf signs nothing new
-                        Some(used) => bail!(
+                        Some(u) => bail!(
                             "the key's leaf signed another message over {outpoint} (recorded \
                              {}); the stateless half signs this one: `--stateless`",
-                            used.message
+                            u.message
                         ),
-                        // the record first, then the signature
+                        // the record first, in its file and then the wallet's
+                        // mirror, then the signature
                         None => {
+                            sb_wallet::record_htlc_leaf(&wallet_path, &r.hash, &this)?;
                             w.swap_mut(&r.hash)
                                 .ok_or_else(|| anyhow!("no swap {}", r.hash))?
                                 .htlc_leaf0 = Some(this);
-                            w.save(&ctx.wallet_path(name))?;
+                            w.save(&wallet_path)?;
                         }
                     }
                     (Some(0), tx, msg)
@@ -680,6 +747,7 @@ pub fn run_swap(ctx: &Ctx, cmd: SwapCmd) -> Result<()> {
                 htlc_fee_rate,
                 since: None,
                 htlc_leaf0: None,
+                htlc_scan: None,
                 htlc_key_salt,
             });
             w.save(&ctx.wallet_path(&name))?;
@@ -751,6 +819,7 @@ pub fn run_swap(ctx: &Ctx, cmd: SwapCmd) -> Result<()> {
                 htlc_fee_rate: a.htlc_fee_rate,
                 since: None,
                 htlc_leaf0: None,
+                htlc_scan: None,
                 htlc_key_salt,
             });
             w.save(&ctx.wallet_path(&name))?;
@@ -1105,6 +1174,27 @@ pub fn run_htlc(ctx: &Ctx, cmd: HtlcCmd) -> Result<()> {
                 );
             }
             let htlc = htlc_of(ctx, &r)?;
+            if let AnyHtlc::Shrincs(_) = &htlc {
+                // a claim under the key's one leaf waits for the funding to
+                // be the anchor depth deep (§9 step 3) and then needs its
+                // own block before the timeout opens the refund path: the
+                // funder is told when the timeout leaves no room (#69)
+                let tip = ctx.chain_source()?.tip()?.height;
+                let need = ctx.deployment.anchor_depth;
+                let ready = tip + need;
+                if ready + REACTION_MARGIN >= r.t_htlc {
+                    eprintln!(
+                        "WARNING: the HTLC's timeout {} is {} block(s) past the tip {tip}; a claim \
+                         under the key's one leaf waits for the anchor depth ({need}) after the \
+                         funding's block and comes at height {ready} at the earliest, without \
+                         {REACTION_MARGIN} blocks to spare before the timeout: X may have to sign \
+                         with the stateless half (5 777 bytes), or not at all; fund earlier, or \
+                         agree a later timeout",
+                        r.t_htlc,
+                        r.t_htlc.saturating_sub(tip)
+                    );
+                }
+            }
             let out = bitcoin::TxOut {
                 value: bitcoin::Amount::from_sat(r.v_btc),
                 script_pubkey: htlc.script_pubkey(),

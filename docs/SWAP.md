@@ -1,4 +1,4 @@
-# Swap extension profile (draft v0.2)
+# Swap extension profile (draft v0.3)
 
 An atomic swap between a shielded note and transparent Bitcoin through
 the reserved leaf slot `h_aux` and a standard Bitcoin HTLC: the paper's
@@ -281,9 +281,15 @@ Steps, with what each party checks **before locking its own leg**:
    by the deployment's anchor depth (a shallower funding can still be
    replaced by a reorganisation, and the replacement would be a second
    message); what the leaf signs, the output and the message, is written
-   into the swap record before the signature, and the leaf signs that
-   message again and no other, whatever the chain shows afterwards. A
-   restored wallet that has the record signs the same bytes. A second
+   before the signature into a file of its own beside the wallet file
+   (`<name>.htlc-pq.json`, by the swap's hash; the swap record mirrors
+   it for the listing), which the spend alone writes and never lowers,
+   so that another command's save of the wallet from an older copy
+   cannot write it over; the leaf signs that message again and no
+   other, whatever the chain shows afterwards. A restored wallet that
+   has the file signs the same bytes. The outputs found in blocks buried
+   by the anchor depth are kept in the swap record, and a later spend
+   reads the blocks after them alone. A second
    output to the script (anyone can pay one), another fee rate, another
    destination, or any message after the recorded one is another
    message, and the key's stateless half signs it (5 777 bytes; `htlc
@@ -348,6 +354,15 @@ margin (`R = 6` in this implementation, a constant of the swap commands
 rather than a profile field, so `Δ = 1 + 3 + 6 = 10` blocks). Y must
 refuse any agreement that violates the rule; X loses nothing by a larger
 `Δ` except a longer worst-case lock of `v_sh`.
+
+**The leaf's wait.** Under `shrincs` (§9 step 3), X's claim with the
+key's one leaf waits for the funding to be `K_wallet` deep, so it comes
+at `h_fund + K_wallet − 1` at the earliest and then needs its own block
+before `T_htlc`, when Y's refund path opens. `sb htlc fund` warns when
+the tip plus `K_wallet` plus `R` is not below `T_htlc`, and a claim
+whose wait would end at or past `T_htlc` is refused by name and pointed
+at `--stateless`, which signs now. The rule above does not know this
+wait: it is the funder's to leave room for.
 
 **Liveness assumption.** The rule protects Y only if Y is online: from
 the moment it funds the HTLC until its claim of the note is accepted, Y
@@ -455,3 +470,8 @@ replay, an HTLC claim with a wrong preimage rejected by the node.
   path carries a random value kept in the party's swap record (#69), and
   `offer` and `accept` refuse a value that cannot pay either fixed spend
   at the agreed rate.
+* **v0.3** (2 January 2027) — §9 step 3: the leaf's record in a file of
+  its own beside the wallet (`<name>.htlc-pq.json`), the wallet's
+  reading of the HTLC's outputs kept in the swap record; §10: the leaf's
+  wait before `T_htlc`, the warning at `htlc fund` and the claim's
+  refusal (#69).

@@ -94,6 +94,42 @@ fn balance(text: &str) -> u64 {
         .unwrap()
 }
 
+/// The outpoint `sb htlc fund` prints ("HTLC funded with … at <txid:vout> …").
+fn funded_outpoint(funded: &str) -> String {
+    let outpoint = funded
+        .lines()
+        .find(|l| l.starts_with("HTLC funded"))
+        .unwrap()
+        .split(" at ")
+        .nth(1)
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .to_string();
+    assert!(outpoint.contains(':'), "{funded}");
+    outpoint
+}
+
+/// A wallet's swap record, as the wallet file holds it.
+/// A swap's record in a wallet, read through the wallet (lp's file is
+/// encrypted under the test's passphrase).
+fn swap_record(dir: &Path, name: &str, hash: &str) -> serde_json::Value {
+    let w = sb_wallet::Wallet::load(
+        &dir.join("wallets").join(format!("{name}.json")),
+        Some("pw"),
+    )
+    .unwrap();
+    serde_json::to_value(&w.swaps)
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["hash"] == hash)
+        .unwrap()
+        .clone()
+}
+
 fn hash_of(offer: &Path) -> String {
     let v: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(offer).unwrap()).unwrap();
@@ -393,6 +429,9 @@ fn a_shrincs_htlc_swap_completes_and_a_second_one_refunds() {
         .unwrap()
         .to_string();
     assert!(outpoint.contains(':'), "{funded}");
+    // the timeout (20 blocks on) leaves the leaf's claim room to wait for
+    // the anchor depth: no warning
+    assert!(!funded.contains("WARNING"), "{funded}");
     shared.mine(6);
     let htlc_addr = cli.ok(&["htlc", "address", "--name", "lp", "--hash", &h1]);
     let htlc_script = script_of(htlc_addr.lines().next().unwrap().trim());
@@ -531,6 +570,16 @@ fn a_shrincs_htlc_swap_completes_and_a_second_one_refunds() {
         // output and the message; the leaf signs nothing else from now on
         assert_eq!(rec["htlc_leaf0"]["outpoint"], outpoint.as_str(), "{rec}");
         assert_eq!(rec["htlc_leaf0"]["message"].as_str().unwrap().len(), 64);
+        // and in the leaf file of its own, which no other command writes
+        let leaves: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(dir.join("wallets").join("alice.htlc-pq.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            leaves[h1.as_str()]["outpoint"],
+            outpoint.as_str(),
+            "{leaves}"
+        );
     }
     // lp reads the preimage from the chain and claims the note
     cli.ok(&["sync"]);
@@ -620,6 +669,12 @@ fn a_shrincs_htlc_swap_completes_and_a_second_one_refunds() {
         "1",
     ]);
     assert!(funded.contains("HTLC funded"), "{funded}");
+    // the timeout is 6 blocks on and the leaf's claim would wait for the
+    // anchor depth (3) after the funding's block: the funder is warned
+    assert!(
+        funded.contains("WARNING: the HTLC's timeout") && funded.contains("stateless half"),
+        "{funded}"
+    );
     shared.mine(101);
     // too early for either refund
     cli.fails(
@@ -727,4 +782,214 @@ fn a_shrincs_htlc_swap_completes_and_a_second_one_refunds() {
         list.contains("role x refunded") && list.contains("role x htlc-claimed"),
         "{list}"
     );
+
+    // ---- third swap: the leaf's wait against the timeout, an output paid
+    // before either party's reading, the leaf's record in its own file,
+    // the reading kept (#69, point 2) ----
+    let t3 = tip(&shared);
+    cli.ok(&[
+        "swap",
+        "offer",
+        "--name",
+        "alice",
+        "--v-sh",
+        "1000",
+        "--v-btc",
+        "8000",
+        "--t-refund",
+        &(t3 + 40).to_string(),
+        "--t-htlc",
+        &(t3 + 20).to_string(),
+        "--htlc-fee-rate",
+        "1",
+        "--out",
+        &p("offer3.json"),
+    ]);
+    let h3 = hash_of(&dir.join("offer3.json"));
+    cli.ok(&[
+        "swap",
+        "accept",
+        "--name",
+        "lp",
+        "--in",
+        &p("offer3.json"),
+        "--out",
+        &p("accept3.json"),
+    ]);
+    // anyone can pay the HTLC's script: an output of the agreed value
+    // lands before alice's lock and lp's check, outside both readings
+    let htlc3_addr = cli.ok(&["htlc", "address", "--name", "lp", "--hash", &h3]);
+    let htlc3_script = script_of(htlc3_addr.lines().next().unwrap().trim());
+    let early = format!("{}:0", shared.fund(&htlc3_script, 8000));
+    shared.mine(300);
+    shared.mine(301);
+    cli.ok(&["sync"]);
+    cli.ok(&[
+        "swap",
+        "lock",
+        "--name",
+        "alice",
+        "--in",
+        &p("accept3.json"),
+        "--fee-rate",
+        "1",
+    ]);
+    shared.mine(302);
+    // the funding comes late: a claim under the leaf would have to wait
+    // for the anchor depth past the timeout
+    while tip(&shared) < t3 + 18 {
+        shared.mine(303);
+    }
+    cli.ok(&["sync"]);
+    cli.ok(&["swap", "check", "--name", "lp", "--hash", &h3]);
+    let funded = cli.ok(&[
+        "htlc",
+        "fund",
+        "--name",
+        "lp",
+        "--hash",
+        &h3,
+        "--fee-rate",
+        "1",
+    ]);
+    assert!(
+        funded.contains("HTLC funded") && funded.contains("WARNING: the HTLC's timeout"),
+        "{funded}"
+    );
+    let outpoint3 = funded_outpoint(&funded);
+    // not in a block yet: alice's reading shows no confirmed output (the
+    // early one is from before she saw the swap)
+    cli.fails(
+        &[
+            "htlc",
+            "claim",
+            "--name",
+            "alice",
+            "--hash",
+            &h3,
+            "--outpoint",
+            &outpoint3,
+            "--fee-rate",
+            "1",
+        ],
+        "no confirmed output to the HTLC since height",
+    );
+    shared.mine(304);
+    // one block deep, and the wait for the anchor depth would end at or
+    // past the timeout, when the refund path opens
+    cli.fails(
+        &[
+            "htlc",
+            "claim",
+            "--name",
+            "alice",
+            "--hash",
+            &h3,
+            "--outpoint",
+            &outpoint3,
+            "--fee-rate",
+            "1",
+        ],
+        "not before the HTLC's timeout",
+    );
+    // the early output is unspent at the address, but not the one output
+    // alice's reading shows
+    cli.fails(
+        &[
+            "htlc",
+            "claim",
+            "--name",
+            "alice",
+            "--hash",
+            &h3,
+            "--outpoint",
+            &early,
+            "--fee-rate",
+            "1",
+        ],
+        "the chain's one output to the HTLC is",
+    );
+    // the stateless half signs it now
+    let claimed = cli.ok(&[
+        "htlc",
+        "claim",
+        "--name",
+        "alice",
+        "--hash",
+        &h3,
+        "--outpoint",
+        &early,
+        "--fee-rate",
+        "1",
+        "--stateless",
+    ]);
+    assert!(
+        claimed.contains("preimage is now on chain") && claimed.contains("stateless half"),
+        "{claimed}"
+    );
+    shared.mine(305);
+    // lp's refund of its own funding, from the timeout on, is the leaf's:
+    // the one output since lp's check, buried. The leaf's record lives in
+    // a file beside the wallet; a foreign record there for this swap means
+    // the leaf signed something else, and the spend refuses
+    while tip(&shared) < t3 + 22 {
+        shared.mine(306);
+    }
+    cli.ok(&["sync"]);
+    let lp_leaves = dir.join("wallets").join("lp.htlc-pq.json");
+    assert!(!lp_leaves.exists(), "lp's leaves signed nothing yet");
+    std::fs::write(
+        &lp_leaves,
+        serde_json::json!({ h3.as_str(): { "outpoint": outpoint3, "message": "cc".repeat(32) } })
+            .to_string(),
+    )
+    .unwrap();
+    cli.fails(
+        &[
+            "htlc",
+            "refund",
+            "--name",
+            "lp",
+            "--hash",
+            &h3,
+            "--fee-rate",
+            "1",
+        ],
+        "signed another message over",
+    );
+    std::fs::remove_file(&lp_leaves).unwrap();
+    let refunded = cli.ok(&[
+        "htlc",
+        "refund",
+        "--name",
+        "lp",
+        "--hash",
+        &h3,
+        "--fee-rate",
+        "1",
+    ]);
+    assert!(
+        refunded.contains("HTLC refunded") && !refunded.contains("stateless"),
+        "{refunded}"
+    );
+    let leaves: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&lp_leaves).unwrap()).unwrap();
+    assert_eq!(
+        leaves[h3.as_str()]["outpoint"],
+        outpoint3.as_str(),
+        "{leaves}"
+    );
+    let rec = swap_record(&dir, "lp", &h3);
+    assert_eq!(rec["htlc_leaf0"]["outpoint"], outpoint3.as_str(), "{rec}");
+    // the reading kept: through the last block buried by the anchor depth
+    // (3), the one output among them
+    let through = rec["htlc_scan"]["through"].as_u64().unwrap();
+    assert_eq!(through, u64::from(tip(&shared) + 1 - 3), "{rec}");
+    assert_eq!(
+        rec["htlc_scan"]["outputs"].as_array().unwrap().len(),
+        1,
+        "{rec}"
+    );
+    shared.mine(307);
+    assert!(shared.utxos(&htlc3_script).is_empty());
 }

@@ -512,6 +512,52 @@ pub fn parse_outpoint(s: &str) -> Result<OutPoint> {
 
 #[cfg(test)]
 mod tests {
+    /// The outputs to a script from a height on, each with its block's
+    /// height, in chain order; nothing from before the height, nothing
+    /// of another script (#69).
+    #[test]
+    fn outputs_to_reads_the_blocks_from_the_height_given() {
+        use crate::chain::mock::MockChain;
+        let script = ScriptBuf::from_bytes(vec![0x51]);
+        let pay = |value: u64, salt: u64| Transaction {
+            version: Version::TWO,
+            lock_time: LockTime::ZERO,
+            input: vec![],
+            output: vec![
+                TxOut {
+                    value: Amount::from_sat(value),
+                    script_pubkey: script.clone(),
+                },
+                TxOut {
+                    value: Amount::from_sat(salt),
+                    script_pubkey: ScriptBuf::from_bytes(vec![0x52]),
+                },
+            ],
+        };
+        let mut chain = MockChain::new(100);
+        let h0 = chain.push_block(vec![pay(1, 1)]).height;
+        let h1 = chain.push_block(vec![]).height;
+        let h2 = chain.push_block(vec![pay(2, 2), pay(3, 3)]).height;
+        let all = super::outputs_to(&chain, &script, h0).unwrap();
+        assert_eq!(
+            all.iter().map(|(h, _)| *h).collect::<Vec<_>>(),
+            vec![h0, h2, h2]
+        );
+        assert!(all.iter().all(|(_, o)| o.vout == 0));
+        assert_eq!(all[1].1.txid, pay(2, 2).compute_txid());
+        assert_eq!(super::outputs_to(&chain, &script, h1).unwrap().len(), 2);
+        assert!(
+            super::outputs_to(&chain, &script, h2 + 1)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            super::outputs_to(&chain, &ScriptBuf::from_bytes(vec![0x53]), h0)
+                .unwrap()
+                .is_empty()
+        );
+    }
+
     use super::*;
     use crate::funding::{Chain, FundingWallet};
     use bitcoin::consensus::encode::serialize;
