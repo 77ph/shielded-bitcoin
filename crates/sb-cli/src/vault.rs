@@ -739,6 +739,7 @@ impl Vault {
                 outpoint: OutPoint::null(),
                 value: 1 << 40,
                 confirmed: true,
+                height: None,
             },
             chain: Chain::Receive,
             index: 0,

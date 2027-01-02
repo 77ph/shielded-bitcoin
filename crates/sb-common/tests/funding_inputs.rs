@@ -18,6 +18,7 @@ fn an_op_return_transfer_takes_one_coin() {
                 },
                 value: 10_000 * n as u64,
                 confirmed: true,
+                height: None,
             },
             chain: Chain::Receive,
             index: 0,

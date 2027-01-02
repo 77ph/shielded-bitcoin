@@ -101,6 +101,7 @@ fn main() -> Result<()> {
                     outpoint: outpoint(op)?,
                     value: sats.parse()?,
                     confirmed: true,
+                    height: None,
                 },
                 spender: Spender::Shrincs {
                     key: &k,
@@ -183,6 +184,7 @@ fn main() -> Result<()> {
                     outpoint: outpoint(op)?,
                     value: sats.parse()?,
                     confirmed: true,
+                    height: None,
                 },
                 chain: Chain::Receive,
                 index: 0,

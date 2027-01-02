@@ -551,11 +551,46 @@ impl Ctx {
     /// or one naming the full source `--chain` reads (for `light:<url>|<full>`,
     /// that full source). The vault key's counter bound asks the publisher's
     /// node about the mempool, so a second node is a second view of the chain.
+    /// The full chain source behind `--chain` (`full_spec`); none for a
+    /// `light:` spec without one. A first reveal of an externally funded
+    /// entry reads it: a light block holds the deployment's own
+    /// transactions, not a plain payment to a commit address.
+    pub(crate) fn full_chain_source(&self) -> Result<Option<Box<dyn ChainSource>>> {
+        full_spec(&self.chain).map(Self::full_source).transpose()
+    }
+
+    /// The chain a first reveal reads (`full_chain_source`), or the refusal
+    /// that names the cause.
+    fn first_reveal_chain(&self) -> Result<Box<dyn ChainSource>> {
+        self.full_chain_source()?
+            .ok_or_else(|| self.light_source_refusal())
+    }
+
+    /// A first reveal under a light chain source with no full source after
+    /// `|`: refused before the light source is asked anything (the anchor
+    /// window's tip included), since a light block holds the deployment's
+    /// own transactions and not the plain payment to the commit address.
+    /// A re-send of a signed reveal reads no chain and is not refused.
+    fn check_first_reveal_source(&self, entry: &OutboxEntry) -> Result<()> {
+        let first = entry
+            .carrier_pq
+            .as_ref()
+            .is_some_and(|r| r.reveal_hex.is_none() && r.revealed.is_none());
+        if first && full_spec(&self.chain).is_none() {
+            return Err(self.light_source_refusal());
+        }
+        Ok(())
+    }
+
+    fn light_source_refusal(&self) -> anyhow::Error {
+        anyhow!(
+            "the chain source `{}` is a light one with no full source after `|`: a light block holds the deployment's own transactions, not a plain payment to the commit address, so the first reveal cannot see its funding or its leaf in the chain; give `light:<url>|<full source>`, or the full source alone, for this run",
+            self.chain
+        )
+    }
+
     pub(crate) fn publisher_is_chain_node(&self) -> bool {
-        let full = match self.chain.strip_prefix("light:") {
-            Some(rest) => rest.split_once('|').map(|(_, f)| f),
-            None => Some(self.chain.as_str()),
-        };
+        let full = full_spec(&self.chain);
         match (self.publish_via.as_deref(), full) {
             (None, _) => true,
             (Some(via), Some(f)) => via == f,
@@ -1397,6 +1432,19 @@ impl Ctx {
                     "fund that address with at least {value} sat from any wallet, then reveal from this one:"
                 );
                 println!("  sb publish {label} --name <this wallet> --reveal");
+                if let Some(h_anchor) = envelope_anchor(&envelope) {
+                    // the reveal must be broadcast while the anchor is inside
+                    // the window (a tip of h_anchor + W - 1 at the latest) with
+                    // the funding anchor_depth deep: its block at
+                    // h_anchor + W - anchor_depth at the latest (#69)
+                    let w = self.deployment.window_w;
+                    let depth = self.deployment.anchor_depth;
+                    println!(
+                        "  with the funding in a block at height {} at the latest and the reveal at a tip of {} at the latest: the anchor {h_anchor} leaves the window W={w} after that, the chain rejects the envelope, and the reveal then only brings the coin back to this wallet",
+                        (h_anchor + w).saturating_sub(depth),
+                        (h_anchor + w).saturating_sub(1)
+                    );
+                }
                 None
             }
             PublishMode::Outbox => {
@@ -1483,17 +1531,24 @@ impl Ctx {
     /// rejects the transfer and the carrier was paid for nothing: an outbox
     /// entry that waited too long is refused here, to be built afresh.
     fn check_anchor_window(&self, envelope: &[u8]) -> Result<()> {
-        let Some(h_anchor) = envelope_anchor(envelope) else {
-            return Ok(());
-        };
-        let tip = self.chain_source()?.tip()?.height;
-        let w = self.deployment.window_w;
-        if (h_anchor as u64 + w as u64) < tip as u64 + 1 {
+        if let Some((h_anchor, w, tip)) = self.anchor_window_left(envelope)? {
             bail!(
                 "anchor {h_anchor} is outside the window W={w} at tip {tip}: the chain would reject this transfer; release its inputs with `sb unlock --name <wallet>` and build it afresh"
             );
         }
         Ok(())
+    }
+
+    /// Has the envelope's anchor left the window at the chain source's tip?
+    /// `(h_anchor, W, tip)` when it has; none for an envelope without an
+    /// anchor (a mint) or one still inside.
+    fn anchor_window_left(&self, envelope: &[u8]) -> Result<Option<(u32, u32, u32)>> {
+        let Some(h_anchor) = envelope_anchor(envelope) else {
+            return Ok(None);
+        };
+        let tip = self.chain_source()?.tip()?.height;
+        let w = self.deployment.window_w;
+        Ok(((h_anchor as u64 + w as u64) < tip as u64 + 1).then_some((h_anchor, w, tip)))
     }
 
     /// Commit and reveal from the wallet's fee coins (`docs/WITNESS-CARRIER.md` §3).
@@ -1782,22 +1837,19 @@ impl Ctx {
                 // (#58): a shallower block can still be reorganised away,
                 // and the key's one message would then name a coin that
                 // is not there. The depth is read in one chain view, the
-                // deployment's chain source: the coin's block is looked for
-                // there, from the tip back through the deployment's window,
-                // and a coin the chain source does not show is not taken
-                // as buried but refused (the auditor's read of #66: a
-                // chain source behind the publisher, or on another fork,
-                // would otherwise arm the one-time reveal at one block)
-                let chain = self.chain_source()?;
+                // deployment's full chain source: the publisher names the
+                // coin's block, and that block of the chain source must
+                // hold the coin, else the coin is not taken as buried but
+                // refused (the auditor's read of #66: a chain source behind
+                // the publisher, or on another fork, would otherwise arm
+                // the one-time reveal at one block). At any depth: a walk
+                // back from the tip through the deployment's window, as
+                // before #69, refused a funding older than the window for
+                // good, and the coin stayed at the commit address
+                let chain = self.first_reveal_chain()?;
                 let tip = chain.tip()?.height;
                 let need = self.deployment.anchor_depth;
-                let back = self.deployment.window_w.max(need);
-                let Some(h) = funding_block(chain.as_ref(), &coin.outpoint, tip, back)? else {
-                    bail!(
-                        "the chain source does not show the funding {} in its last {back} blocks (tip {tip}): it may be behind the node that lists the coin, or on another chain; the key's one message is recorded only for a coin the chain source shows buried, so run again when it does",
-                        coin.outpoint
-                    );
-                };
+                let h = funding_height(chain.as_ref(), coin, tip)?;
                 let depth = tip.saturating_sub(h) + 1;
                 if depth < need {
                     bail!(
@@ -1835,7 +1887,7 @@ impl Ctx {
         // The chain source's tip is read before and after, by height and
         // hash: a block arriving between the two readings could hold the
         // spend neither saw
-        let chain = self.chain_source()?;
+        let chain = self.first_reveal_chain()?;
         let before = chain.tip()?;
         let unspent: Vec<bitcoin::OutPoint> = coins.iter().map(|u| u.outpoint).collect();
         if let Some(seen) = leaf_spend_seen(
@@ -2254,28 +2306,50 @@ fn leaf_spend_seen(
 /// The height of the block that holds `outpoint`'s transaction, read from
 /// the chain source alone, from `tip` back through `back` blocks; `None`
 /// when that view does not show it.
-fn funding_block(
-    chain: &dyn ChainSource,
-    outpoint: &bitcoin::OutPoint,
-    tip: u32,
-    back: u32,
-) -> Result<Option<u32>> {
-    let floor = tip.saturating_sub(back);
-    let mut h = tip;
-    loop {
-        if let Some(hash) = chain.block_hash(h)? {
-            let block = chain.block(&hash)?;
-            if block.txdata.iter().any(|t| {
-                t.compute_txid() == outpoint.txid && (outpoint.vout as usize) < t.output.len()
-            }) {
-                return Ok(Some(h));
-            }
-        }
-        if h == floor {
-            return Ok(None);
-        }
-        h -= 1;
+/// The full chain source a `--chain` spec names: the spec itself, or the
+/// full source after `|` of a `light:` spec; none for a `light:` spec alone.
+fn full_spec(chain: &str) -> Option<&str> {
+    match chain.strip_prefix("light:") {
+        Some(rest) => rest.split_once('|').map(|(_, f)| f),
+        None => Some(chain),
     }
+}
+
+/// The height of a funding's block, in one chain view and at any depth: the
+/// publisher that lists the coin names its block (`Utxo::height`), and the
+/// chain source's block at that height must hold the coin. A coin listed
+/// without a height, a height the chain source has not reached, or a block
+/// of the chain source without the coin is refused, not taken as buried.
+fn funding_height(chain: &dyn ChainSource, coin: &funding::Utxo, tip: u32) -> Result<u32> {
+    let Some(h) = coin.height else {
+        bail!(
+            "the node that lists the funding {} does not name its block: the key's one message is recorded only for a coin whose block is named and shown by the chain source; run again after the block (a coin in the mempool has none)",
+            coin.outpoint
+        );
+    };
+    if h > tip {
+        bail!(
+            "the node that lists the funding {} puts it at height {h}, above the chain source's tip {tip}: the chain source is behind that node; the key's one message is recorded only for a coin the chain source shows buried, so run again when it has the block",
+            coin.outpoint
+        );
+    }
+    let Some(hash) = chain.block_hash(h)? else {
+        bail!(
+            "the chain source has no block at height {h} (tip {tip}), where the node that lists the funding {} puts it; run again when it has the block",
+            coin.outpoint
+        );
+    };
+    let block = chain.block(&hash)?;
+    let held = block.txdata.iter().any(|t| {
+        t.compute_txid() == coin.outpoint.txid && (coin.outpoint.vout as usize) < t.output.len()
+    });
+    if !held {
+        bail!(
+            "the chain source's block at height {h} ({hash}) does not hold the funding {}, where the node that lists the coin puts it: the two are on different chains, or the listing is stale; the key's one message is recorded only for a coin the chain source shows, so run again when they agree",
+            coin.outpoint
+        );
+    }
+    Ok(h)
 }
 
 fn write_entry(path: &Path, entry: &OutboxEntry) -> Result<()> {
@@ -3096,13 +3170,52 @@ fn main() -> Result<()> {
                 .and_then(|s| s.to_str())
                 .unwrap_or("carrier")
                 .to_string();
-            // an entry that waited past its anchor's window is refused
-            // before anything is paid for it
-            ctx.check_anchor_window(&hex::decode(&entry.envelope)?)?;
             if reveal {
                 if !ctx.deployment.carrier.is_witness() {
                     bail!("--reveal is for witness-carrier deployments");
                 }
+                if ctx.deployment.carrier.pq_rules().is_some() {
+                    ctx.check_first_reveal_source(&entry)?;
+                }
+            }
+            // an entry that waited past its anchor's window is refused
+            // before anything is paid for it. Under the drafted rules an
+            // entry with a reveal key is the exception (#69, point 1): its
+            // key signs the reveal and nothing else, so the reveal is the
+            // one way a coin at the commit address comes back to the wallet;
+            // `--reveal` goes on past the window with a warning, the chain
+            // rejects the envelope, the coin returns as the change, less
+            // the fee, and the inputs are released by hand
+            let keyed = ctx.deployment.carrier.pq_rules().is_some()
+                && entry
+                    .carrier_pq
+                    .as_ref()
+                    .is_some_and(|r| r.revealed.is_none());
+            let envelope = hex::decode(&entry.envelope)?;
+            match ctx.anchor_window_left(&envelope)? {
+                None => {}
+                Some((h_anchor, w, tip)) if reveal && keyed => {
+                    let extra = entry.extra_outputs()?;
+                    if !extra.is_empty() {
+                        bail!(
+                            "anchor {h_anchor} is outside the window W={w} at tip {tip}: the chain would reject this envelope, and its reveal would pay {} extra output(s) for it; release its inputs with `sb unlock --name {name}` and build it afresh",
+                            extra.len()
+                        );
+                    }
+                    eprintln!(
+                        "WARNING: anchor {h_anchor} is outside the window W={w} at tip {tip}: the chain will reject this envelope; the reveal spends the coin at the commit address back to this wallet's change address, less the fee, and pays nothing else; then release the inputs with `sb unlock --name {name}` and build the transfer afresh"
+                    );
+                }
+                Some((h_anchor, w, tip)) => bail!(
+                    "anchor {h_anchor} is outside the window W={w} at tip {tip}: the chain would reject this transfer; release its inputs with `sb unlock --name {name}` and build it afresh{}",
+                    if keyed {
+                        "; a coin at its commit address comes back to this wallet through `sb publish <label> --reveal`"
+                    } else {
+                        ""
+                    }
+                ),
+            }
+            if reveal {
                 let mut w = ctx.wallet(&name)?;
                 if ctx.deployment.carrier.pq_rules().is_some() {
                     ctx.reveal_funded_pq(
@@ -3821,5 +3934,71 @@ mod tests {
             seen_leaf_bound(&Shows(vec![foreign]), &key, &address, &[]).unwrap(),
             0
         );
+    }
+
+    /// `--chain` names a full source itself, or after `|` of a `light:`
+    /// spec; a `light:` spec alone names none.
+    #[test]
+    fn the_full_source_of_a_chain_spec() {
+        assert_eq!(full_spec("esplora:http://n/x"), Some("esplora:http://n/x"));
+        assert_eq!(
+            full_spec("rpc:http://n:8332:u:p"),
+            Some("rpc:http://n:8332:u:p")
+        );
+        assert_eq!(
+            full_spec("light:http://l/|electrum:tcp://e:50001"),
+            Some("electrum:tcp://e:50001")
+        );
+        assert_eq!(full_spec("light:http://l/"), None);
+    }
+
+    /// The funding's block is read where the publisher puts it, at any
+    /// depth, and the chain source's block there must hold the coin.
+    #[test]
+    fn the_funding_height_is_read_in_one_view_at_any_depth() {
+        use sb_indexer::chain::mock::MockChain;
+        let funding = bitcoin::Transaction {
+            version: bitcoin::transaction::Version::TWO,
+            lock_time: bitcoin::absolute::LockTime::ZERO,
+            input: vec![],
+            output: vec![bitcoin::TxOut {
+                value: bitcoin::Amount::from_sat(7_000),
+                script_pubkey: bitcoin::ScriptBuf::from_bytes(vec![0x51]),
+            }],
+        };
+        let txid = funding.compute_txid();
+        let mut chain = MockChain::new(500);
+        chain.push_block(vec![]);
+        let at = chain.push_block(vec![funding]).height;
+        // 130 more blocks: deeper than any deployment's window
+        for _ in 0..130 {
+            chain.push_block(vec![]);
+        }
+        let tip = chain.height().unwrap();
+        assert!(tip - at > 100);
+        let coin = |vout: u32, height: Option<u32>| funding::Utxo {
+            outpoint: bitcoin::OutPoint { txid, vout },
+            value: 7_000,
+            confirmed: height.is_some(),
+            height,
+        };
+        assert_eq!(funding_height(&chain, &coin(0, Some(at)), tip).unwrap(), at);
+        // no block named (the mempool), a block the chain source has not
+        // reached, a block of the chain source without the coin, an output
+        // the funding transaction does not have: refused, each by name
+        let e = funding_height(&chain, &coin(0, None), tip).unwrap_err();
+        assert!(e.to_string().contains("does not name its block"), "{e}");
+        let e = funding_height(&chain, &coin(0, Some(tip + 1)), tip).unwrap_err();
+        assert!(
+            e.to_string().contains("above the chain source's tip"),
+            "{e}"
+        );
+        let e = funding_height(&chain, &coin(0, Some(at + 1)), tip).unwrap_err();
+        assert!(e.to_string().contains("does not hold the funding"), "{e}");
+        let e = funding_height(&chain, &coin(1, Some(at)), tip).unwrap_err();
+        assert!(e.to_string().contains("does not hold the funding"), "{e}");
+        // a block above the mock's tip is not there at all
+        let e = funding_height(&chain, &coin(0, Some(tip + 5)), tip + 9).unwrap_err();
+        assert!(e.to_string().contains("no block at height"), "{e}");
     }
 }

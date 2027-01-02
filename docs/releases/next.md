@@ -17,3 +17,21 @@ remember them. The release's own file replaces this one when it is tagged.
   deployment whose vault is a BIP 340 key.
 - **The swap's HTLC keys and the reveal key under the drafted rules** (#52, #54, #58): the published
   crates carry the code; a deployment under BIP 340 is unaffected.
+- **The witness carrier under the Waystone drafts of 30 December 2026** (`docs/POST-QUANTUM.md` §5.1m,
+  `docs/WITNESS-CARRIER.md` §10; #74): a profile with `--carrier witness-wayscript` (regtest only, the
+  drafts' rules run on no public network yet). Deployments under `witness-shrincs` and under BIP 340 are
+  unaffected.
+- **The externally funded reveal's one-time leaf is checked against the chain** (#74): before the first
+  signature, every spend from the commit address the publisher knows and every block of the chain source
+  from the tip down to the activation height are read for the entry's leaf, complete or refused, and a
+  publisher other than the chain source's node is refused unless `sb publish --reveal
+  --accept-publisher-view` is given. The vault key's node-side leaf bound and the ledger's leaf record read
+  an annexed spend too (#75). A record restored from a copy taken before the reveal no longer lets the
+  leaf sign a second coin.
+- **A first `--reveal` finds its funding at any depth** (#69, point 1): the funding's block is the one
+  the publisher names, confirmed in the chain source's block at that height, instead of a walk back
+  through the deployment's window that refused an older funding for good. A `light:` chain source is
+  refused for this first reveal unless a full source follows `|`, which is then read. A funded
+  transfer whose anchor has left the window is revealed all the same, with a warning: the chain
+  rejects the envelope and the coin comes back to the wallet as the change; the template prints the
+  deadline for the funding's block and the reveal.

@@ -106,7 +106,7 @@ fn electrum_source_batching_merkle_and_reconnect() {
     let utxos = e.listunspent(&script).unwrap();
     assert_eq!(utxos.len(), 1);
     assert_eq!(utxos[0].2, 5000);
-    assert!(utxos[0].3);
+    assert!(utxos[0].3 > 0, "the coin's block height");
     assert_eq!(
         e.listunspent(&ScriptBuf::from_bytes(vec![0x52]))
             .unwrap()
