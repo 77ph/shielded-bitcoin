@@ -376,27 +376,26 @@ impl Relayer {
                         None
                     }
                 };
-                if spent == Some(false) {
-                    match &commit {
-                        Some(c) => match self.publisher.broadcast(c) {
-                            Ok(_) => {
-                                if let Err(e) = self.publisher.broadcast(&tx) {
-                                    eprintln!(
-                                        "relay: the kept commit {} went out again but the reveal {reveal_id} was refused ({e:#}); kept for the next pass",
-                                        c.compute_txid()
-                                    );
-                                }
-                            }
-                            Err(e) => {
+                // (an older ledger kept no commit bytes: nothing to send,
+                // and the line below names the entry)
+                if spent == Some(false)
+                    && let Some(c) = &commit
+                {
+                    match self.publisher.broadcast(c) {
+                        Ok(_) => {
+                            if let Err(e) = self.publisher.broadcast(&tx) {
                                 eprintln!(
-                                    "relay: the node holds neither the commit output {funding} nor a spend of it, and refused the kept commit {} again ({e:#}); kept for the next pass (the pair ends once a spend of the commit's input by another transaction is {k_min} deep)",
+                                    "relay: the kept commit {} went out again but the reveal {reveal_id} was refused ({e:#}); kept for the next pass",
                                     c.compute_txid()
                                 );
                             }
-                        },
-                        // an older ledger kept no commit bytes: nothing to
-                        // send; the line below names the entry
-                        None => {}
+                        }
+                        Err(e) => {
+                            eprintln!(
+                                "relay: the node holds neither the commit output {funding} nor a spend of it, and refused the kept commit {} again ({e:#}); kept for the next pass (the pair ends once a spend of the commit's input by another transaction is {k_min} deep)",
+                                c.compute_txid()
+                            );
+                        }
                     }
                 }
             }
