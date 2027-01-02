@@ -45,3 +45,8 @@ remember them. The release's own file replaces this one when it is tagged.
   signing from an old counter; the chain's current key is found past the gap; the backing rule counts a
   change below the dust limit as outflow; a listing run takes the lock; a run whose first payout hands
   the vault on stops there and says the rest waits for the succession's block.
+- **The swap's HTLC keys** (#69, point 2, second part): the leaf's record is written to a file of its own
+  beside the wallet (`<name>.htlc-pq.json`), which no other command's save of the wallet can write over; the
+  outputs to the HTLC found in buried blocks are kept in the swap record instead of read again at every
+  spend; `htlc fund` warns when the timeout leaves the leaf's claim no room to wait for the anchor depth,
+  and such a claim is refused by name, with `--stateless` as the way.

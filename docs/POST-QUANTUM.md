@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.70)
+# The post-quantum thread: a study before any code (draft v2.71)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -4021,8 +4021,9 @@ the first cut found the bare chain read not robust to a reorganisation
 (the funder replaces a one-block-deep funding, the claimer re-claims the
 replacement, the same leaf signs a second message), so the leaf waits
 for the depth the shielded side already trusts, and what it signs — the
-output and the message — is written into the swap record before the
-signature, after which the leaf signs that message again and no other.
+output and the message — is written, before the signature, into a file
+of its own beside the wallet file (since v2.71; the swap record mirrors
+it), after which the leaf signs that message again and no other.
 A second output (anyone can pay one), another fee, another destination
 or any later message is the stateless half's (`--stateless`); a fee is
 raised with a child. A restored wallet that has the record signs the
@@ -5041,6 +5042,10 @@ Machine's copy, arXiv directly):
 
 ## 8. Changelog
 
+* **v2.71** (2 January 2027) — §5.1h: the HTLC leaf's record in a file
+  of its own beside the wallet file, the wallet's reading of the HTLC's
+  outputs kept, the leaf's wait against the timeout (`SWAP.md` §9 step
+  3, §10; #69, point 2).
 * **v2.70** (2 January 2027) — §5.1k: the standby on another host
   reading the same node as the live wallet, which the per-directory
   lock does not cover, joins what remains (#69, point 3); the wallet

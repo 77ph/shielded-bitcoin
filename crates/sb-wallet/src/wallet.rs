@@ -161,6 +161,13 @@ pub struct SwapRecord {
     /// this one. A record from before keeps the shorter path.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub htlc_key_salt: Option<String>,
+    /// This wallet's reading of the chain for outputs to the HTLC's
+    /// script, kept so that a spend does not read every block since
+    /// `since` again: the outputs found in the blocks through `through`,
+    /// a height buried by the anchor depth when it was written (a
+    /// shallower block can still be replaced, and is read again).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub htlc_scan: Option<HtlcScan>,
 }
 
 /// The one use of a SHRINCS HTLC key's stateful leaf (`docs/SWAP.md` §9
@@ -171,6 +178,17 @@ pub struct HtlcLeafUse {
     pub outpoint: String,
     /// The signed message, hex: the spend's script-path sighash.
     pub message: String,
+}
+
+/// A wallet's settled reading of the outputs to an HTLC's script
+/// (`SwapRecord::htlc_scan`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HtlcScan {
+    /// The last block read and buried by the anchor depth at the time.
+    pub through: u32,
+    /// `(height, txid:vout)` of every output to the script in the blocks
+    /// from the record's `since` through `through`, in chain order.
+    pub outputs: Vec<(u32, String)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -318,6 +336,14 @@ pub enum WalletError {
         "the vault key's file holds key {key_index} at counter {counter}, past this run's state: another run reserved leaves meanwhile; run again"
     )]
     StaleVaultState { key_index: u32, counter: u64 },
+    #[error(
+        "the HTLC leaf file holds another record for swap {hash}: its leaf signed the spend of {outpoint} (message {message})"
+    )]
+    HtlcLeafUsed {
+        hash: String,
+        outpoint: String,
+        message: String,
+    },
 }
 
 impl From<CryptoError> for WalletError {
@@ -415,9 +441,15 @@ pub fn save_vault_pq(wallet_path: &Path, state: &VaultPqState) -> Result<(), Wal
             counter: on_disk.counter,
         });
     }
+    write_durable(&path, serde_json::to_string_pretty(state)?.as_bytes())
+}
+
+/// Write `bytes` to `path` durably: a temporary beside it, flushed,
+/// renamed into place, the directory flushed.
+fn write_durable(path: &Path, bytes: &[u8]) -> Result<(), WalletError> {
     let tmp = path.with_extension("tmp");
-    write_private(&tmp, serde_json::to_string_pretty(state)?.as_bytes())?;
-    std::fs::rename(&tmp, &path)?;
+    write_private(&tmp, bytes)?;
+    std::fs::rename(&tmp, path)?;
     if let Some(dir) = path.parent() {
         let d = std::fs::File::open(if dir.as_os_str().is_empty() {
             Path::new(".")
@@ -427,6 +459,57 @@ pub fn save_vault_pq(wallet_path: &Path, state: &VaultPqState) -> Result<(), Wal
         d.sync_all()?;
     }
     Ok(())
+}
+
+/// The HTLC keys' leaf records live in a file of their own beside the
+/// wallet file (`<name>.htlc-pq.json`, `docs/SWAP.md` §9 step 3): what
+/// each swap's one stateful leaf signed, by the swap's hash. The wallet
+/// file mirrors the record for the listing, but another command's save of
+/// the wallet, from a copy read before the spend, cannot write this file
+/// over: `sb htlc claim|refund` alone writes it, an entry once written is
+/// never removed or changed, and a spend reads it first.
+pub fn htlc_leaf_path(wallet_path: &Path) -> std::path::PathBuf {
+    wallet_path.with_extension("htlc-pq.json")
+}
+
+/// The leaf records in their file, by the swap's hash; empty when there is
+/// no file yet.
+pub fn load_htlc_leaves(
+    wallet_path: &Path,
+) -> Result<std::collections::BTreeMap<String, HtlcLeafUse>, WalletError> {
+    match std::fs::read_to_string(htlc_leaf_path(wallet_path)) {
+        Ok(text) => Ok(serde_json::from_str(&text)?),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Default::default()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Record what the leaf of swap `hash` signs, before the signature: the
+/// same record again changes nothing; another record for the hash is
+/// refused, since the leaf signed that one.
+pub fn record_htlc_leaf(
+    wallet_path: &Path,
+    hash: &str,
+    this: &HtlcLeafUse,
+) -> Result<(), WalletError> {
+    let mut leaves = load_htlc_leaves(wallet_path)?;
+    match leaves.get(hash) {
+        Some(used) if used == this => return Ok(()),
+        Some(used) => {
+            return Err(WalletError::HtlcLeafUsed {
+                hash: hash.to_string(),
+                outpoint: used.outpoint.clone(),
+                message: used.message.clone(),
+            });
+        }
+        None => {
+            leaves.insert(hash.to_string(), this.clone());
+        }
+    }
+    write_durable(
+        &htlc_leaf_path(wallet_path),
+        serde_json::to_string_pretty(&leaves)?.as_bytes(),
+    )
 }
 
 impl Wallet {
@@ -1207,6 +1290,38 @@ mod private_branches {
     use super::*;
     use rand::SeedableRng;
     use rand_chacha::ChaCha20Rng;
+
+    /// The HTLC leaf file: empty until written; a swap's record is written
+    /// once, the same again changes nothing, another for the swap is
+    /// refused; other swaps' records stay (#69).
+    #[test]
+    fn the_htlc_leaf_file_is_written_once_per_swap() {
+        let dir = std::env::temp_dir().join(format!("sb-htlc-leaf-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let wallet = dir.join("lp.json");
+        assert!(htlc_leaf_path(&wallet).ends_with("lp.htlc-pq.json"));
+        assert!(load_htlc_leaves(&wallet).unwrap().is_empty());
+        let a = HtlcLeafUse {
+            outpoint: format!("{}:0", "aa".repeat(32)),
+            message: "11".repeat(32),
+        };
+        record_htlc_leaf(&wallet, "h1", &a).unwrap();
+        record_htlc_leaf(&wallet, "h1", &a).unwrap();
+        let other = HtlcLeafUse {
+            message: "22".repeat(32),
+            ..a.clone()
+        };
+        assert!(matches!(
+            record_htlc_leaf(&wallet, "h1", &other),
+            Err(WalletError::HtlcLeafUsed { ref hash, .. }) if hash == "h1"
+        ));
+        record_htlc_leaf(&wallet, "h2", &other).unwrap();
+        let leaves = load_htlc_leaves(&wallet).unwrap();
+        assert_eq!(leaves.len(), 2);
+        assert_eq!(leaves["h1"], a);
+        assert_eq!(leaves["h2"], other);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     /// The vault key's state file: none until written; a state below the
     /// file's is refused, one at or above it is written (#69).
