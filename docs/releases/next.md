@@ -69,7 +69,9 @@ remember them. The release's own file replaces this one when it is tagged.
   conflicting spend of the relayer's coin, so under `light:<url>` alone a pair whose commit can never
   confirm waited for ever, with its transfer's nullifiers, the fee vault's charge and a reclaim's locked
   notes; the relayer now says so on its error output at start, and with `light:<url>|<full source>` the
-  pass reads the full source's blocks.
+  pass reads the full source's blocks. A light block read is not marked read, so a relayer moved from
+  `light:<url>` to `light:<url>|<full source>` reads the blocks it passed under the light source again
+  and finds the conflict there.
 - **The relayer's client waits a second, not three, between the tries of a reveal refused for a commit the
   node has not seen** (item 9): at most four seconds inside the request where it was twelve; the kept pair
   covers what the tries do not.

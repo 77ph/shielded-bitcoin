@@ -434,9 +434,10 @@ deployment's transactions alone, so the blocks are read from the full
 source after `|` of a `light:` spec, at its tip; under a light source
 alone the conflict end never comes, the relayer says so on its error
 output at start, and the entry waits, and so do the fee vault's charge
-and a reclaim's locked notes behind it). While the tip is the one at which a
-pass read every block it needed, the blocks are not read again, and
-the node alone is asked. Short of either end, the reveal is sent again
+and a reclaim's locked notes behind it; a light block read is not
+marked read, so a full source given to a later pass reads it). While
+the tip is the one at which a pass read every block it needed, the
+blocks are not read again, and the node alone is asked. Short of either end, the reveal is sent again
 while the node lists the commit output unspent, and when the node
 lists neither the output nor a spend of it the commit is sent first;
 Core's RPC cannot tell an output spent in a block from one that never

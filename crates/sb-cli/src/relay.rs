@@ -399,11 +399,14 @@ impl Relayer {
         // commit output, or of one of the commit's inputs by another
         // transaction, ends the pair once it is k_min deep, and is read
         // again next pass while shallower; `checked_to` advances over the
-        // deep blocks alone, so each is read once (a light source hands
-        // over the deployment's transactions: the reveal is one of them,
-        // a conflicting spend of the relayer's coin is not, and under such
-        // a source that end never comes)
+        // deep blocks alone, so each is read once, and over full blocks
+        // alone: a light source hands over the deployment's transactions
+        // (the reveal is one of them, a conflicting spend of the relayer's
+        // coin is not), so under such a source that end never comes, and
+        // a block it read is not marked read, for the full source a later
+        // pass may be given to read it
         let from = k.checked_to.max(k.at_height) + 1;
+        let partial = self.blocks_source().partial_blocks();
         let mut spent_at: Option<u32> = None;
         let mut conflict: Option<(u32, OutPoint)> = None;
         let mut read_to = from - 1;
@@ -441,7 +444,7 @@ impl Relayer {
             if spent_at.is_some() || conflict.is_some() {
                 break;
             }
-            if h <= deep_to {
+            if h <= deep_to && !partial {
                 k.checked_to = h;
             }
         }
