@@ -3000,7 +3000,7 @@ fn main() -> Result<()> {
                 );
                 if let Some(p) = &state.pending_succession {
                     println!(
-                        "             succession pending in {} (from key {}), not in a block yet",
+                        "             succession pending in {} (from key {}): not yet seen in a block by a payouts run",
                         p.txid, p.from_index
                     );
                 }

@@ -610,6 +610,15 @@ fn a_shrincs_vault_pays_succeeds_and_recovers() {
     cli.ok(&["sync"]);
     assert!(shared.utxos(&script_hex(&vault3)).is_empty());
     assert_eq!(shared.utxos(&script_hex(&vault4)).len(), 1);
+    // the wallet's record still names the succession as pending until a
+    // payouts run reads the chain; a run with nothing to pay ends the wait
+    let state = cli.ok(&["vault-key", "--name", "operator"]);
+    assert!(
+        state.contains("key 4 is current, 0 of its leaves reserved")
+            && state.contains("succession pending in"),
+        "{state}"
+    );
+    cli.ok(&["payouts", "--name", "operator", "--fee-rate", "1"]);
     let state = cli.ok(&["vault-key", "--name", "operator"]);
     assert!(
         state.contains("key 4 is current, 0 of its leaves reserved") && !state.contains("pending"),
@@ -682,7 +691,8 @@ fn a_shrincs_vault_pays_succeeds_and_recovers() {
     assert_eq!(shared.utxos(&script_hex(&vault5)).len(), 1);
     let state = cli.ok(&["vault-key", "--name", "operator"]);
     assert!(
-        state.contains("key 5 is current, 0 of its leaves reserved") && !state.contains("pending"),
+        state.contains("key 5 is current, 0 of its leaves reserved")
+            && state.contains("succession pending in"),
         "{state}"
     );
     let paid = cli.ok(&["payouts", "--name", "operator", "--fee-rate", "1"]);
