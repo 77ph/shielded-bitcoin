@@ -264,9 +264,21 @@ unsettled until replay has accepted the transfer `K_min` blocks below the
 tip, and a settled entry whose transfer a deeper reorganisation removes
 goes back to unsettled and is re-broadcast from them at once — its charge
 stands while the transfer can return, and it settles again when it does,
-so a branch that returns (A → B → A) finds the entry as it was. Only a
-transfer the network refuses is reverted, its charge given back. `at` is
-the vault's tip when the entry was written.
+so a branch that returns (A → B → A) finds the entry as it was. An entry
+is reverted, its charge given back, when the network refuses its
+transactions, when a draw's transfer is accepted `K_min` deep in a carrier
+not the vault's (the client published it itself; the vault did not pay
+for it), or when the network reports every transaction of the carrier in
+a block while replay has not accepted its transfer: the chain took the
+carrier and refused the envelope — an anchor past the window by the time
+it was mined. That last case is held for `K_min` blocks from the first
+such answer (`carrier_in_chain_at`, the vault's tip then), in case the
+publisher's node is a block ahead of the chain source and replay accepts
+the transfer at the next refresh. A reclaim's transfer accepted in a
+carrier not the vault's is **settled**, not reverted: the envelope is the
+vault's and its notes moved to the client whoever carried it, and a revert
+would give back the credit for a payment that was made. `at` is the
+vault's tip when the entry was written.
 
 Invariants, checked by the code on every write and reported by
 `sb fee-vault status`:
@@ -297,9 +309,11 @@ Invariants, checked by the code on every write and reported by
   broadcast leaves a charged, unpublished draw. On restart, **before the
   first request is served**, the vault settles every entry whose transfer
   replay has accepted, re-broadcasts the raw transactions of the rest
-  (a network that already knows them answers so, which counts as
-  success), reverts any entry the network refuses (the credit returns,
-  a reclaim's locked notes are released), and rebuilds its set of pending
+  (a network that holds them already answers so, which counts as
+  success; one that has them all in a block while replay has not
+  accepted the transfer starts the `K_min` hold above), reverts any entry
+  the network refuses (the credit returns, a reclaim's locked notes are
+  released), and rebuilds its set of pending
   nullifiers from the entries that remain, so the same envelope cannot be
   charged twice across a restart. A crash after the broadcast (the write
   came first) loses nothing.
@@ -468,3 +482,10 @@ credit of 0.
   ledger's account names likewise; the vault's request cap 32 KiB (§7).
   One scheme is implemented; the slot is what `POST-QUANTUM.md` §5.1h
   asks for before a second.
+* **v0.3** (2 January 2027) — two corrections to what a pending entry
+  becomes (#87): a reclaim's transfer accepted in a carrier not the
+  vault's is settled, not reverted (the notes moved; the credit is not
+  given back for a payment made); a carrier the network reports wholly in
+  a block while replay has not accepted its transfer (an anchor past the
+  window by the time it was mined) is reverted `K_min` blocks after the
+  first such answer instead of staying charged and pending for ever.

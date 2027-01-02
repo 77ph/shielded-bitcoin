@@ -1,7 +1,8 @@
 //! The fee vault (`docs/FEE-VAULT.md`) end to end on the fake node: a
 //! deposit, draws for a transfer and a withdraw, every refusal of the
 //! rule, a restart with a pending draw (I3), the operator's backing guard
-//! (I2), a top-up and a reclaim.
+//! (I2), a top-up and a reclaim, a reclaim paid through another carrier,
+//! a carrier mined after its anchor left the window (#87).
 
 mod common;
 
@@ -888,6 +889,172 @@ fn fee_vault_end_to_end() {
     assert!(cli.ok(&["sync"]).contains("accepted: 1"));
     let acc = cli.ok(&["fee-vault", "accounts", "--name", "alice", "--vault", &url]);
     assert!(acc.contains("credit 0"), "{acc}");
+
+    // 11. a reclaim whose carrier is dropped from the mempool and whose
+    //     envelope then reaches the chain in somebody else's transaction:
+    //     the vault's notes went to alice all the same, so the reclaim is
+    //     settled, not reverted (#87: a revert would give the credit back
+    //     for a payment that was made, and alice would reclaim it twice)
+    let top = cli.ok(&[
+        "fee-vault",
+        "deposit",
+        "--name",
+        "alice",
+        "--vault",
+        &url,
+        "--amount",
+        "2000",
+        "--fee-rate",
+        "1",
+        "--index",
+        "0",
+    ]);
+    assert!(top.contains("key 0 ("), "{top}");
+    mine(2);
+    assert!(cli.ok(&["sync"]).contains("accepted: 1"));
+    let before = balance(&cli.ok(&["scan", "--name", "alice"]));
+    let rc = cli.ok(&["fee-vault", "reclaim", "--name", "alice", "--vault", &url]);
+    assert!(
+        rc.contains(&format!("reclaimed {} sat", 2000 - est_transfer)),
+        "{rc}"
+    );
+    let ledger: Value = serde_json::from_str(
+        &std::fs::read_to_string(vault_dir.join("fee-vault-vault.json")).unwrap(),
+    )
+    .unwrap();
+    let reclaim = ledger["accounts"]
+        .as_object()
+        .unwrap()
+        .values()
+        .flat_map(|a| a["reclaims"].as_array().unwrap().clone())
+        .find(|r| r["settled"] == false)
+        .expect("the pending reclaim in the ledger");
+    let vault_carrier: bitcoin::Transaction =
+        bitcoin::consensus::deserialize(&hex::decode(reclaim["raw"][0].as_str().unwrap()).unwrap())
+            .unwrap();
+    // the vault's carrier is dropped; the same envelope (its OP_RETURN
+    // outputs) rides in a transaction of bob's, spending bob's coin
+    shared.mempool.lock().unwrap().clear();
+    let bob_coin = shared.fund(&script_of(&bob_funding), 10_000);
+    let other = bitcoin::Transaction {
+        version: bitcoin::transaction::Version::TWO,
+        lock_time: bitcoin::absolute::LockTime::ZERO,
+        input: vec![bitcoin::TxIn {
+            previous_output: bitcoin::OutPoint {
+                txid: bob_coin,
+                vout: 0,
+            },
+            ..Default::default()
+        }],
+        output: vault_carrier
+            .output
+            .iter()
+            .filter(|o| o.script_pubkey.is_op_return())
+            .cloned()
+            .collect(),
+    };
+    assert_ne!(other.compute_txid(), vault_carrier.compute_txid());
+    let posted = ureq::post(&format!("{}/tx", http.esplora_url()))
+        .send_string(&hex::encode(bitcoin::consensus::serialize(&other)))
+        .unwrap();
+    assert_eq!(posted.status(), 200);
+    mine(2);
+    assert!(cli.ok(&["sync"]).contains("accepted: 1"));
+    assert_eq!(
+        balance(&cli.ok(&["scan", "--name", "alice"])),
+        before + 2000 - est_transfer,
+        "alice was paid through bob's carrier"
+    );
+    let acc = cli.ok(&["fee-vault", "accounts", "--name", "alice", "--vault", &url]);
+    assert!(
+        acc.contains("credit 0"),
+        "the reclaim paid through another carrier stays consumed: {acc}"
+    );
+    cli.fails(
+        &["fee-vault", "reclaim", "--name", "alice", "--vault", &url],
+        "no deposit with credit",
+    );
+    assert!(
+        shared.mempool.lock().unwrap().is_empty(),
+        "the vault's own carrier is not sent again for a settled reclaim"
+    );
+
+    // 12. a draw whose carrier is dropped from the mempool, stays out for
+    //     longer than the anchor window while the vault is not asked to
+    //     look, and is then mined: the chain has the carrier and replay
+    //     refuses the envelope (anchor out of the window). The network
+    //     answers the re-broadcast with "already in block chain"; the entry
+    //     is reverted once the carrier has been in the chain k_min blocks
+    //     with the transfer not accepted, and the charge is given back
+    //     (#87: it used to stay charged and pending forever)
+    let top = cli.ok(&[
+        "fee-vault",
+        "deposit",
+        "--name",
+        "alice",
+        "--vault",
+        &url,
+        "--amount",
+        "2000",
+        "--fee-rate",
+        "1",
+        "--index",
+        "0",
+    ]);
+    assert!(top.contains("key 0 ("), "{top}");
+    mine(2);
+    assert!(cli.ok(&["sync"]).contains("accepted: 1"));
+    let sent = cli.ok(&[
+        "send",
+        "--name",
+        "alice",
+        "--to",
+        &bob_shielded,
+        "--amount",
+        "100",
+        "--fee-rate",
+        "1",
+        "--fee-vault",
+        &url,
+    ]);
+    assert!(sent.contains("published by the fee vault"), "{sent}");
+    let (fee4, left4) = charged(&sent);
+    assert_eq!(left4, 2000 - fee4, "{sent}");
+    let late: Vec<bitcoin::Transaction> = shared.mempool.lock().unwrap().drain(..).collect();
+    assert_eq!(late.len(), 1, "the vault's carrier");
+    // the window is 100 blocks; the anchor sits anchor_depth (3) below the
+    // tip at build time, so 100 blocks later the envelope is out of it
+    mine(100);
+    shared.mempool.lock().unwrap().extend(late);
+    mine(1);
+    let sync = cli.ok(&["sync"]);
+    assert!(
+        sync.contains("rejected: 1"),
+        "the late carrier's envelope is refused: {sync}"
+    );
+    // the first look records the carrier in the chain; one block later
+    // (k_min = 1) the entry is reverted
+    let acc = cli.ok(&["fee-vault", "accounts", "--name", "alice", "--vault", &url]);
+    assert!(acc.contains(&format!("credit {left4}")), "{acc}");
+    mine(1);
+    let acc = cli.ok(&["fee-vault", "accounts", "--name", "alice", "--vault", &url]);
+    assert!(
+        acc.contains("credit 2000"),
+        "the charge for a carrier the chain took without its transfer is given back: {acc}"
+    );
+    assert!(
+        shared.mempool.lock().unwrap().is_empty(),
+        "nothing is re-broadcast for a reverted entry"
+    );
+    let rc = cli.ok(&["fee-vault", "reclaim", "--name", "alice", "--vault", &url]);
+    assert!(
+        rc.contains(&format!("reclaimed {} sat", 2000 - est_transfer)),
+        "{rc}"
+    );
+    mine(2);
+    assert!(cli.ok(&["sync"]).contains("accepted: 1"));
+    let acc = cli.ok(&["fee-vault", "accounts", "--name", "alice", "--vault", &url]);
+    assert!(acc.contains("credit 0"), "{acc}");
     stop_vault(&vault_cli, server, &url);
     let status = vault_cli.ok(&["fee-vault", "status", "--name", "vault"]);
     assert!(
@@ -895,7 +1062,7 @@ fn fee_vault_end_to_end() {
         "{status}"
     );
     assert!(
-        status.contains(&format!("earned: {} sat", fee1 + fee2 + 2 * est_transfer)),
-        "the reclaims' fees are earned once each, the reverted draw's not at all: {status}"
+        status.contains(&format!("earned: {} sat", fee1 + fee2 + 4 * est_transfer)),
+        "the reclaims' fees are earned once each, the reverted draws' not at all: {status}"
     );
 }

@@ -60,6 +60,15 @@ pub struct Draw {
     pub nullifiers: Vec<String>,
     #[serde(default)]
     pub settled: bool,
+    /// The vault's tip when a re-broadcast first found every transaction
+    /// of the carrier in a block while replay had not accepted its
+    /// transfer: the chain took the carrier and refused the envelope (an
+    /// anchor past the window by the time it was mined), unless the
+    /// publisher's node is a block ahead of the chain source. From `K_min`
+    /// blocks later with the transfer still not accepted, the entry is
+    /// reverted (#87).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub carrier_in_chain_at: Option<u32>,
 }
 
 /// A reclaim (§5 R-R): the whole credit consumed, what was paid back.
@@ -77,6 +86,20 @@ pub struct Reclaim {
     pub nullifiers: Vec<String>,
     #[serde(default)]
     pub settled: bool,
+    /// As `Draw::carrier_in_chain_at`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub carrier_in_chain_at: Option<u32>,
+}
+
+/// What a re-broadcast of an entry's raw transactions met.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Rebroadcast {
+    /// Taken into the mempool, or held there already.
+    Taken,
+    /// Every transaction of the carrier is in a block already.
+    InChain,
+    /// Refused for another reason.
+    Refused,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -385,10 +408,14 @@ impl Vault {
     /// Mark draws and reclaims whose transfer replay has accepted **in the
     /// vault's own carrier** and that are `k_min` blocks deep (I3) settled.
     /// Shallower ones stay unsettled, so a reorganisation within `k_min`
-    /// still finds what to re-broadcast. A transfer `k_min` deep in another
-    /// carrier (the client published it itself after the vault's carrier
-    /// was dropped by a reorganisation) the vault did not pay for: the entry
-    /// is reverted and its charge given back.
+    /// still finds what to re-broadcast. A draw's transfer `k_min` deep in
+    /// another carrier (the client published it itself after the vault's
+    /// carrier was dropped by a reorganisation) the vault did not pay for:
+    /// the entry is reverted and its charge given back. A reclaim's
+    /// transfer in another carrier moved the vault's notes to the client
+    /// all the same (the envelope is the vault's, whoever carried it): the
+    /// entry is settled, since a revert would give the credit back for a
+    /// payment that was made (#87).
     /// A settled entry whose transfer a deeper reorganisation removed goes
     /// back to unsettled and is re-broadcast from its kept raw transactions
     /// at once: its charge stands while the transfer can return, and it
@@ -438,19 +465,24 @@ impl Vault {
                     _ => {}
                 }
             }
-            for (i, r) in a.reclaims.iter_mut().enumerate() {
+            for r in a.reclaims.iter_mut() {
                 match accepted.get(&r.h_body) {
                     Some((txid, true)) if *txid == r.txid => {
                         changed |= !r.settled;
                         r.settled = true;
                     }
                     Some((txid, true)) => {
-                        log::warn!(
-                            "reclaim {} of {}: its transfer is in {txid}, not in the vault's carrier; reverting",
-                            r.txid,
-                            &key[..16]
-                        );
-                        elsewhere.push((key.clone(), false, i));
+                        // the vault's notes moved to the client whoever
+                        // carried the envelope: paid, so settled
+                        if !r.settled {
+                            log::warn!(
+                                "reclaim {} of {}: its transfer is in {txid}, not in the vault's carrier; the vault's notes were paid out all the same, so it is settled",
+                                r.txid,
+                                &key[..16]
+                            );
+                        }
+                        changed |= !r.settled;
+                        r.settled = true;
                     }
                     _ => {}
                 }
@@ -494,7 +526,7 @@ impl Vault {
                     &key[..16]
                 );
                 revert.push((key.clone(), *is_draw, *i));
-            } else if self.rebroadcast(raw)? {
+            } else if self.rebroadcast(raw)? != Rebroadcast::Refused {
                 log::warn!(
                     "settled {what} {txid} of {} left the chain; re-broadcast, unsettled again",
                     &key[..16]
@@ -517,8 +549,10 @@ impl Vault {
             let a = self.ledger.accounts.get_mut(key).expect("listed above");
             if *is_draw {
                 a.draws[*i].settled = false;
+                a.draws[*i].carrier_in_chain_at = None;
             } else {
                 a.reclaims[*i].settled = false;
+                a.reclaims[*i].carrier_in_chain_at = None;
             }
             changed = true;
         }
@@ -639,31 +673,85 @@ impl Vault {
         // re-broadcast nor the revert below touches it, so that the two
         // paths cannot disagree — a revert here with the pair resent
         // later would pay a reclaim twice, or a draw's carrier for nothing
+        let tip = self.r.indexer.state.last_height().unwrap_or(0);
+        let k_min = self.k_min;
         let mut revert: Vec<(String, bool, usize)> = Vec::new();
+        // (key, is_draw, index, the new `carrier_in_chain_at`)
+        let mut sighted: Vec<(String, bool, usize, Option<u32>)> = Vec::new();
         for (key, a) in &self.ledger.accounts {
             for (i, d) in a.draws.iter().enumerate().filter(|(_, d)| {
                 !d.settled && !in_chain.contains(&d.h_body) && !self.r.is_kept(&d.txid)
             }) {
-                if !self.rebroadcast(&d.raw)? {
-                    log::warn!(
-                        "draw {} of {} refused by the network; reverting",
-                        d.txid,
-                        &key[..16]
-                    );
-                    revert.push((key.clone(), true, i));
+                match self.rebroadcast(&d.raw)? {
+                    Rebroadcast::Refused => {
+                        log::warn!(
+                            "draw {} of {} refused by the network; reverting",
+                            d.txid,
+                            &key[..16]
+                        );
+                        revert.push((key.clone(), true, i));
+                    }
+                    Rebroadcast::InChain => {
+                        if Self::carrier_landed_without_its_transfer(
+                            "draw",
+                            &d.txid,
+                            key,
+                            d.carrier_in_chain_at,
+                            tip,
+                            k_min,
+                        ) {
+                            revert.push((key.clone(), true, i));
+                        } else if d.carrier_in_chain_at.is_none() {
+                            sighted.push((key.clone(), true, i, Some(tip)));
+                        }
+                    }
+                    Rebroadcast::Taken => {
+                        if d.carrier_in_chain_at.is_some() {
+                            sighted.push((key.clone(), true, i, None));
+                        }
+                    }
                 }
             }
             for (i, r) in a.reclaims.iter().enumerate().filter(|(_, r)| {
                 !r.settled && !in_chain.contains(&r.h_body) && !self.r.is_kept(&r.txid)
             }) {
-                if !self.rebroadcast(&r.raw)? {
-                    log::warn!(
-                        "reclaim {} of {} refused by the network; reverting",
-                        r.txid,
-                        &key[..16]
-                    );
-                    revert.push((key.clone(), false, i));
+                match self.rebroadcast(&r.raw)? {
+                    Rebroadcast::Refused => {
+                        log::warn!(
+                            "reclaim {} of {} refused by the network; reverting",
+                            r.txid,
+                            &key[..16]
+                        );
+                        revert.push((key.clone(), false, i));
+                    }
+                    Rebroadcast::InChain => {
+                        if Self::carrier_landed_without_its_transfer(
+                            "reclaim",
+                            &r.txid,
+                            key,
+                            r.carrier_in_chain_at,
+                            tip,
+                            k_min,
+                        ) {
+                            revert.push((key.clone(), false, i));
+                        } else if r.carrier_in_chain_at.is_none() {
+                            sighted.push((key.clone(), false, i, Some(tip)));
+                        }
+                    }
+                    Rebroadcast::Taken => {
+                        if r.carrier_in_chain_at.is_some() {
+                            sighted.push((key.clone(), false, i, None));
+                        }
+                    }
                 }
+            }
+        }
+        for (key, is_draw, i, at) in sighted {
+            let a = self.ledger.accounts.get_mut(&key).expect("listed above");
+            if is_draw {
+                a.draws[i].carrier_in_chain_at = at;
+            } else {
+                a.reclaims[i].carrier_in_chain_at = at;
             }
         }
         // highest index first so earlier removals do not shift later ones
@@ -703,21 +791,63 @@ impl Vault {
         self.ledger.save(&self.ledger_path)
     }
 
-    /// Re-broadcast raw transactions; `false` if the network refused one
-    /// for a reason other than already knowing it.
-    fn rebroadcast(&self, raw: &[String]) -> Result<bool> {
+    /// A carrier the network reports in a block while replay has not
+    /// accepted its transfer: the chain took the carrier and refused the
+    /// envelope (an anchor past the window by the time it was mined), or
+    /// the publisher's node is a block ahead of the chain source and
+    /// replay accepts it at the next refresh. The first sighting is
+    /// recorded (`carrier_in_chain_at`; false); from `K_min` blocks later
+    /// with the transfer still not accepted, the entry is reverted (true):
+    /// the charge goes back, and a reclaim's notes, which did not move,
+    /// are unlocked (#87).
+    fn carrier_landed_without_its_transfer(
+        what: &str,
+        txid: &str,
+        key: &str,
+        first_seen: Option<u32>,
+        tip: u32,
+        k_min: u32,
+    ) -> bool {
+        match first_seen {
+            None => {
+                log::warn!(
+                    "{what} {txid} of {}: its carrier is in a block and replay has not accepted its transfer; reverted unless replay accepts it within {k_min} block(s)",
+                    &key[..16]
+                );
+                false
+            }
+            Some(h) if h.saturating_add(k_min) <= tip => {
+                log::warn!(
+                    "{what} {txid} of {}: its carrier has been in a block since tip {h} and replay has not accepted its transfer (the chain refused the envelope); reverting",
+                    &key[..16]
+                );
+                true
+            }
+            Some(_) => false,
+        }
+    }
+
+    /// Re-broadcast raw transactions: taken by the network (or held by it
+    /// already), in a block already (the node's "already" answer for every
+    /// transaction of the carrier), or refused for another reason.
+    fn rebroadcast(&self, raw: &[String]) -> Result<Rebroadcast> {
+        let mut in_chain = !raw.is_empty();
         for r in raw {
             let tx: Transaction = deserialize_hex(r).context("ledger: raw transaction")?;
             match self.r.publisher.broadcast(&tx) {
-                Ok(_) => {}
+                Ok(_) => in_chain = false,
                 Err(e) if e.to_string().to_lowercase().contains("already") => {}
                 Err(e) => {
                     log::warn!("rebroadcast of {}: {e:#}", tx.compute_txid());
-                    return Ok(false);
+                    return Ok(Rebroadcast::Refused);
                 }
             }
         }
-        Ok(true)
+        Ok(if in_chain {
+            Rebroadcast::InChain
+        } else {
+            Rebroadcast::Taken
+        })
     }
 
     /// Release the vault wallet's notes locked by a transfer that was not
@@ -837,6 +967,7 @@ impl Vault {
             raw: carrier.txs.iter().map(serialize_hex).collect(),
             nullifiers: check.nullifiers.iter().map(hex_fr).collect(),
             settled: false,
+            carrier_in_chain_at: None,
         };
         {
             let a = self.ledger.accounts.entry(key_hex.clone()).or_default();
@@ -962,6 +1093,7 @@ impl Vault {
             raw: carrier.txs.iter().map(serialize_hex).collect(),
             nullifiers: built.statement.nullifiers.iter().map(hex_fr).collect(),
             settled: false,
+            carrier_in_chain_at: None,
         };
         {
             let a = self.ledger.accounts.entry(key_hex.clone()).or_default();
@@ -1674,6 +1806,7 @@ mod tests {
             raw: vec![],
             nullifiers: vec![],
             settled: false,
+            carrier_in_chain_at: None,
         });
         l.save(&path).unwrap();
         let l2 = Ledger::load(&path).unwrap();
