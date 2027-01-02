@@ -1539,14 +1539,19 @@ impl Ctx {
         Ok(())
     }
 
-    /// Has the envelope's anchor left the window at the chain source's tip?
+    /// Has the envelope's anchor left the window at the tip? The tip is the
+    /// full source's where `--chain` names one (the chain a first reveal's
+    /// funding and burial are read from), else the light source's.
     /// `(h_anchor, W, tip)` when it has; none for an envelope without an
     /// anchor (a mint) or one still inside.
     fn anchor_window_left(&self, envelope: &[u8]) -> Result<Option<(u32, u32, u32)>> {
         let Some(h_anchor) = envelope_anchor(envelope) else {
             return Ok(None);
         };
-        let tip = self.chain_source()?.tip()?.height;
+        let tip = match self.full_chain_source()? {
+            Some(full) => full.tip()?.height,
+            None => self.chain_source()?.tip()?.height,
+        };
         let w = self.deployment.window_w;
         Ok(((h_anchor as u64 + w as u64) < tip as u64 + 1).then_some((h_anchor, w, tip)))
     }

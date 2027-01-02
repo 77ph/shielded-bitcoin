@@ -45,3 +45,6 @@ remember them. The release's own file replaces this one when it is tagged.
   entry is handled no longer empties the list; the line about a waiting pair is written once per 144
   blocks at whatever refresh comes first, and its height is kept. Older ledgers load as they are (no
   commit bytes for their entries: kept until their spend is deep, or removed by hand).
+- **The anchor window's tip is the full source's** where `--chain` names one after `|`: the same chain that
+  a first reveal's funding and burial are read from, so a light indexer behind the node no longer decides
+  whether a transfer is inside the window. A `light:` source alone is read as before.
