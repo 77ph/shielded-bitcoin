@@ -112,12 +112,16 @@ fn funded_outpoint(funded: &str) -> String {
 }
 
 /// A wallet's swap record, as the wallet file holds it.
+/// A swap's record in a wallet, read through the wallet (lp's file is
+/// encrypted under the test's passphrase).
 fn swap_record(dir: &Path, name: &str, hash: &str) -> serde_json::Value {
-    let w: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(dir.join("wallets").join(format!("{name}.json"))).unwrap(),
+    let w = sb_wallet::Wallet::load(
+        &dir.join("wallets").join(format!("{name}.json")),
+        Some("pw"),
     )
     .unwrap();
-    w["swaps"]
+    serde_json::to_value(&w.swaps)
+        .unwrap()
         .as_array()
         .unwrap()
         .iter()
