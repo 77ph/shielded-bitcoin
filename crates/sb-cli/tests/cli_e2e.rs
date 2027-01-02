@@ -442,6 +442,15 @@ fn full_cycle_on_fake_node() {
     ]);
     assert!(built.contains("fundrawtransaction"), "{built}");
     let label = outbox_label(&built);
+    // the entry is written through a temporary file beside it, renamed over
+    // it: readable by its owner alone, and no temporary file left behind
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let entry = dir.join("outbox").join(format!("{label}.json"));
+        let mode = std::fs::metadata(&entry).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "{}", entry.display());
+        assert!(!entry.with_extension("json.tmp").exists());
+    }
     // Core's framing of a transaction without inputs: version, 0 inputs,
     // 1 output (the OP_RETURN carrier), lock time
     let unfunded = std::fs::read_to_string(dir.join("outbox").join(format!("{label}.tx"))).unwrap();

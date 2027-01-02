@@ -547,10 +547,6 @@ impl Ctx {
         bail!("unknown chain spec {spec:?}")
     }
 
-    /// Whether the publisher is the chain source's own node: no `--publish-via`,
-    /// or one naming the full source `--chain` reads (for `light:<url>|<full>`,
-    /// that full source). The vault key's counter bound asks the publisher's
-    /// node about the mempool, so a second node is a second view of the chain.
     /// The full chain source behind `--chain` (`full_spec`); none for a
     /// `light:` spec without one. A first reveal of an externally funded
     /// entry reads it: a light block holds the deployment's own
@@ -589,6 +585,10 @@ impl Ctx {
         )
     }
 
+    /// Whether the publisher is the chain source's own node: no `--publish-via`,
+    /// or one naming the full source `--chain` reads (for `light:<url>|<full>`,
+    /// that full source). The vault key's counter bound asks the publisher's
+    /// node about the mempool, so a second node is a second view of the chain.
     pub(crate) fn publisher_is_chain_node(&self) -> bool {
         let full = full_spec(&self.chain);
         match (self.publish_via.as_deref(), full) {
@@ -2226,11 +2226,6 @@ struct ExtraOutput {
     script_hex: String,
 }
 
-/// Write an outbox entry durably: a temporary file beside it, synced,
-/// renamed over the entry, the directory synced. The entry holds the
-/// random value a reveal key is derived from, and for an externally
-/// funded commit it is the only copy: a crash or a full disk must leave
-/// the old entry or the new one, never an empty file.
 /// A transaction that spends from the commitment's address with its
 /// leaf, if the publisher's node or the chain source shows one; `None`
 /// only when both views are complete and show none. The reveal key's
@@ -2352,6 +2347,11 @@ fn funding_height(chain: &dyn ChainSource, coin: &funding::Utxo, tip: u32) -> Re
     Ok(h)
 }
 
+/// Write an outbox entry durably: a temporary file beside it, synced,
+/// renamed over the entry, the directory synced. The entry holds the
+/// random value a reveal key is derived from, and for an externally
+/// funded commit it is the only copy: a crash or a full disk must leave
+/// the old entry or the new one, never an empty file.
 fn write_entry(path: &Path, entry: &OutboxEntry) -> Result<()> {
     use std::io::Write;
     let tmp = path.with_extension("json.tmp");
