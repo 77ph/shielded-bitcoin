@@ -198,6 +198,55 @@ impl Drop for KillOnDrop {
     }
 }
 
+/// A relayer serving one request, and its URL.
+fn spawn_relay(relay_cli: &Cli, relay_dir: &Path) -> (KillOnDrop, String) {
+    let server = Command::new(env!("CARGO_BIN_EXE_sb"))
+        .arg("--profile")
+        .arg(&relay_cli.profile)
+        .arg("--data-dir")
+        .arg(&relay_cli.data)
+        .arg("--chain")
+        .arg(&relay_cli.chain)
+        .arg("--passphrase-file")
+        .arg(relay_dir.join("pass"))
+        .args([
+            "relay-serve",
+            "--name",
+            "operator",
+            "--listen",
+            "127.0.0.1:0",
+            "--fee-rate",
+            "1",
+            "--max-requests",
+            "1",
+        ])
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut server = KillOnDrop(server);
+    let url = {
+        use std::io::BufRead;
+        let mut line = String::new();
+        std::io::BufReader::new(server.0.stdout.take().unwrap())
+            .read_line(&mut line)
+            .unwrap();
+        let start = line.find("http://").unwrap();
+        line[start..].split_whitespace().next().unwrap().to_string()
+    };
+    (server, url)
+}
+
+/// One `GET /info` to a relayer: its one request, after which it exits.
+fn relay_info(url: &str) -> String {
+    use std::io::{Read, Write};
+    let host = url.trim_start_matches("http://").trim_end_matches('/');
+    let mut conn = std::net::TcpStream::connect(host).unwrap();
+    conn.write_all(b"GET /info HTTP/1.0\r\n\r\n").unwrap();
+    let mut reply = String::new();
+    conn.read_to_string(&mut reply).unwrap();
+    reply
+}
+
 #[test]
 fn carrier_under_the_drafted_rules_end_to_end() {
     let tmp = common::TempDir::new("carrier-pq-e2e");
@@ -974,6 +1023,82 @@ fn carrier_under_the_drafted_rules_end_to_end() {
     // the transfer's inputs, locked by the build, come back by hand
     assert!(balance(&cli.ok(&["scan", "--name", "alice"])) < whole);
     assert_eq!(balance(&cli.ok(&["unlock", "--name", "alice"])), whole);
+
+    // the relayer's kept pairs (#69): a commit the node accepted and then
+    // lost is sent again from the kept bytes, then the reveal; a commit the
+    // node refuses at the broadcast ends the pair at once, nothing kept
+    let ledger_path = relay_dir.join("wallets").join("operator.relay.json");
+    let kept_count = |path: &Path| -> usize {
+        let v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        v["kept"].as_array().map(|a| a.len()).unwrap_or(0)
+    };
+    let kept0 = kept_count(&ledger_path);
+    let (mut server3, relay_url3) = spawn_relay(&relay_cli, &relay_dir);
+    let relayed = cli.ok(&[
+        "send",
+        "--name",
+        "alice",
+        "--to",
+        &bob_shielded,
+        "--amount",
+        "300",
+        "--relay",
+        &relay_url3,
+    ]);
+    assert!(relayed.contains("relayed by"), "{relayed}");
+    assert!(server3.0.wait().unwrap().success());
+    assert_eq!(kept_count(&ledger_path), kept0 + 1);
+    let (lost_commit, lost_reveal) = check_pair(&shared);
+    // the node loses both: nothing at the commit address, no spend of it
+    shared.mempool.lock().unwrap().clear();
+    shared.mine(3400);
+    let (mut server4, relay_url4) = spawn_relay(&relay_cli, &relay_dir);
+    assert!(relay_info(&relay_url4).contains("\"tip\""));
+    assert!(server4.0.wait().unwrap().success());
+    {
+        let pool = shared.mempool.lock().unwrap();
+        let ids: Vec<bitcoin::Txid> = pool.iter().map(|t| t.compute_txid()).collect();
+        assert_eq!(
+            ids,
+            vec![lost_commit.compute_txid(), lost_reveal.compute_txid()],
+            "the kept commit, then the kept reveal"
+        );
+    }
+    assert_eq!(
+        kept_count(&ledger_path),
+        kept0 + 1,
+        "kept until a spend is deep"
+    );
+    shared.mine(3401);
+    shared.mine(3402);
+    // a commit the node refuses: the send fails, the relayer takes the
+    // transfer back, and the ledger keeps no reveal for it
+    cli.ok(&["sync"]);
+    let (mut server5, relay_url5) = spawn_relay(&relay_cli, &relay_dir);
+    shared
+        .refuse_next_tx
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let (ok, refused) = cli.run(&[
+        "send",
+        "--name",
+        "alice",
+        "--to",
+        &bob_shielded,
+        "--amount",
+        "300",
+        "--relay",
+        &relay_url5,
+    ]);
+    assert!(!ok, "{refused}");
+    let _ = server5.0.wait();
+    assert!(shared.mempool.lock().unwrap().is_empty());
+    // the earlier pair is in a block two deep now (k_min = 1): its entry is
+    // gone, and the refused one was never kept
+    let (mut server6, relay_url6) = spawn_relay(&relay_cli, &relay_dir);
+    assert!(relay_info(&relay_url6).contains("\"tip\""));
+    assert!(server6.0.wait().unwrap().success());
+    assert_eq!(kept_count(&ledger_path), kept0);
 }
 
 /// The pair under the Waystone drafts (`docs/WITNESS-CARRIER.md` §10):

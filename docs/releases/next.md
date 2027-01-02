@@ -35,3 +35,7 @@ remember them. The release's own file replaces this one when it is tagged.
   transfer whose anchor has left the window is revealed all the same, with a warning: the chain
   rejects the envelope and the coin comes back to the wallet as the change; the template prints the
   deadline for the funding's block and the reveal.
+- **The relayer's kept pairs** (#69, point 1): the ledger keeps the commit's bytes with the reveal's and
+  sends a commit the node lost again before the reveal; a commit refused at the broadcast no longer leaves
+  a reveal kept for good; a pair past the window with no commit on the chain is dropped. Older ledgers
+  load as they are (no commit bytes for their entries).

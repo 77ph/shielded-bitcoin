@@ -415,10 +415,21 @@ signed reveal's bytes in its ledger (`<wallet>.relay.json`, `kept`)
 from before the broadcast and sends them again while the commit output
 is unspent, until a spend of that output is in a block `k_min` deep
 (the blocks since the pair are read for it, once each; the pair's age
-alone ends nothing, since a reveal still in the mempool can still be
-dropped and the bytes are the only way to spend the commit), so a
-refused or dropped reveal is not a stuck coin and the key signs
-nothing twice. Family A (`docs/VARIANT-A.md`) reads this carrier
+alone ends nothing while the commit output is on the chain, since a
+reveal still in the mempool can still be dropped and the bytes are the
+only way to spend the commit and return its change, stale envelope or
+not), so a refused or dropped reveal is not a stuck coin and the key
+signs nothing twice. The commit's bytes are kept with the reveal's
+(#69): when the node lists neither the commit output nor a spend of
+it, the commit the node accepted and lost is sent again, then the
+reveal; a commit the node refuses at the broadcast ends the pair at
+once, its kept reveal with it, since the relayer takes the transfer
+back and the next attempt derives another key; and a pair past the
+deployment's window (the chain would reject its transfer) whose commit
+is neither on the chain nor accepted again has nothing at stake and
+is dropped from the ledger, where it was otherwise kept for good. The
+relayer says so on its error output, and once every 144 blocks that a
+kept pair still waits. Family A (`docs/VARIANT-A.md`) reads this carrier
 through the shared rule and does not publish it: its command line
 refuses the mode, and its relayer refuses to start on such a
 deployment. `profile-new --carrier witness-shrincs` warns on any
