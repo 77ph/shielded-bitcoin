@@ -981,4 +981,47 @@ mod tests {
         t.scan_tx(2, &s, &w, vec![]);
         assert!(t.spends[0].leaf_uses.is_empty());
     }
+
+    /// A spend of the key's output behind a BIP 341 annex (a last witness
+    /// item starting `0x50`) is a spend of the leaf: its signature is the
+    /// first item whatever follows, and the ledger records the leaf use
+    /// it would have missed with a reader that wants the control block
+    /// last (the reader the annex hides it from).
+    #[test]
+    fn an_annexed_spend_records_its_leaf_use() {
+        let key = sb_shrincs::Key::derive(
+            &[6u8; 32],
+            "sb/v1/vault/shrincs/0",
+            sb_shrincs::Structure::vault(),
+        )
+        .unwrap();
+        let v = sb_shrincs::script::single_leaf_output(key.public());
+        let leaf = sb_shrincs::script::leaf(key.public());
+        let control = sb_shrincs::script::control_block(&[]);
+        let mut l = VaultLedger::default();
+        let f = pay(vec![(v.clone(), 10_000)], vec![(Txid::all_zeros(), 0)]);
+        l.scan_tx(1, &f, &v, vec![]);
+        let mut spend = pay(vec![(v.clone(), 9_000)], vec![(f.compute_txid(), 0)]);
+        let sig = key.sign_stateful(b"m", 3).unwrap();
+        let mut w = Witness::new();
+        w.push(&sig);
+        w.push(leaf.as_bytes());
+        w.push(&control);
+        w.push([0x50u8, 1, 2, 3]);
+        assert!(
+            sb_shrincs::script::leaf_of_witness(&w).is_none(),
+            "the lenient reader does not see the leaf behind the annex"
+        );
+        spend.input[0].witness = w;
+        l.scan_tx(2, &spend, &v, vec![]);
+        assert_eq!(
+            l.spends[0].leaf_uses,
+            vec![LeafUse {
+                script: v.to_bytes(),
+                depth: 4,
+                counter: Some(3)
+            }]
+        );
+        assert_eq!(l.stateful_bound(&v, sb_shrincs::Structure::vault()), 4);
+    }
 }
