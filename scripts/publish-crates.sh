@@ -5,6 +5,7 @@
 #   scripts/publish-crates.sh             check: package and build them all, upload nothing
 #   scripts/publish-crates.sh --publish   upload (after `cargo login`; the owner's step)
 #   scripts/publish-crates.sh --list      the published names
+#   scripts/publish-crates.sh --folders   the folders in the tree they come from (CI's publish_list_check.py)
 #   VERSION=0.1.0-pre.1 scripts/publish-crates.sh     the check, with the number to be published
 #   CARGO="cargo +1.95.0" scripts/publish-crates.sh   a pinned toolchain (Cargo 1.90 or newer)
 #   scripts/publish-crates.sh --publish --exclude shbtc-core   further arguments go to cargo publish
@@ -53,6 +54,10 @@ MODE="${1:-}"
 [ $# -gt 0 ] && shift
 if [ "$MODE" = "--list" ]; then
   echo "$crates" | awk 'NF { print $2 }'
+  exit 0
+fi
+if [ "$MODE" = "--folders" ]; then
+  echo "$crates" | awk 'NF && $1 != "-" { print $1 }' | sort -u
   exit 0
 fi
 # The check runs under a number that is never published and that no page names, so that a
