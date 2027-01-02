@@ -200,6 +200,11 @@ impl Drop for KillOnDrop {
 
 /// A relayer serving one request, and its URL.
 fn spawn_relay(relay_cli: &Cli, relay_dir: &Path) -> (KillOnDrop, String) {
+    spawn_relay_via(relay_cli, relay_dir, &[])
+}
+
+/// `spawn_relay` with global arguments (`--publish-via …`) before the command.
+fn spawn_relay_via(relay_cli: &Cli, relay_dir: &Path, global: &[&str]) -> (KillOnDrop, String) {
     let server = Command::new(env!("CARGO_BIN_EXE_sb"))
         .arg("--profile")
         .arg(&relay_cli.profile)
@@ -209,6 +214,7 @@ fn spawn_relay(relay_cli: &Cli, relay_dir: &Path) -> (KillOnDrop, String) {
         .arg(&relay_cli.chain)
         .arg("--passphrase-file")
         .arg(relay_dir.join("pass"))
+        .args(global)
         .args([
             "relay-serve",
             "--name",
@@ -760,39 +766,7 @@ fn carrier_under_the_drafted_rules_end_to_end() {
     .to_string();
     shared.fund(&script_of(&op_fees), 50_000);
     shared.mine(15);
-    let server = Command::new(env!("CARGO_BIN_EXE_sb"))
-        .arg("--profile")
-        .arg(&relay_cli.profile)
-        .arg("--data-dir")
-        .arg(&relay_cli.data)
-        .arg("--chain")
-        .arg(&relay_cli.chain)
-        .arg("--passphrase-file")
-        .arg(relay_dir.join("pass"))
-        .args([
-            "relay-serve",
-            "--name",
-            "operator",
-            "--listen",
-            "127.0.0.1:0",
-            "--fee-rate",
-            "1",
-            "--max-requests",
-            "1",
-        ])
-        .stdout(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut server = KillOnDrop(server);
-    let relay_url = {
-        use std::io::BufRead;
-        let mut line = String::new();
-        std::io::BufReader::new(server.0.stdout.take().unwrap())
-            .read_line(&mut line)
-            .unwrap();
-        let start = line.find("http://").unwrap();
-        line[start..].split_whitespace().next().unwrap().to_string()
-    };
+    let (mut server, relay_url) = spawn_relay(&relay_cli, &relay_dir);
     shared.mine(17);
     shared.mine(18);
     cli.ok(&["sync"]);
@@ -829,50 +803,8 @@ fn carrier_under_the_drafted_rules_end_to_end() {
     shared.mine(16);
     shared.mine(130);
     assert!(shared.mempool.lock().unwrap().is_empty());
-    let server2 = Command::new(env!("CARGO_BIN_EXE_sb"))
-        .arg("--profile")
-        .arg(&relay_cli.profile)
-        .arg("--data-dir")
-        .arg(&relay_cli.data)
-        .arg("--chain")
-        .arg(&relay_cli.chain)
-        .arg("--passphrase-file")
-        .arg(relay_dir.join("pass"))
-        .args([
-            "relay-serve",
-            "--name",
-            "operator",
-            "--listen",
-            "127.0.0.1:0",
-            "--fee-rate",
-            "1",
-            "--max-requests",
-            "1",
-        ])
-        .stdout(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut server2 = KillOnDrop(server2);
-    let relay_url2 = {
-        use std::io::BufRead;
-        let mut line = String::new();
-        std::io::BufReader::new(server2.0.stdout.take().unwrap())
-            .read_line(&mut line)
-            .unwrap();
-        let start = line.find("http://").unwrap();
-        line[start..].split_whitespace().next().unwrap().to_string()
-    };
-    {
-        use std::io::{Read, Write};
-        let host = relay_url2
-            .trim_start_matches("http://")
-            .trim_end_matches('/');
-        let mut conn = std::net::TcpStream::connect(host).unwrap();
-        conn.write_all(b"GET /info HTTP/1.0\r\n\r\n").unwrap();
-        let mut reply = String::new();
-        conn.read_to_string(&mut reply).unwrap();
-        assert!(reply.contains("\"tip\""), "{reply}");
-    }
+    let (mut server2, relay_url2) = spawn_relay(&relay_cli, &relay_dir);
+    assert!(relay_info(&relay_url2).contains("\"tip\""));
     assert!(server2.0.wait().unwrap().success());
     {
         let pool = shared.mempool.lock().unwrap();
@@ -1026,14 +958,28 @@ fn carrier_under_the_drafted_rules_end_to_end() {
 
     // the relayer's kept pairs (#69): a commit the node accepted and then
     // lost is sent again from the kept bytes, then the reveal; a commit the
-    // node refuses at the broadcast ends the pair at once, nothing kept
+    // node refuses at the broadcast ends the pair at once, nothing kept; a
+    // reveal the node refuses stays kept and is sent again; a pair whose
+    // commit can never confirm (its input spent by another transaction, a
+    // block k_min deep) is dropped and its nullifiers are free again
     let ledger_path = relay_dir.join("wallets").join("operator.relay.json");
-    let kept_count = |path: &Path| -> usize {
-        let v: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
-        v["kept"].as_array().map(|a| a.len()).unwrap_or(0)
+    let ledger_json = |path: &Path| -> serde_json::Value {
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
     };
-    let kept0 = kept_count(&ledger_path);
+    let kept_count = |path: &Path| -> usize {
+        ledger_json(path)["kept"]
+            .as_array()
+            .map(|a| a.len())
+            .unwrap_or(0)
+    };
+    let pending_count = |path: &Path| -> usize {
+        ledger_json(path)["pending"]
+            .as_array()
+            .map(|a| a.len())
+            .unwrap_or(0)
+    };
+    // the earlier pair's reveal is in a block two deep: the start-up
+    // refresh drops its entry, and the ledger holds the new pair alone
     let (mut server3, relay_url3) = spawn_relay(&relay_cli, &relay_dir);
     let relayed = cli.ok(&[
         "send",
@@ -1048,12 +994,32 @@ fn carrier_under_the_drafted_rules_end_to_end() {
     ]);
     assert!(relayed.contains("relayed by"), "{relayed}");
     assert!(server3.0.wait().unwrap().success());
-    assert_eq!(kept_count(&ledger_path), kept0 + 1);
+    assert_eq!(
+        kept_count(&ledger_path),
+        1,
+        "the earlier entry gone once its spend was deep; the new pair kept"
+    );
     let (lost_commit, lost_reveal) = check_pair(&shared);
-    // the node loses both: nothing at the commit address, no spend of it
+    // both in the mempool: a refresh finds the reveal as the commit
+    // output's spender, and nothing new enters the mempool
+    let (mut server3b, relay_url3b) = spawn_relay(&relay_cli, &relay_dir);
+    assert!(relay_info(&relay_url3b).contains("\"tip\""));
+    assert!(server3b.0.wait().unwrap().success());
+    assert_eq!(
+        shared.mempool.lock().unwrap().len(),
+        2,
+        "nothing new while the reveal waits in the mempool"
+    );
+    // the node loses both: nothing at the commit address, no spend of it.
+    // The refresh runs through Core's RPC here, whose `gettxout` cannot
+    // tell an output spent in a block from one that never existed: the
+    // blocks to the tip are read, none spends the output, and the kept
+    // commit is sent again, then the kept reveal
     shared.mempool.lock().unwrap().clear();
     shared.mine(3400);
-    let (mut server4, relay_url4) = spawn_relay(&relay_cli, &relay_dir);
+    let via_rpc = format!("rpc:{}:user:pass", http.rpc_url());
+    let (mut server4, relay_url4) =
+        spawn_relay_via(&relay_cli, &relay_dir, &["--publish-via", &via_rpc]);
     assert!(relay_info(&relay_url4).contains("\"tip\""));
     assert!(server4.0.wait().unwrap().success());
     {
@@ -1065,11 +1031,7 @@ fn carrier_under_the_drafted_rules_end_to_end() {
             "the kept commit, then the kept reveal"
         );
     }
-    assert_eq!(
-        kept_count(&ledger_path),
-        kept0 + 1,
-        "kept until a spend is deep"
-    );
+    assert_eq!(kept_count(&ledger_path), 1, "kept until a spend is deep");
     shared.mine(3401);
     shared.mine(3402);
     // a commit the node refuses: the send fails, the relayer takes the
@@ -1093,12 +1055,151 @@ fn carrier_under_the_drafted_rules_end_to_end() {
     assert!(!ok, "{refused}");
     let _ = server5.0.wait();
     assert!(shared.mempool.lock().unwrap().is_empty());
-    // the earlier pair is in a block two deep now (k_min = 1): its entry is
-    // gone, and the refused one was never kept
+    // the transfer's notes, locked by the build, come back
+    cli.ok(&["unlock", "--name", "alice"]);
+    // the resent pair is in a block two deep now (k_min = 1): its entry is
+    // gone, the refused one was never kept, and nothing is pending
     let (mut server6, relay_url6) = spawn_relay(&relay_cli, &relay_dir);
     assert!(relay_info(&relay_url6).contains("\"tip\""));
     assert!(server6.0.wait().unwrap().success());
-    assert_eq!(kept_count(&ledger_path), kept0);
+    assert_eq!(kept_count(&ledger_path), 0);
+    assert_eq!(pending_count(&ledger_path), 0);
+    // a reveal the node refuses: the commit is out, so the send succeeds
+    // and the reveal's bytes are kept; the next refresh sends the reveal
+    let (mut server7, relay_url7) = spawn_relay(&relay_cli, &relay_dir);
+    shared
+        .refuse_nth_tx
+        .store(2, std::sync::atomic::Ordering::SeqCst);
+    let relayed = cli.ok(&[
+        "send",
+        "--name",
+        "alice",
+        "--to",
+        &bob_shielded,
+        "--amount",
+        "300",
+        "--relay",
+        &relay_url7,
+    ]);
+    assert!(relayed.contains("relayed by"), "{relayed}");
+    assert!(server7.0.wait().unwrap().success());
+    let kept_commit = {
+        let pool = shared.mempool.lock().unwrap();
+        assert_eq!(pool.len(), 1, "the commit alone: the reveal was refused");
+        pool[0].clone()
+    };
+    assert_eq!(kept_count(&ledger_path), 1);
+    let (mut server8, relay_url8) = spawn_relay(&relay_cli, &relay_dir);
+    assert!(relay_info(&relay_url8).contains("\"tip\""));
+    assert!(server8.0.wait().unwrap().success());
+    {
+        let pool = shared.mempool.lock().unwrap();
+        assert_eq!(pool.len(), 2, "the commit, and the reveal sent again");
+        assert_eq!(pool[0].compute_txid(), kept_commit.compute_txid());
+        assert_eq!(
+            pool[1].input[0].previous_output.txid,
+            kept_commit.compute_txid()
+        );
+    }
+    shared.mine(3403);
+    shared.mine(3404);
+    cli.ok(&["sync"]);
+    // a pair whose commit can never confirm: the node loses the pair, and
+    // the relayer's coin behind the commit is spent by another transaction
+    // (the operator wallet's other copy, same keys). Past the window the
+    // pair is still sent again, since the coin is at stake until that
+    // spend, and the line about the wait is written once, its height
+    // kept; once the conflicting spend is a block deep the entry is
+    // dropped and the transfer's nullifiers are free again
+    shared.fund(&script_of(&op_fees), 900_000);
+    shared.mine(3405);
+    let coin = shared
+        .utxos(&script_of(&op_fees))
+        .iter()
+        .find(|(_, v, _)| *v == 900_000)
+        .map(|(o, _, _)| *o)
+        .expect("the large coin");
+    let (mut server9, relay_url9) = spawn_relay(&relay_cli, &relay_dir);
+    let relayed = cli.ok(&[
+        "send",
+        "--name",
+        "alice",
+        "--to",
+        &bob_shielded,
+        "--amount",
+        "300",
+        "--relay",
+        &relay_url9,
+    ]);
+    assert!(relayed.contains("relayed by"), "{relayed}");
+    assert!(server9.0.wait().unwrap().success());
+    let (dead_commit, dead_reveal) = check_pair(&shared);
+    assert!(
+        dead_commit.input.iter().any(|i| i.previous_output == coin),
+        "the commit spends the large coin: {dead_commit:?}"
+    );
+    assert_eq!(kept_count(&ledger_path), 1);
+    assert!(pending_count(&ledger_path) > 0);
+    shared.mempool.lock().unwrap().clear();
+    for salt in 3406..3550 {
+        shared.mine(salt);
+    }
+    let (mut server10, relay_url10) = spawn_relay(&relay_cli, &relay_dir);
+    assert!(relay_info(&relay_url10).contains("\"tip\""));
+    assert!(server10.0.wait().unwrap().success());
+    {
+        let pool = shared.mempool.lock().unwrap();
+        let ids: Vec<bitcoin::Txid> = pool.iter().map(|t| t.compute_txid()).collect();
+        assert_eq!(
+            ids,
+            vec![dead_commit.compute_txid(), dead_reveal.compute_txid()],
+            "past the window, the pair is sent again all the same"
+        );
+    }
+    let reported = ledger_json(&ledger_path)["kept"][0]["reported_at"]
+        .as_u64()
+        .unwrap();
+    assert!(reported > 0, "the line's height is kept");
+    // the conflict: the coin goes elsewhere, and the pair is lost again
+    shared.mempool.lock().unwrap().clear();
+    cli.ok(&[
+        "fund-send",
+        "--name",
+        "operator",
+        "--to",
+        &bob_funding,
+        "--amount",
+        "800000",
+        "--fee-rate",
+        "1",
+    ]);
+    {
+        let pool = shared.mempool.lock().unwrap();
+        assert_eq!(pool.len(), 1);
+        assert!(
+            pool[0].input.iter().any(|i| i.previous_output == coin),
+            "the other copy spends the commit's coin: {:?}",
+            pool[0]
+        );
+    }
+    shared.mine(3550);
+    let (mut server11, relay_url11) = spawn_relay(&relay_cli, &relay_dir);
+    assert!(relay_info(&relay_url11).contains("\"tip\""));
+    assert!(server11.0.wait().unwrap().success());
+    assert_eq!(
+        kept_count(&ledger_path),
+        0,
+        "the pair whose commit can never confirm is dropped"
+    );
+    assert_eq!(
+        pending_count(&ledger_path),
+        0,
+        "its nullifiers are free again"
+    );
+    assert!(
+        shared.mempool.lock().unwrap().is_empty(),
+        "nothing sent for a dead pair"
+    );
 }
 
 /// The pair under the Waystone drafts (`docs/WITNESS-CARRIER.md` §10):

@@ -100,7 +100,7 @@ impl ChainSource for BitcoinCoreRpc {
 /// The `code` of a JSON-RPC error as [`BitcoinCoreRpc::call`] reports it
 /// (the error object's text); a message that merely mentions a number is
 /// not a code.
-fn rpc_code(msg: &str) -> Option<i64> {
+pub(crate) fn rpc_code(msg: &str) -> Option<i64> {
     serde_json::from_str::<Value>(msg)
         .ok()?
         .get("code")?

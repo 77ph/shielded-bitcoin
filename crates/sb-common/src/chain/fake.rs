@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc as StdArc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use bitcoin::consensus::{deserialize, serialize};
@@ -46,6 +46,9 @@ pub struct Shared {
     /// Esplora: refuse the next broadcast as a node refusing a fee would
     /// (one answer, then cleared).
     pub refuse_next_tx: Arc<AtomicBool>,
+    /// Esplora: refuse the n-th broadcast from now (1 = the next), the
+    /// ones before it taken; 0 = off. A pair's reveal is refused with 2.
+    pub refuse_nth_tx: Arc<AtomicUsize>,
 }
 
 impl Shared {
@@ -62,7 +65,18 @@ impl Shared {
             drop_next_batch: Arc::new(AtomicBool::new(false)),
             notify_first: Arc::new(AtomicBool::new(false)),
             refuse_next_tx: Arc::new(AtomicBool::new(false)),
+            refuse_nth_tx: Arc::new(AtomicUsize::new(0)),
         }
+    }
+
+    /// One broadcast arrived: is it the one `refuse_nth_tx` names?
+    fn refuse_this(&self) -> bool {
+        let n = self.refuse_nth_tx.load(Ordering::SeqCst);
+        if n == 0 {
+            return false;
+        }
+        self.refuse_nth_tx.store(n - 1, Ordering::SeqCst);
+        n == 1
     }
 
     /// Mine a block with everything in the mempool.
@@ -274,7 +288,7 @@ fn handle_http(mut conn: TcpStream, s: &Shared) {
                 let (status, v) = rpc(s, &req);
                 (status, "application/json", serde_json::to_vec(&v).unwrap())
             }
-            ("POST", "/tx") if s.refuse_next_tx.swap(false, Ordering::SeqCst) => (
+            ("POST", "/tx") if s.refuse_next_tx.swap(false, Ordering::SeqCst) || s.refuse_this() => (
                 400,
                 "text/plain",
                 b"sendrawtransaction RPC error: {\"code\":-26,\"message\":\"min relay fee not met\"}"

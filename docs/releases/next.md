@@ -36,6 +36,12 @@ remember them. The release's own file replaces this one when it is tagged.
   rejects the envelope and the coin comes back to the wallet as the change; the template prints the
   deadline for the funding's block and the reveal.
 - **The relayer's kept pairs** (#69, point 1): the ledger keeps the commit's bytes with the reveal's and
-  sends a commit the node lost again before the reveal; a commit refused at the broadcast no longer leaves
-  a reveal kept for good; a pair past the window with no commit on the chain is dropped. Older ledgers
-  load as they are (no commit bytes for their entries).
+  sends a commit the node lost again before the reveal, under Core's RPC too (whose `gettxout` cannot tell
+  a lost output from a spent one: the blocks to the tip decide); a commit refused at the broadcast ends
+  the pair at once, while no answer from the node, or a refused reveal, leaves the pair kept and the
+  transfer standing; a pair whose commit can never confirm (a commit input spent by another transaction,
+  `k_min` deep) is dropped and its nullifiers freed, and nothing else drops one, the window included, since
+  the reveal still returns the coin; the fee vault leaves a kept pair to the relayer; an error while one
+  entry is handled no longer empties the list; the line about a waiting pair is written once per 144
+  blocks at whatever refresh comes first, and its height is kept. Older ledgers load as they are (no
+  commit bytes for their entries: kept until their spend is deep, or removed by hand).
