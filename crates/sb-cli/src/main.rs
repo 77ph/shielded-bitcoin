@@ -561,13 +561,32 @@ impl Ctx {
 
     /// The chain a first reveal reads (`full_chain_source`), or the refusal
     /// that names the cause.
-    fn first_reveal_chain(&self, commit: &bitcoin::Address) -> Result<Box<dyn ChainSource>> {
-        self.full_chain_source()?.ok_or_else(|| {
-            anyhow!(
-                "the chain source `{}` is a light one with no full source after `|`: a light block holds the deployment's own transactions, not a plain payment to the commit address {commit}, so the first reveal cannot see its funding or its leaf in the chain; give `light:<url>|<full source>`, or the full source alone, for this run",
-                self.chain
-            )
-        })
+    fn first_reveal_chain(&self) -> Result<Box<dyn ChainSource>> {
+        self.full_chain_source()?
+            .ok_or_else(|| self.light_source_refusal())
+    }
+
+    /// A first reveal under a light chain source with no full source after
+    /// `|`: refused before the light source is asked anything (the anchor
+    /// window's tip included), since a light block holds the deployment's
+    /// own transactions and not the plain payment to the commit address.
+    /// A re-send of a signed reveal reads no chain and is not refused.
+    fn check_first_reveal_source(&self, entry: &OutboxEntry) -> Result<()> {
+        let first = entry
+            .carrier_pq
+            .as_ref()
+            .is_some_and(|r| r.reveal_hex.is_none() && r.revealed.is_none());
+        if first && full_spec(&self.chain).is_none() {
+            return Err(self.light_source_refusal());
+        }
+        Ok(())
+    }
+
+    fn light_source_refusal(&self) -> anyhow::Error {
+        anyhow!(
+            "the chain source `{}` is a light one with no full source after `|`: a light block holds the deployment's own transactions, not a plain payment to the commit address, so the first reveal cannot see its funding or its leaf in the chain; give `light:<url>|<full source>`, or the full source alone, for this run",
+            self.chain
+        )
     }
 
     pub(crate) fn publisher_is_chain_node(&self) -> bool {
@@ -1807,7 +1826,7 @@ impl Ctx {
                 // back from the tip through the deployment's window, as
                 // before #69, refused a funding older than the window for
                 // good, and the coin stayed at the commit address
-                let chain = self.first_reveal_chain(&c.address)?;
+                let chain = self.first_reveal_chain()?;
                 let tip = chain.tip()?.height;
                 let need = self.deployment.anchor_depth;
                 let h = funding_height(chain.as_ref(), coin, tip)?;
@@ -1848,7 +1867,7 @@ impl Ctx {
         // The chain source's tip is read before and after, by height and
         // hash: a block arriving between the two readings could hold the
         // spend neither saw
-        let chain = self.first_reveal_chain(&c.address)?;
+        let chain = self.first_reveal_chain()?;
         let before = chain.tip()?;
         let unspent: Vec<bitcoin::OutPoint> = coins.iter().map(|u| u.outpoint).collect();
         if let Some(seen) = leaf_spend_seen(
@@ -3131,13 +3150,18 @@ fn main() -> Result<()> {
                 .and_then(|s| s.to_str())
                 .unwrap_or("carrier")
                 .to_string();
-            // an entry that waited past its anchor's window is refused
-            // before anything is paid for it
-            ctx.check_anchor_window(&hex::decode(&entry.envelope)?)?;
             if reveal {
                 if !ctx.deployment.carrier.is_witness() {
                     bail!("--reveal is for witness-carrier deployments");
                 }
+                if ctx.deployment.carrier.pq_rules().is_some() {
+                    ctx.check_first_reveal_source(&entry)?;
+                }
+            }
+            // an entry that waited past its anchor's window is refused
+            // before anything is paid for it
+            ctx.check_anchor_window(&hex::decode(&entry.envelope)?)?;
+            if reveal {
                 let mut w = ctx.wallet(&name)?;
                 if ctx.deployment.carrier.pq_rules().is_some() {
                     ctx.reveal_funded_pq(
