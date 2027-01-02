@@ -175,13 +175,17 @@ Every check that can refuse or defer a payment — the coins against the
 amount and the fee, the succession's change, the backing rule — comes
 before the reservation, so a payment that never goes out uses no leaf.
 `sb payouts --succeed` hands the vault to the next key's script and
-moves **every** coin there (one leaf each; a payout may ride on it),
-after which the counter starts at zero for the new key; the signed
-succession is kept with its bytes, sent again at each run and, until the
-chain shows it, a run is told to wait rather than to recover. Two
-refusals keep the state honest: a payment that would need more leaves
-than the key has left (`--succeed` with one leaf a coin, or the recovery
-with none), and a wallet whose counter is below what the chain's
+moves **every** coin there (one leaf each while the key has leaves
+left, the leaves to the largest coins and the rest through the
+stateless half; a payout may ride on it), after which the counter
+starts at zero for the new key; the signed succession is kept with its
+bytes, sent again at each run (not by a recovery, which is the
+operator's word that it will never confirm, and which puts a payout
+that rode it back among the pending, to be paid from the new key) and,
+until the chain shows it, a run is told to wait rather than to recover. Two refusals keep the
+state honest: a payment that would need more leaves than the key has
+left (`--succeed` always fits, the recovery signs with none), and a
+wallet whose counter is below what the chain's
 stateful signatures under the current key show (the ledger reads the
 leaf each spend used off its witness, its depth and its index, so the
 bound is exact to the leaf and an honest wallet at its last leaf is not

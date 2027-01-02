@@ -1102,10 +1102,45 @@ impl Ctx {
         // the ledger's coins alone: one the replay does not hold (paid before
         // the activation height, or change not replayed yet) is outside `U`,
         // and a payment from it would not show as this burn's release
-        let coins: Vec<funding::Spendable> = coins
+        let mut coins: Vec<funding::Spendable> = coins
             .into_iter()
             .filter(|c| ledger.holds(&c.utxo.outpoint))
             .collect();
+        // a succession with more coins on the current key than leaves left
+        // (#69): the leaves go to the largest coins and the rest move
+        // through the stateless half, each input planned at its own size,
+        // instead of a refusal that left the whole sweep to the recovery
+        if pq && sweep && !recover && current_index == state.key_index {
+            let leaves = sb_shrincs::Structure::vault().leaves();
+            let left = leaves.saturating_sub(state.counter);
+            let mut stateful: Vec<usize> = coins
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| {
+                    matches!(
+                        c.spender,
+                        funding::Spender::Shrincs {
+                            counter: Some(_),
+                            ..
+                        }
+                    )
+                })
+                .map(|(i, _)| i)
+                .collect();
+            if stateful.len() as u64 > left {
+                stateful.sort_by(|&a, &b| coins[b].utxo.value.cmp(&coins[a].utxo.value));
+                for &i in stateful.iter().skip(left as usize) {
+                    if let funding::Spender::Shrincs { counter, .. } = &mut coins[i].spender {
+                        *counter = None;
+                    }
+                }
+                println!(
+                    "the succession moves {} coin(s) of the current key with {left} leaf(s) left: {} through the stateless half (5 777 bytes each)",
+                    stateful.len(),
+                    stateful.len() as u64 - left
+                );
+            }
+        }
         if coins.is_empty() {
             return Ok(VaultPayment::Deferred(
                 "this wallet's coins on the vault script are not in the replayed vault ledger (paid before the activation height, or change not replayed yet); sync, or fund the vault after the activation".into(),
@@ -1270,8 +1305,17 @@ impl Ctx {
                 });
             }
         }
-        let (tx, _) =
-            funding.build_tx_spending(&chosen, st, outputs, fee_rate, change.clone(), sweep)?;
+        // every chosen coin goes in: under the drafted rules each has a leaf
+        // reserved for it, and a build that stopped one coin short would
+        // leave that leaf unused (#69)
+        let (tx, _) = funding.build_tx_spending(
+            &chosen,
+            st,
+            outputs,
+            fee_rate,
+            change.clone(),
+            sweep || pq,
+        )?;
         if next.is_some()
             && tx
                 .output
@@ -2956,7 +3000,7 @@ fn main() -> Result<()> {
                 );
                 if let Some(p) = &state.pending_succession {
                     println!(
-                        "             succession pending in {} (from key {}), not in a block yet",
+                        "             succession pending in {} (from key {}): not yet seen in a block by a payouts run",
                         p.txid, p.from_index
                     );
                 }
@@ -3454,6 +3498,26 @@ fn main() -> Result<()> {
             // does not show yet, against what the pool's notes sum to
             let backing = idx.state.backing(tip);
             let confirmed = idx.state.vault.confirmed_spends();
+            // a recovery gives the pending succession up: a payout that rode
+            // it is pending again (#69), else its record would name a
+            // payment that never confirms, hold its outflow against the
+            // vault and send the dead transaction at every run
+            if pq
+                && recover
+                && let Some(p) = &pq_state.pending_succession
+            {
+                let before = w.payouts.len();
+                w.payouts
+                    .retain(|r| r.paid_txid.as_deref() != Some(p.txid.as_str()));
+                if w.payouts.len() != before {
+                    println!(
+                        "{} payout(s) rode the given-up succession {}: pending again, paid from the next key",
+                        before - w.payouts.len(),
+                        p.txid
+                    );
+                    w.save(&ctx.wallet_path(&name))?;
+                }
+            }
             let in_flight = w.in_flight(&confirmed);
             println!(
                 "vault {} sat ({} sat in flight), pool {} sat, {} breach(es), {} overdue",
@@ -3477,8 +3541,11 @@ fn main() -> Result<()> {
                         }
                     }
                 }
+                // a recovery is the operator's word that the pending
+                // succession will never confirm: it is not sent again (#69)
                 if let Some(p) = &pq_state.pending_succession
                     && !confirmed.contains(&p.txid)
+                    && !recover
                 {
                     let tx: bitcoin::Transaction =
                         bitcoin::consensus::deserialize(&hex::decode(&p.tx_hex)?)?;

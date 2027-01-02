@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.71)
+# The post-quantum thread: a study before any code (draft v2.72)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -5042,6 +5042,12 @@ Machine's copy, arXiv directly):
 
 ## 8. Changelog
 
+* **v2.72** (2 January 2027) — §5.1k: a succession with more coins than
+  leaves left moves the rest through the stateless half; a recovery does
+  not send the succession it gives up; every chosen coin goes into the
+  built spend, so no reserved leaf is left unused; the Electrum
+  publisher's spender listing in the vault's e2e (`BOUNDARY.md`; #69,
+  point 3).
 * **v2.71** (2 January 2027) — §5.1h: the HTLC leaf's record in a file
   of its own beside the wallet file, the wallet's reading of the HTLC's
   outputs kept, the leaf's wait against the timeout (`SWAP.md` §9 step
