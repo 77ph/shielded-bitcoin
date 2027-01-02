@@ -1,4 +1,4 @@
-# The post-quantum thread: a study before any code (draft v2.68)
+# The post-quantum thread: a study before any code (draft v2.69)
 
 Status: a study, 30 October 2026, refreshed 3 December 2026 (§1.1,
 §1.2, §2.3, §5.4, §6, the changelog), 9 December 2026 (§5.1c) and 11 December 2026
@@ -3513,12 +3513,18 @@ hash-lock is SHA-256 and stays.
 * *The refund key is the reveal's case.* The funder builds the
   funding transaction, so the rule of §5.1e applies as written: the
   key's seed from the wallet's secret and everything that fixes the
-  refund's message but the key. One key, one message, no state.
+  refund's message but the key. One key, one message, no state. In
+  `sb` the agreement names both keys before the funding exists, so
+  the path cannot carry the funding; since v2.69 it carries the
+  swap's hash, the role and a random value kept in the swap record
+  (#69), which stands in for the funding: a wallet without the record
+  derives another key for another agreement under the same hash,
+  never this one again.
 * *The claim key is not.* The counterparty funds, so the claimer
   cannot derive its key from a transaction it has not seen. What it
-  can do is fix the spend: one input, one output to an address
-  derived from the swap's identifier, the fee and lock time agreed
-  with the swap's terms. The message is then a function of the
+  can do is fix the spend: one input, one output to the signer's
+  first receive address (the same in every copy of the wallet;
+  `SWAP.md` §9 step 3), the fee rate agreed with the swap's terms. The message is then a function of the
   swap's record and the funding outpoint; a restored wallet that
   has the record (it needs it for the secret) signs the same bytes.
   A fee is raised by a child, as for the reveal.
@@ -3993,7 +3999,8 @@ sweep of a succession with nothing pending.
 *And the swap's HTLC (v2.58, row 10 of §6.1):* a deployment whose swap
 section says `htlc_scheme: shrincs` makes the Bitcoin HTLC the P2MR
 output of §5.1i's two leaves, with a SHRINCS key per swap and party
-(`sb/v1/htlc/shrincs/<H>/<role>`; `SWAP.md` §9 step 3, §12); the
+(`sb/v1/htlc/shrincs/<H>/<role>/<salt>` since v2.69, the salt a
+random value in the party's swap record; `SWAP.md` §9 step 3, §12); the
 agreement carries the scheme, and Y reads the preimage off the P2MR
 witness as off the P2WSH one. The first build gave the keys a counter in
 the swap record, the review of it (26 December) showed what §5.1h had
@@ -5030,6 +5037,11 @@ Machine's copy, arXiv directly):
 
 ## 8. Changelog
 
+* **v2.69** (2 January 2027) — §5.1h: the HTLC key's path carries a
+  random value kept in the swap record, since the agreement names the
+  keys before the funding exists (#69, point 2); the claim's fixed
+  spend pays the signer's first receive address, as `SWAP.md` and the
+  code say, not an address derived from the swap's identifier.
 * **v2.68** (2 January 2027) — §5.1m, the elliptic-curve context
   paragraph and its sources, after #74's review (item 10): the preprints
   and the analyses are cited by title, author, date and location; the
