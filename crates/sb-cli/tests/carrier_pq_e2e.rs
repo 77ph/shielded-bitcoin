@@ -1001,14 +1001,17 @@ fn carrier_under_the_drafted_rules_end_to_end() {
     );
     let (lost_commit, lost_reveal) = check_pair(&shared);
     // both in the mempool: a refresh finds the reveal as the commit
-    // output's spender, and nothing new enters the mempool
+    // output's spender, and sends nothing (the broadcasts are counted: the
+    // mempool would hold a resent transaction once and show nothing)
+    let sent_before = shared.broadcasts.load(std::sync::atomic::Ordering::SeqCst);
     let (mut server3b, relay_url3b) = spawn_relay(&relay_cli, &relay_dir);
     assert!(relay_info(&relay_url3b).contains("\"tip\""));
     assert!(server3b.0.wait().unwrap().success());
+    assert_eq!(shared.mempool.lock().unwrap().len(), 2);
     assert_eq!(
-        shared.mempool.lock().unwrap().len(),
-        2,
-        "nothing new while the reveal waits in the mempool"
+        shared.broadcasts.load(std::sync::atomic::Ordering::SeqCst),
+        sent_before,
+        "nothing sent while the reveal waits in the mempool"
     );
     // the node loses both: nothing at the commit address, no spend of it.
     // The refresh runs through Core's RPC here, whose `gettxout` cannot
@@ -1200,6 +1203,203 @@ fn carrier_under_the_drafted_rules_end_to_end() {
         shared.mempool.lock().unwrap().is_empty(),
         "nothing sent for a dead pair"
     );
+
+    // a commit that spends an output of a pair whose commit can never
+    // confirm (the review of #77): a relayer with one coin chains its
+    // commits; the node loses both pairs and the coin goes elsewhere. The
+    // first pair is dead by the rule above; the second's commit spends an
+    // output that will never exist, which no block can show, and it goes
+    // with the first in the same pass. Nothing stays pending
+    let alice_shielded = field(&alice, "shielded address:").to_string();
+    let relay2_dir = dir.join("relay2");
+    std::fs::create_dir_all(relay2_dir.join("wallets")).unwrap();
+    std::fs::copy(dir.join("pass"), relay2_dir.join("pass")).unwrap();
+    let relay2_cli = Cli {
+        data: relay2_dir.clone(),
+        profile: dir.join("profile.json"),
+        chain: cli.chain.clone(),
+    };
+    let op2 = relay2_cli.ok(&["wallet-new", "--name", "operator"]);
+    let op2_fees = field(&op2, "funding address:").to_string();
+    shared.fund(&script_of(&op2_fees), 60_000);
+    shared.mine(3551);
+    let coin2 = shared
+        .utxos(&script_of(&op2_fees))
+        .iter()
+        .find(|(_, v, _)| *v == 60_000)
+        .map(|(o, _, _)| *o)
+        .expect("the one coin");
+    cli.ok(&["unlock", "--name", "alice"]);
+    cli.ok(&["sync"]);
+    let ledger2_path = relay2_dir.join("wallets").join("operator.relay.json");
+    let (mut server12, relay_url12) = spawn_relay(&relay2_cli, &relay2_dir);
+    let relayed = cli.ok(&[
+        "send",
+        "--name",
+        "alice",
+        "--to",
+        &bob_shielded,
+        "--amount",
+        "300",
+        "--relay",
+        &relay_url12,
+    ]);
+    assert!(relayed.contains("relayed by"), "{relayed}");
+    assert!(server12.0.wait().unwrap().success());
+    let (c1, r1) = check_pair(&shared);
+    assert!(
+        c1.input.iter().any(|i| i.previous_output == coin2),
+        "the first commit spends the one coin: {c1:?}"
+    );
+    // nothing mined in between: the second commit has only the first
+    // pair's change to spend
+    let (mut server13, relay_url13) = spawn_relay(&relay2_cli, &relay2_dir);
+    let relayed = cli.ok(&[
+        "send",
+        "--name",
+        "bob",
+        "--to",
+        &alice_shielded,
+        "--amount",
+        "300",
+        "--relay",
+        &relay_url13,
+    ]);
+    assert!(relayed.contains("relayed by"), "{relayed}");
+    assert!(server13.0.wait().unwrap().success());
+    let c2 = {
+        let pool = shared.mempool.lock().unwrap();
+        assert_eq!(pool.len(), 4, "two pairs");
+        pool[2].clone()
+    };
+    let first_pair = [c1.compute_txid(), r1.compute_txid()];
+    assert!(
+        !c2.input.is_empty()
+            && c2
+                .input
+                .iter()
+                .all(|i| first_pair.contains(&i.previous_output.txid)),
+        "the second commit spends the first pair's change: {c2:?}"
+    );
+    assert_eq!(kept_count(&ledger2_path), 2);
+    assert!(pending_count(&ledger2_path) >= 2);
+    // the node loses both pairs, and the coin goes elsewhere
+    shared.mempool.lock().unwrap().clear();
+    relay2_cli.ok(&[
+        "fund-send",
+        "--name",
+        "operator",
+        "--to",
+        &bob_funding,
+        "--amount",
+        "40000",
+        "--fee-rate",
+        "1",
+    ]);
+    {
+        let pool = shared.mempool.lock().unwrap();
+        assert_eq!(pool.len(), 1);
+        assert!(pool[0].input.iter().any(|i| i.previous_output == coin2));
+    }
+    shared.mine(3552);
+    let (mut server14, relay_url14) = spawn_relay(&relay2_cli, &relay2_dir);
+    assert!(relay_info(&relay_url14).contains("\"tip\""));
+    assert!(server14.0.wait().unwrap().success());
+    assert_eq!(
+        kept_count(&ledger2_path),
+        0,
+        "the dead pair and the pair chained on it are dropped in one pass"
+    );
+    assert_eq!(pending_count(&ledger2_path), 0, "nothing stays pending");
+    assert!(
+        shared.mempool.lock().unwrap().is_empty(),
+        "nothing of either pair is sent"
+    );
+    cli.ok(&["unlock", "--name", "alice"]);
+    cli.ok(&["unlock", "--name", "bob"]);
+
+    // a commit mined alone, its reveal lost: the commit's own block is
+    // no conflict (the commit's txid is excluded from the rule), the pair
+    // is kept, and the reveal is sent again
+    cli.ok(&["sync"]);
+    let (mut server15, relay_url15) = spawn_relay(&relay_cli, &relay_dir);
+    let relayed = cli.ok(&[
+        "send",
+        "--name",
+        "alice",
+        "--to",
+        &bob_shielded,
+        "--amount",
+        "300",
+        "--relay",
+        &relay_url15,
+    ]);
+    assert!(relayed.contains("relayed by"), "{relayed}");
+    assert!(server15.0.wait().unwrap().success());
+    let (c3, r3) = check_pair(&shared);
+    shared
+        .mempool
+        .lock()
+        .unwrap()
+        .retain(|t| t.compute_txid() == c3.compute_txid());
+    shared.mine(3553);
+    cli.ok(&["sync"]);
+    let (mut server16, relay_url16) = spawn_relay(&relay_cli, &relay_dir);
+    assert!(relay_info(&relay_url16).contains("\"tip\""));
+    assert!(server16.0.wait().unwrap().success());
+    {
+        let pool = shared.mempool.lock().unwrap();
+        let ids: Vec<bitcoin::Txid> = pool.iter().map(|t| t.compute_txid()).collect();
+        assert_eq!(
+            ids,
+            vec![r3.compute_txid()],
+            "the reveal alone, sent again: the commit's own block is no conflict"
+        );
+    }
+    assert_eq!(kept_count(&ledger_path), 1);
+    shared.mine(3554);
+    shared.mine(3555);
+    let (mut server17, relay_url17) = spawn_relay(&relay_cli, &relay_dir);
+    assert!(relay_info(&relay_url17).contains("\"tip\""));
+    assert!(server17.0.wait().unwrap().success());
+    assert_eq!(kept_count(&ledger_path), 0, "done once the reveal is deep");
+
+    // the commit taken and its answer lost on the way back (a gateway's
+    // timeout): no refusal, so the send succeeds and the pair is kept;
+    // the reveal is tried at once, not left to the next client
+    cli.ok(&["sync"]);
+    let (mut server18, relay_url18) = spawn_relay(&relay_cli, &relay_dir);
+    let sent_before = shared.broadcasts.load(std::sync::atomic::Ordering::SeqCst);
+    shared
+        .accept_then_fail_next_tx
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let relayed = cli.ok(&[
+        "send",
+        "--name",
+        "alice",
+        "--to",
+        &bob_shielded,
+        "--amount",
+        "300",
+        "--relay",
+        &relay_url18,
+    ]);
+    assert!(relayed.contains("relayed by"), "{relayed}");
+    assert!(server18.0.wait().unwrap().success());
+    assert_eq!(
+        shared.broadcasts.load(std::sync::atomic::Ordering::SeqCst) - sent_before,
+        2,
+        "the commit, then the reveal at once"
+    );
+    let (c4, _) = check_pair(&shared);
+    assert_ne!(c4.compute_txid(), c3.compute_txid());
+    assert_eq!(kept_count(&ledger_path), 1);
+    shared.mine(3556);
+    shared.mine(3557);
+    let (mut server19, relay_url19) = spawn_relay(&relay_cli, &relay_dir);
+    assert!(relay_info(&relay_url19).contains("\"tip\""));
+    assert!(server19.0.wait().unwrap().success());
+    assert_eq!(kept_count(&ledger_path), 0);
 }
 
 /// The pair under the Waystone drafts (`docs/WITNESS-CARRIER.md` §10):

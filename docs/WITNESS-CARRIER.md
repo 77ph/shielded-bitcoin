@@ -420,33 +420,53 @@ reveal still in the mempool can still be dropped and the bytes are the
 only way to spend the commit and return its change, stale envelope or
 not), so a refused or dropped reveal is not a stuck coin and the key
 signs nothing twice. The commit's bytes are kept with the reveal's
-(#69), and each refresh reads the blocks since its last pass for two
-spends: one of the commit output, which ends the pair once it is
-`k_min` deep, and one of a commit input by another transaction, `k_min`
-deep, after which the commit can never confirm, nothing of the pair is
-at stake, its entry is dropped and the transfer's nullifiers are free
-for another relay (a light chain source hands over the deployment's
-transactions alone, so under one that end never comes and the entry
-waits). Short of either, the reveal is sent again while the node lists
-the commit output unspent, and when the node lists neither the output
-nor a spend of it the commit is sent first; Core's RPC cannot tell an
-output spent in a block from one that never existed and says so, and
-then the blocks read to the tip decide. A commit the node refuses at
-the broadcast ends the pair at once, its entry with it, since the
-relayer takes the transfer back and the next attempt derives another
-key; no answer from the node is not a refusal, and neither is a
-refused reveal: the pair stays kept, the transfer stands, and the
-relayer's client is given the reveal's txid. A pair's age ends
-nothing, not past the deployment's window either (the chain rejects
-the envelope then, and the reveal still returns the commit's coin);
-an entry from an older ledger, without the commit's bytes, is kept
-until the spend of its commit output is deep, or removed by hand. The
-fee vault leaves a kept pair to the relayer: its own re-broadcast and
-revert of a pending draw or reclaim skip it, so that a revert and a
-later resend cannot pay a reclaim twice. An entry whose own step fails
-is kept as it was, and no error empties the list. The relayer says all
-this on its error output, and once every 144 blocks that a kept pair
-still waits, at whatever refresh comes first after them. Family A (`docs/VARIANT-A.md`) reads this carrier
+(#69), and each refresh reads the blocks from the last one found deep
+and empty to the tip for two spends: one of the commit output, which
+ends the pair once it is `k_min` deep, and one of a commit input by
+another transaction, `k_min` deep, after which the commit can never
+confirm, nothing of the pair is at stake, its entry is dropped and the
+transfer's nullifiers are free for another relay; a kept pair whose
+commit spends an output of such a dead pair's commit or reveal (a
+relayer short of confirmed coins chains its commits) spends an output
+that will never exist, which no block can show, and it is dropped in
+the same pass, down the chain (a light chain source hands over the
+deployment's transactions alone, so under one the conflict end never
+comes and the entry waits, and so do the fee vault's charge and a
+reclaim's locked notes behind it). While the tip is the one at which a
+pass read every block it needed, the blocks are not read again, and
+the node alone is asked. Short of either end, the reveal is sent again
+while the node lists the commit output unspent, and when the node
+lists neither the output nor a spend of it the commit is sent first;
+Core's RPC cannot tell an output spent in a block from one that never
+existed and says so, and then the blocks read to the tip decide. A
+commit the node refuses at the broadcast ends the pair at once, its
+entry with it, since the relayer takes the transfer back and the next
+attempt derives another key; a refusal is the node's own verdict on
+the transaction — Esplora's 4xx, Core's `sendrawtransaction` codes
+-22, -25 and -26, an Electrum server's error object for the request —
+and no answer, a reply that did not parse, a gateway's error in front
+of a hosted node or Core warming up is none: the pair stays kept, the
+reveal is tried once at that moment (taken, the commit was in the
+node's mempool and the pair is complete; refused, the next refresh
+sends both), the transfer stands, and the relayer's client is given
+the reveal's txid; a refused reveal is no refusal of the pair either.
+A pair's age ends nothing, not past the deployment's window either
+(the chain rejects the envelope then, and the reveal still returns the
+commit's coin); an entry from an older ledger, without the commit's
+bytes, is kept until the spend of its commit output is deep, or
+removed by hand, and the fee vault treats it as its own. The fee vault
+leaves a kept pair with its commit's bytes to the relayer: its own
+re-broadcast and revert of a pending draw or reclaim skip it, so that
+a revert and a later resend cannot pay a reclaim twice. An entry whose
+own step fails is kept for the next pass with the progress it made
+before the error, and no error empties the list. The relayer says all
+this on its error output, one line per pair and pass, and once every
+144 blocks that a kept pair still waits, at whatever refresh comes
+first after them. What a pass cannot see: a spend of a commit input
+at or below the height the pair was built at, which a publisher behind
+the chain source can let through; such a pair waits, its resend
+refused, until its coin is spent again or the entry is removed by
+hand. Family A (`docs/VARIANT-A.md`) reads this carrier
 through the shared rule and does not publish it: its command line
 refuses the mode, and its relayer refuses to start on such a
 deployment. `profile-new --carrier witness-shrincs` warns on any

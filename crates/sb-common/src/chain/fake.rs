@@ -49,6 +49,14 @@ pub struct Shared {
     /// Esplora: refuse the n-th broadcast from now (1 = the next), the
     /// ones before it taken; 0 = off. A pair's reveal is refused with 2.
     pub refuse_nth_tx: Arc<AtomicUsize>,
+    /// Esplora: take the next broadcast into the mempool and answer 502
+    /// all the same, as a gateway that timed out after forwarding the
+    /// transaction to its node would (one answer, then cleared).
+    pub accept_then_fail_next_tx: Arc<AtomicBool>,
+    /// Every broadcast that arrived (Esplora `POST /tx` and RPC
+    /// `sendrawtransaction`), taken or refused: a test counts what a
+    /// step sent, since the mempool holds a transaction once.
+    pub broadcasts: Arc<AtomicUsize>,
 }
 
 impl Shared {
@@ -66,17 +74,73 @@ impl Shared {
             notify_first: Arc::new(AtomicBool::new(false)),
             refuse_next_tx: Arc::new(AtomicBool::new(false)),
             refuse_nth_tx: Arc::new(AtomicUsize::new(0)),
+            accept_then_fail_next_tx: Arc::new(AtomicBool::new(false)),
+            broadcasts: Arc::new(AtomicUsize::new(0)),
         }
     }
 
-    /// One broadcast arrived: is it the one `refuse_nth_tx` names?
+    /// One broadcast arrived: is it the one `refuse_nth_tx` names? (The
+    /// count steps down once per broadcast, in one atomic update.)
     fn refuse_this(&self) -> bool {
-        let n = self.refuse_nth_tx.load(Ordering::SeqCst);
-        if n == 0 {
-            return false;
+        self.refuse_nth_tx
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
+                (n > 0).then(|| n - 1)
+            })
+            .is_ok_and(|n| n == 1)
+    }
+
+    /// Where the node holds a transaction of this txid already: in a
+    /// block (`Some(true)`: Core answers -27, "already in block chain"),
+    /// in its mempool (`Some(false)`: answered with the txid, as Core
+    /// does), or nowhere.
+    fn already_known(&self, txid: &Txid) -> Option<bool> {
+        if self
+            .mempool
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|t| t.compute_txid() == *txid)
+        {
+            return Some(false);
         }
-        self.refuse_nth_tx.store(n - 1, Ordering::SeqCst);
-        n == 1
+        self.chain
+            .lock()
+            .unwrap()
+            .blocks()
+            .iter()
+            .any(|b| b.txdata.iter().any(|t| t.compute_txid() == *txid))
+            .then_some(true)
+    }
+
+    /// Does every input of `tx` spend an output the node knows and has
+    /// not seen spent, in a block or in its mempool? A real node refuses
+    /// a transaction otherwise (`bad-txns-inputs-missingorspent`), and so
+    /// does this one; a synthetic funding transaction has no inputs.
+    fn inputs_known(&self, tx: &Transaction) -> bool {
+        if tx.input.is_empty() {
+            return true;
+        }
+        let chain = self.chain.lock().unwrap();
+        let mempool = self.mempool.lock().unwrap();
+        let mut outputs: HashSet<OutPoint> = HashSet::new();
+        let mut spent: HashSet<OutPoint> = HashSet::new();
+        for t in chain
+            .blocks()
+            .iter()
+            .flat_map(|b| b.txdata.iter())
+            .chain(mempool.iter())
+        {
+            let txid = t.compute_txid();
+            for vout in 0..t.output.len() as u32 {
+                outputs.insert(OutPoint { txid, vout });
+            }
+            for i in &t.input {
+                spent.insert(i.previous_output);
+            }
+        }
+        tx.input
+            .iter()
+            .all(|i| outputs.contains(&i.previous_output) && !spent.contains(&i.previous_output))
     }
 
     /// Mine a block with everything in the mempool.
@@ -288,40 +352,66 @@ fn handle_http(mut conn: TcpStream, s: &Shared) {
                 let (status, v) = rpc(s, &req);
                 (status, "application/json", serde_json::to_vec(&v).unwrap())
             }
-            ("POST", "/tx") if s.refuse_next_tx.swap(false, Ordering::SeqCst) || s.refuse_this() => (
-                400,
-                "text/plain",
-                b"sendrawtransaction RPC error: {\"code\":-26,\"message\":\"min relay fee not met\"}"
-                    .to_vec(),
-            ),
             ("POST", "/tx") => {
-                let hex = String::from_utf8_lossy(&body).trim().to_string();
-                match hex::decode(&hex)
-                    .ok()
-                    .and_then(|b| deserialize::<Transaction>(&b).ok())
-                {
-                    Some(tx)
-                        if tx
-                            .output
-                            .iter()
-                            .all(|o| o.value.to_sat() == 0 || o.value.to_sat() >= 294) =>
-                    {
-                        let txid = tx.compute_txid();
-                        // like Bitcoin Core: a transaction already in the
-                        // mempool is answered with its txid, not added twice
-                        let mut mempool = s.mempool.lock().unwrap();
-                        if !mempool.iter().any(|t| t.compute_txid() == txid) {
-                            mempool.push(tx);
-                        }
-                        (200, "text/plain", txid.to_string().into_bytes())
-                    }
-                    Some(_) => (
+                s.broadcasts.fetch_add(1, Ordering::SeqCst);
+                // both knobs see every broadcast: the n-th count steps
+                // down whether or not the next one is refused
+                let refuse_next = s.refuse_next_tx.swap(false, Ordering::SeqCst);
+                let refuse_nth = s.refuse_this();
+                if refuse_next || refuse_nth {
+                    (
                         400,
                         "text/plain",
-                        b"sendrawtransaction RPC error: {\"code\":-26,\"message\":\"dust\"}"
+                        b"sendrawtransaction RPC error: {\"code\":-26,\"message\":\"min relay fee not met\"}"
                             .to_vec(),
-                    ),
-                    None => (400, "text/plain", b"bad tx".to_vec()),
+                    )
+                } else {
+                    let hex = String::from_utf8_lossy(&body).trim().to_string();
+                    match hex::decode(&hex)
+                        .ok()
+                        .and_then(|b| deserialize::<Transaction>(&b).ok())
+                    {
+                        // like Bitcoin Core: a transaction already in the
+                        // mempool is answered with its txid, not added twice;
+                        // one already in a block is refused with -27
+                        Some(tx) if s.already_known(&tx.compute_txid()) == Some(false) => {
+                            (200, "text/plain", tx.compute_txid().to_string().into_bytes())
+                        }
+                        Some(tx) if s.already_known(&tx.compute_txid()) == Some(true) => (
+                            400,
+                            "text/plain",
+                            b"sendrawtransaction RPC error: {\"code\":-27,\"message\":\"Transaction already in block chain\"}"
+                                .to_vec(),
+                        ),
+                        Some(tx) if !s.inputs_known(&tx) => (
+                            400,
+                            "text/plain",
+                            b"sendrawtransaction RPC error: {\"code\":-25,\"message\":\"bad-txns-inputs-missingorspent\"}"
+                                .to_vec(),
+                        ),
+                        Some(tx)
+                            if tx
+                                .output
+                                .iter()
+                                .all(|o| o.value.to_sat() == 0 || o.value.to_sat() >= 294) =>
+                        {
+                            let txid = tx.compute_txid();
+                            s.mempool.lock().unwrap().push(tx);
+                            if s.accept_then_fail_next_tx.swap(false, Ordering::SeqCst) {
+                                // taken, and the answer lost on the way back
+                                (502, "text/plain", b"bad gateway".to_vec())
+                            } else {
+                                (200, "text/plain", txid.to_string().into_bytes())
+                            }
+                        }
+                        Some(_) => (
+                            400,
+                            "text/plain",
+                            b"sendrawtransaction RPC error: {\"code\":-26,\"message\":\"dust\"}"
+                                .to_vec(),
+                        ),
+                        None => (400, "text/plain", b"bad tx".to_vec()),
+                    }
                 }
             }
             ("GET", p) => esplora(s, p),
@@ -766,11 +856,19 @@ fn rpc(s: &Shared, req: &Value) -> (u16, Value) {
         }
         Some("sendrawtransaction") => {
             drop(chain);
+            s.broadcasts.fetch_add(1, Ordering::SeqCst);
             let hex = params.first().and_then(|v| v.as_str()).unwrap_or("");
             match hex::decode(hex)
                 .ok()
                 .and_then(|b| deserialize::<Transaction>(&b).ok())
             {
+                Some(tx) if s.already_known(&tx.compute_txid()) == Some(false) => {
+                    ok(json!(tx.compute_txid().to_string()))
+                }
+                Some(tx) if s.already_known(&tx.compute_txid()) == Some(true) => {
+                    err(-27, "Transaction already in block chain")
+                }
+                Some(tx) if !s.inputs_known(&tx) => err(-25, "bad-txns-inputs-missingorspent"),
                 Some(tx) => {
                     let txid = tx.compute_txid();
                     s.mempool.lock().unwrap().push(tx);

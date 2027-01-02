@@ -347,6 +347,17 @@ impl Electrum {
     /// Read lines until the response with `id` arrives (notifications are
     /// skipped, up to [`MAX_SKIPPED`] of them).
     fn recv_on(reader: &mut BufReader<Paced>, id: u64) -> Result<Value, ChainError> {
+        Self::recv_split(reader, id)?.map_err(ChainError::Rpc)
+    }
+
+    /// [`Self::recv_on`] with the server's own answer kept apart: the
+    /// inner `Err` is the message of the error object the server sent for
+    /// this request; the outer one is everything else (the connection, a
+    /// line that is not JSON, a reply without a result).
+    fn recv_split(
+        reader: &mut BufReader<Paced>,
+        id: u64,
+    ) -> Result<Result<Value, String>, ChainError> {
         let mut skipped = 0usize;
         loop {
             let mut line = String::new();
@@ -370,17 +381,29 @@ impl Electrum {
                     .and_then(|m| m.as_str())
                     .map(str::to_string)
                     .unwrap_or_else(|| err.to_string());
-                return Err(ChainError::Rpc(msg));
+                return Ok(Err(msg));
             }
             return v
                 .get("result")
                 .cloned()
+                .map(Ok)
                 .ok_or_else(|| ChainError::Rpc("no result".into()));
         }
     }
 
     /// One JSON-RPC call, reconnecting once if the connection dropped.
     pub fn call(&self, method: &str, params: Value) -> Result<Value, ChainError> {
+        self.call_split(method, params)?.map_err(ChainError::Rpc)
+    }
+
+    /// [`Self::call`] with the server's own answer kept apart (see
+    /// [`Self::recv_split`]): `Ok(Err(message))` is the server's error
+    /// object for this request, `Err` is everything else.
+    pub fn call_split(
+        &self,
+        method: &str,
+        params: Value,
+    ) -> Result<Result<Value, String>, ChainError> {
         for attempt in 0..2 {
             if self.stream.borrow().is_none() {
                 *self.stream.borrow_mut() = Some(self.connect()?);
@@ -390,7 +413,7 @@ impl Electrum {
             let result = {
                 let mut guard = self.stream.borrow_mut();
                 let reader = guard.as_mut().unwrap();
-                Self::send_on(reader, &req).and_then(|_| Self::recv_on(reader, id))
+                Self::send_on(reader, &req).and_then(|_| Self::recv_split(reader, id))
             };
             match result {
                 Ok(v) => return Ok(v),
@@ -643,11 +666,24 @@ impl Electrum {
     }
 
     pub fn broadcast(&self, tx: &Transaction) -> Result<Txid, ChainError> {
+        self.broadcast_split(tx)?.map_err(ChainError::Rpc)
+    }
+
+    /// [`Self::broadcast`] with the server's verdict kept apart:
+    /// `Ok(Err(message))` is the server's error object for this
+    /// transaction (its node refused it), `Err` is everything else, a
+    /// reply that did not parse included, after which the transaction may
+    /// well be in the node's mempool.
+    pub fn broadcast_split(&self, tx: &Transaction) -> Result<Result<Txid, String>, ChainError> {
         let hex = bitcoin::consensus::encode::serialize_hex(tx);
-        let v = self.call("blockchain.transaction.broadcast", json!([hex]))?;
+        let v = match self.call_split("blockchain.transaction.broadcast", json!([hex]))? {
+            Ok(v) => v,
+            Err(m) => return Ok(Err(m)),
+        };
         v.as_str()
             .ok_or_else(|| ChainError::Rpc("bad txid".into()))?
             .parse()
+            .map(Ok)
             .map_err(|e: bitcoin::hex::HexToArrayError| ChainError::Decode(e.to_string()))
     }
 }
