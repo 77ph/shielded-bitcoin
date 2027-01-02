@@ -54,3 +54,7 @@ remember them. The release's own file replaces this one when it is tagged.
   and -26, an Electrum server's error object), not a reply that failed to parse or a gateway's error; the
   blocks are not read again while the tip is unchanged; an older ledger's entry without commit bytes is
   the fee vault's to resend again; one log line per pair and pass.
+- **The relayer's depth rule counts as the rest does**: a block is `k_min` deep when its height plus `k_min`
+  is at most the tip, as the pending rule, the vault and the wallet count; the kept-pair pass counted the
+  tip itself as one deep and so ended a pair, and freed its nullifiers, one block before the pending rule
+  released them.

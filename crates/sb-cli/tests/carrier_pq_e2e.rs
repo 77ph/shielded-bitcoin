@@ -1112,7 +1112,8 @@ fn carrier_under_the_drafted_rules_end_to_end() {
     // (the operator wallet's other copy, same keys). Past the window the
     // pair is still sent again, since the coin is at stake until that
     // spend, and the line about the wait is written once, its height
-    // kept; once the conflicting spend is a block deep the entry is
+    // kept; once the conflicting spend is a block deep (k_min = 1: one
+    // block above its own) the entry is
     // dropped and the transfer's nullifiers are free again
     shared.fund(&script_of(&op_fees), 900_000);
     shared.mine(3405);
@@ -1186,6 +1187,9 @@ fn carrier_under_the_drafted_rules_end_to_end() {
         );
     }
     shared.mine(3550);
+    // the conflicting spend's block, then one more: k_min = 1 deep means
+    // one block above it, as everywhere else in the product
+    shared.mine(3560);
     let (mut server11, relay_url11) = spawn_relay(&relay_cli, &relay_dir);
     assert!(relay_info(&relay_url11).contains("\"tip\""));
     assert!(server11.0.wait().unwrap().success());
@@ -1302,6 +1306,7 @@ fn carrier_under_the_drafted_rules_end_to_end() {
         assert!(pool[0].input.iter().any(|i| i.previous_output == coin2));
     }
     shared.mine(3552);
+    shared.mine(3561);
     let (mut server14, relay_url14) = spawn_relay(&relay2_cli, &relay2_dir);
     assert!(relay_info(&relay_url14).contains("\"tip\""));
     assert!(server14.0.wait().unwrap().success());

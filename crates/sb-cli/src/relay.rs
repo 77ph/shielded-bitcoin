@@ -354,8 +354,10 @@ impl Relayer {
         blocks_unchanged: bool,
     ) -> Result<(Kept, bool)> {
         let k_min = self.indexer.deployment.k_min;
-        // a block at height h is tip - h + 1 deep: deep enough up to here
-        let deep_to = tip.saturating_add(1).saturating_sub(k_min);
+        // a block at height h is k_min deep when h + k_min <= tip, as the
+        // pending rule, the vault and the wallet count it (the tip itself
+        // is not deep): deep enough up to here
+        let deep_to = tip.saturating_sub(k_min);
         let tx: Transaction = bitcoin::consensus::deserialize(&hex::decode(&k.reveal_hex)?)?;
         let reveal_id = tx.compute_txid();
         let commit: Option<Transaction> = match &k.commit_hex {
