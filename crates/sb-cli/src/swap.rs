@@ -319,27 +319,77 @@ fn btc_key(ctx: &Ctx, w: &sb_wallet::Wallet) -> Result<crate::funding::FundingKe
     ctx.funding(w)?.key(Chain::Receive, 0)
 }
 
+/// The path of the wallet's SHRINCS key for the HTLC of swap `hash` in
+/// `role`: with the record's random value since #69, without it for a
+/// record from before (`SWAP.md` §9 step 3).
+fn htlc_key_info(hash: &str, role: &str, salt: Option<&str>) -> String {
+    match salt {
+        Some(salt) => format!("sb/v1/htlc/shrincs/{hash}/{role}/{salt}"),
+        None => format!("sb/v1/htlc/shrincs/{hash}/{role}"),
+    }
+}
+
+/// The random value a new swap record puts in its HTLC key's path, hex.
+fn fresh_htlc_key_salt() -> String {
+    let mut bytes = [0u8; 32];
+    rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut bytes);
+    hex::encode(bytes)
+}
+
 /// The wallet's SHRINCS key for the HTLC of swap `hash` in `role`
-/// (`sb/v1/htlc/shrincs/<hash>/<role>`; the HTLC shape, one stateful leaf
-/// for the one fixed spend, the stateless half for anything else).
+/// (`htlc_key_info`; the HTLC shape, one stateful leaf for the one fixed
+/// spend, the stateless half for anything else).
 fn htlc_pq_key(
     ctx: &Ctx,
     w: &sb_wallet::Wallet,
     hash: &str,
     role: &str,
+    salt: Option<&str>,
 ) -> Result<sb_shrincs::Key> {
     ctx.shrincs_key(
         w,
-        &format!("sb/v1/htlc/shrincs/{hash}/{role}"),
+        &htlc_key_info(hash, role, salt),
         sb_shrincs::Structure::htlc(),
     )
 }
 
+/// Under a SHRINCS HTLC the agreement fixes both spends' fee rate, and the
+/// HTLC's value must pay either fixed spend (the claim's, the larger, and
+/// the refund's) and leave the dust limit: an agreement that cannot has a
+/// stateful spend nobody can make, and only the stateless half could move
+/// the coin (#69). The sizes do not depend on the keys.
+fn check_fixed_spends(t_htlc: u32, v_btc: u64, rate: u64) -> Result<()> {
+    let probe = HtlcPq {
+        hash: [0; 32],
+        claim_pk: [0; sb_shrincs::PUBLIC_KEY_SIZE],
+        refund_pk: [0; sb_shrincs::PUBLIC_KEY_SIZE],
+        timeout: t_htlc,
+    };
+    let sig_len = sb_shrincs::stateful_signature_len(sb_shrincs::Structure::htlc(), 0)
+        .expect("counter 0 is in the tree");
+    let claim = probe.spend_fee(sig_len, true, rate);
+    let refund = probe.spend_fee(sig_len, false, rate);
+    let need = claim.max(refund) + crate::funding::DUST_LIMIT;
+    if v_btc < need {
+        bail!(
+            "v_btc {v_btc} cannot pay the HTLC's fixed spends at {rate} sat/vB: the claim's fee is {claim}, the refund's {refund}, and the spend must leave the dust limit ({}); at least {need}",
+            crate::funding::DUST_LIMIT
+        );
+    }
+    Ok(())
+}
+
 /// This wallet's Bitcoin key for the HTLC of swap `hash` in `role`, hex,
 /// of the deployment's scheme.
-fn own_btc_pk(ctx: &Ctx, w: &sb_wallet::Wallet, hash: &str, role: &str) -> Result<String> {
+fn own_btc_pk(
+    ctx: &Ctx,
+    w: &sb_wallet::Wallet,
+    hash: &str,
+    role: &str,
+    salt: Option<&str>,
+) -> Result<String> {
     Ok(if htlc_is_shrincs(ctx) {
-        hex::encode(htlc_pq_key(ctx, w, hash, role)?.public())
+        hex::encode(htlc_pq_key(ctx, w, hash, role, salt)?.public())
     } else {
         hex::encode(btc_key(ctx, w)?.pubkey().to_bytes())
     })
@@ -480,7 +530,7 @@ fn spend_htlc(
             // the fixed spend's destination: the first receive address, the
             // same in every copy of the wallet
             let to = fw.receive_address(crate::funding::FundingState::default())?;
-            let key = htlc_pq_key(ctx, w, &r.hash, &r.role)?;
+            let key = htlc_pq_key(ctx, w, &r.hash, &r.role, r.htlc_key_salt.as_deref())?;
             let claim = secret.is_some();
             let (counter, tx, msg) = match pq_leaf_rule(ctx, r, h, outpoint, fee_rate, stateless)? {
                 Leaf::Stateless(rate) => {
@@ -531,6 +581,17 @@ fn spend_htlc(
     }
 }
 
+/// `--stateless` names the SHRINCS key's other half; a P2WSH HTLC's key has
+/// none, and the flag was accepted and ignored there (#69).
+fn check_stateless_flag(ctx: &Ctx, stateless: bool) -> Result<()> {
+    if stateless && !htlc_is_shrincs(ctx) {
+        bail!(
+            "--stateless is for a SHRINCS HTLC (`htlc_scheme: shrincs`); this deployment's HTLC is P2WSH, whose key has no stateless half"
+        );
+    }
+    Ok(())
+}
+
 fn record(ctx: &Ctx, name: &str, hash: &str) -> Result<(sb_wallet::Wallet, SwapRecord)> {
     let w = ctx.wallet(name)?;
     let r = w
@@ -574,11 +635,15 @@ pub fn run_swap(ctx: &Ctx, cmd: SwapCmd) -> Result<()> {
             if v_btc < crate::funding::DUST_LIMIT {
                 bail!("v_btc {v_btc} is below the dust limit");
             }
+            if let Some(rate) = htlc_fee_rate {
+                check_fixed_spends(t_htlc, v_btc, rate)?;
+            }
             let mut w = ctx.wallet(&name)?;
             let secret = Secret::random(&mut rand::thread_rng());
             let hash = hex::encode(secret.hash());
             let refund_address = w.default_address().encode(ctx.deployment.network);
-            let btc_pk_x = own_btc_pk(ctx, &w, &hash, "x")?;
+            let htlc_key_salt = htlc_is_shrincs(ctx).then(fresh_htlc_key_salt);
+            let btc_pk_x = own_btc_pk(ctx, &w, &hash, "x", htlc_key_salt.as_deref())?;
             let a = Agreement {
                 network: format!("{:?}", ctx.deployment.network).to_lowercase(),
                 deployment: ctx.deployment.name.clone(),
@@ -615,6 +680,7 @@ pub fn run_swap(ctx: &Ctx, cmd: SwapCmd) -> Result<()> {
                 htlc_fee_rate,
                 since: None,
                 htlc_leaf0: None,
+                htlc_key_salt,
             });
             w.save(&ctx.wallet_path(&name))?;
             println!("offer written to {} (hash {hash})", out.display());
@@ -645,7 +711,7 @@ pub fn run_swap(ctx: &Ctx, cmd: SwapCmd) -> Result<()> {
                         "a SHRINCS HTLC's agreement fixes the fee rate of both spends \
                          (`htlc_fee_rate`, at least 1 sat/vB); this offer does not"
                     ),
-                    Some(_) => {}
+                    Some(rate) => check_fixed_spends(a.t_htlc, a.v_btc, rate)?,
                 }
             }
             let refund = shielded(ctx, &a.refund_address)?;
@@ -655,7 +721,8 @@ pub fn run_swap(ctx: &Ctx, cmd: SwapCmd) -> Result<()> {
             }
             let owner = w.default_address();
             let owner_address = owner.encode(ctx.deployment.network);
-            let btc_pk_y = own_btc_pk(ctx, &w, &a.hash, "y")?;
+            let htlc_key_salt = htlc_is_shrincs(ctx).then(fresh_htlc_key_salt);
+            let btc_pk_y = own_btc_pk(ctx, &w, &a.hash, "y", htlc_key_salt.as_deref())?;
             a.owner_address = Some(owner_address.clone());
             a.btc_pk_y = Some(btc_pk_y.clone());
             write_agreement(&out, &a)?;
@@ -684,6 +751,7 @@ pub fn run_swap(ctx: &Ctx, cmd: SwapCmd) -> Result<()> {
                 htlc_fee_rate: a.htlc_fee_rate,
                 since: None,
                 htlc_leaf0: None,
+                htlc_key_salt,
             });
             w.save(&ctx.wallet_path(&name))?;
             println!(
@@ -1068,6 +1136,7 @@ pub fn run_htlc(ctx: &Ctx, cmd: HtlcCmd) -> Result<()> {
             fee_rate,
             stateless,
         } => {
+            check_stateless_flag(ctx, stateless)?;
             let (mut w, r) = record(ctx, &name, &hash)?;
             if r.role != "x" {
                 bail!("only X claims the HTLC");
@@ -1122,6 +1191,7 @@ pub fn run_htlc(ctx: &Ctx, cmd: HtlcCmd) -> Result<()> {
             fee_rate,
             stateless,
         } => {
+            check_stateless_flag(ctx, stateless)?;
             let (mut w, r) = record(ctx, &name, &hash)?;
             if r.role != "y" {
                 bail!("only Y refunds the HTLC");
@@ -1175,4 +1245,47 @@ pub fn run_htlc(ctx: &Ctx, cmd: HtlcCmd) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A record's random value enters the key's path; a record from before
+    /// the value keeps the shorter path, so its key stays derivable.
+    #[test]
+    fn the_htlc_key_path_carries_the_records_salt() {
+        assert_eq!(htlc_key_info("ab", "x", None), "sb/v1/htlc/shrincs/ab/x");
+        assert_eq!(
+            htlc_key_info("ab", "y", Some("0011")),
+            "sb/v1/htlc/shrincs/ab/y/0011"
+        );
+        let a = fresh_htlc_key_salt();
+        let b = fresh_htlc_key_salt();
+        assert_eq!(a.len(), 64);
+        assert_ne!(a, b);
+    }
+
+    /// The agreement's value pays either fixed spend at the agreed rate and
+    /// leaves the dust limit, or the agreement is refused.
+    #[test]
+    fn the_agreements_value_pays_the_fixed_spends() {
+        assert!(check_fixed_spends(500, 10_000, 1).is_ok());
+        let e = check_fixed_spends(500, 600, 2).unwrap_err().to_string();
+        assert!(
+            e.contains("cannot pay the HTLC's fixed spends at 2 sat/vB"),
+            "{e}"
+        );
+        // the claim carries the preimage: the larger of the two
+        let probe = HtlcPq {
+            hash: [0; 32],
+            claim_pk: [0; sb_shrincs::PUBLIC_KEY_SIZE],
+            refund_pk: [0; sb_shrincs::PUBLIC_KEY_SIZE],
+            timeout: 500,
+        };
+        let sig_len = sb_shrincs::stateful_signature_len(sb_shrincs::Structure::htlc(), 0).unwrap();
+        let need = probe.spend_fee(sig_len, true, 3) + crate::funding::DUST_LIMIT;
+        assert!(check_fixed_spends(500, need, 3).is_ok());
+        assert!(check_fixed_spends(500, need - 1, 3).is_err());
+    }
 }

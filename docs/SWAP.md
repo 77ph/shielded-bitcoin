@@ -265,7 +265,12 @@ Steps, with what each party checks **before locking its own leg**:
    OP_EQUALVERIFY <P_X> OP_CHECKSHRINCS` and `<T_htlc>
    OP_CHECKLOCKTIMEVERIFY OP_DROP <P_Y> OP_CHECKSHRINCS` — where `P_X`
    and `P_Y` are 48-byte SHRINCS keys each party derives for this swap
-   alone (`sb/v1/htlc/shrincs/<H>/<role>`), the agreement carries the
+   alone (`sb/v1/htlc/shrincs/<H>/<role>/<salt>`, the salt a random
+   value kept in the party's swap record since #69, so that another
+   agreement under the same hash by a wallet without the record
+   derives another key; records from before keep the shorter path;
+   the value must pay either fixed spend at the rate and leave the
+   dust limit, or `offer` and `accept` refuse), the agreement carries the
    scheme and the fee rate of both spends (`htlc_fee_rate`), and
    `accept` refuses an offer of the other scheme or without the rate.
    The keys keep no counter (`POST-QUANTUM.md` §5.1h): each key's one

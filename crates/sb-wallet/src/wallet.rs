@@ -152,6 +152,15 @@ pub struct SwapRecord {
     /// the stateless half's).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub htlc_leaf0: Option<HtlcLeafUse>,
+    /// Under a SHRINCS HTLC, since #69: the random value in this wallet's
+    /// HTLC key's path (`sb/v1/htlc/shrincs/<hash>/<role>/<salt>`), chosen
+    /// at the offer or the acceptance. The funding is built after the
+    /// agreement names the keys, so the key cannot be derived from it; the
+    /// value does what the funding would: another agreement under the same
+    /// hash, by a wallet without this record, derives another key and not
+    /// this one. A record from before keeps the shorter path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub htlc_key_salt: Option<String>,
 }
 
 /// The one use of a SHRINCS HTLC key's stateful leaf (`docs/SWAP.md` §9

@@ -235,6 +235,20 @@ fn swap_out_completes_and_a_second_one_refunds_on_both_sides() {
         &["htlc", "fund", "--name", "lp", "--hash", &h1],
         "check the locked note first",
     );
+    // the stateless half is a SHRINCS key's; under P2WSH the flag was
+    // accepted and ignored (#69)
+    cli.fails(
+        &[
+            "htlc",
+            "refund",
+            "--name",
+            "lp",
+            "--hash",
+            &h1,
+            "--stateless",
+        ],
+        "--stateless is for a SHRINCS HTLC",
+    );
     cli.fails(
         &["swap", "check", "--name", "lp", "--hash", &h1],
         "no locked note",

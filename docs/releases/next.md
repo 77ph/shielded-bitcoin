@@ -35,3 +35,8 @@ remember them. The release's own file replaces this one when it is tagged.
   transfer whose anchor has left the window is revealed all the same, with a warning: the chain
   rejects the envelope and the coin comes back to the wallet as the change; the template prints the
   deadline for the funding's block and the reveal.
+- **The swap's HTLC key path carries a random value from the swap record** (#69, point 2): a wallet
+  without the record derives another key for another agreement under the same hash, never the same
+  one. Swaps recorded before keep their key path. An agreement whose `v_btc` cannot pay either fixed
+  spend at the agreed rate is refused at `offer` and `accept`; `--stateless` is refused under a P2WSH
+  HTLC, where it was accepted and ignored.

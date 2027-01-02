@@ -210,6 +210,29 @@ fn a_shrincs_htlc_swap_completes_and_a_second_one_refunds() {
         ],
         "timeouts",
     );
+    // a value that cannot pay the fixed spends at the agreed rate is no
+    // agreement: only the stateless half could ever move the coin
+    cli.fails(
+        &[
+            "swap",
+            "offer",
+            "--name",
+            "alice",
+            "--v-sh",
+            "2000",
+            "--v-btc",
+            "600",
+            "--t-refund",
+            &(t + 40).to_string(),
+            "--t-htlc",
+            &(t + 20).to_string(),
+            "--htlc-fee-rate",
+            "2",
+            "--out",
+            &p("bad.json"),
+        ],
+        "cannot pay the HTLC's fixed spends at 2 sat/vB",
+    );
     cli.ok(&[
         "swap",
         "offer",
@@ -497,6 +520,12 @@ fn a_shrincs_htlc_swap_completes_and_a_second_one_refunds() {
             .unwrap();
         assert!(rec.get("htlc_sigs").is_none(), "{rec}");
         assert_eq!(rec["htlc_fee_rate"], 1, "{rec}");
+        // the key's path carries the record's random value (#69)
+        assert_eq!(
+            rec["htlc_key_salt"].as_str().map(str::len),
+            Some(64),
+            "{rec}"
+        );
         assert!(rec["since"].as_u64().is_some(), "{rec}");
         // and what the leaf signed, written before the signature: the
         // output and the message; the leaf signs nothing else from now on
