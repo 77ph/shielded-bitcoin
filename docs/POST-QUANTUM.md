@@ -4756,32 +4756,48 @@ here and offering the pair to it is the next step; it was not done on
   not the drafts', so a reveal under the drafts has no public network
   yet.
 
-**Context, not a finding (corrected in v2.68).** The drafts' remark
-on 256-bit curves comes with no published algorithm. A series of
-preprints of October to December 2026 claims sub-exponential classical
+**Context, not a finding (corrected in v2.68).** The drafts' remark on
+256-bit curves comes with no published algorithm. A series of preprints
+of October to December 2026 claims sub-exponential classical
 elliptic-curve discrete logarithms: Akshima, Bacho, Huang, Kiltz and
-others (28 October; ePrint 2026/3187), Kaarelson (1 November), Liu,
-Zhang and Ren (24 November; ePrint 2026/3020), and on 16 December
-K. Zhang's `L_p[1/2, sqrt(12)]` for every curve over a prime field, a
-paper its own repository calls "primarily AI-generated" and awaiting
-independent review; E. Kiltz's variant of the same day lowers the
-constant to `L_p[1/2, 2]`. The analyses read on 31 December show no
-practical attack. Menezes's remarks of 16 to 18 December: ignoring
-every hidden constant, the 16 December algorithm costs about `2^151`
-for a 256-bit prime and Kiltz's about `2^87.5`, against Pollard rho's
-`2^128`; the one estimate with the constants that he relays (the
-Ethereum Foundation team's, 17 December) is about `2^391` with `2^53`
-of memory and a crossover with Pollard rho near 2,104 bits, so the
-attack "is not currently a threat" and "more experimentation is
-needed". MPCVault's analysis (19 December) of the repository at
-revision `90fe9f2` calls the result conditional, on "a rigorous formal
-foundation", and its reading "as a concrete change to Bitcoin's
-security" dependent on evidence "beyond the established theorems";
-postquantum.com (updated 23 December) finds no author claiming an
-advantage over Pollard rho at the key sizes in use; the philly-bitdevs
-reference (10 October) covers the October claims only. The study
-records the claims as the reason the drafts give, not as a change to
-what it relies on; its line B uses no curve.
+others (28 October; ePrint 2026/3187), Kaarelson (31 October, version 2
+of 1 November), Liu, Zhang and Ren (24 November; ePrint 2026/3020), and
+on 16 December K. Zhang's `L_p[1/2, sqrt(12)]` for every curve over a
+prime field, a paper its own repository calls "primarily AI-generated"
+and awaiting independent review (its Lean theorem leaves the coefficient
+unspecified; the `sqrt(12)` "awaits full formal verification", the
+readme says); E. Kiltz's variant of the same day lowers the constant to
+`L_p[1/2, 2]`. The analyses read on 31 December and again on 2 January
+show no practical attack. Menezes's note of 18 December (his posts of 16
+to 18 December): ignoring every hidden constant, the 16 December
+algorithm costs about `2^151` for a 256-bit prime and Kiltz's about
+`2^87.5`, against Pollard rho's `2^128`; the one estimate with the
+constants that he relays (the Ethereum Foundation team's, 17 December)
+is about `2^391` with `2^53` of memory and a crossover with Pollard rho
+near 2,104 bits, so the attack "is not currently a threat" and "more
+experimentation is needed". MPCVault's analysis (19 December) is of a
+narrower claim: a separate supplement the author shared with them, read
+with the repository at revision
+`90fe9f2b74a83b6138af0063688356711ea81b78`, proposes the coefficient
+`sqrt(6)` for a special class of curves with additional algebraic
+structure, secp256k1 among them (the repository's index lists no such
+paper). MPCVault's machine-checked theorems fix no value of the
+coefficient; its earlier presentation had put the leading term alone at
+about `2^107.1` for secp256k1's field size (`2^111.6` under the other
+size convention), and the post says why that bounds nothing: an
+asymptotic coefficient whose error term is of unspecified size at 256
+bits, a size convention that moves the answer by more than four bits,
+and units that differ. Its verdict: "a conditional result with a
+rigorous formal foundation", whose reading "as a concrete change to
+Bitcoin's security" depends on evidence "beyond the established
+theorems". postquantum.com (updated 23 December) finds no author
+claiming an advantage over Pollard rho at the key sizes in use; the
+philly-bitdevs reference (10 October) covers the October claims only. So
+the figures below `2^128` (Kiltz's `2^87.5`, the `2^107.1`) ignore the
+hidden constants or the error term, and the one estimate with the
+constants is `2^391`. The study records the claims as the reason the
+drafts give, not as a change to what it relies on; its line B uses no
+curve.
 
 ## 6. Recommendation of the study
 
@@ -4885,7 +4901,8 @@ version of the study that moves a row says so in the changelog.
   secp521r1), opened 30 December 2026; delvingbitcoin.org topic 4108
   ("Waystone Updates"), read 31 December and 1 January. The third
   party's artefacts: `github.com/bitcoin-2050` (`bitcoin-core`, branch
-  `waystone`, commit `2d8a60d`, 1 January 2027; `shrincs-rs`, crates.io
+  `waystone`, commit `2d8a60db1f08255ab24e9f81c14f205df49c7bd4`,
+  1 January 2027; `shrincs-rs`, crates.io
   `bitcoin2050-shrincs` 1.0.0, 31 December 2026; `shrincs-proofs`);
   delvingbitcoin.org topic 4187. The elliptic-curve claims: K. Zhang,
   "Elliptic Curve Discrete Logarithms in L[1/2] Time", 16 December
@@ -4897,10 +4914,13 @@ version of the study that moves a row says so in the changelog.
   identifier; arXiv's 2612.03048 is an unrelated paper); Akshima, R. Bacho,
   Y. Huang, E. Kiltz, A. Nishaburi, S. Nooripoor, N. Tittelbach and
   E. Wiedijk, "A subexponential time algorithm for elliptic curve
-  discrete logarithm", ePrint 2026/3187; Liu, Zhang and Ren, ePrint
-  2026/3020 (received 24 November 2026). The analyses read on
-  31 December: A. Menezes, "Remarks on subexponential-time ECDLP
-  attacks", 18 December 2026,
+  discrete logarithm", ePrint 2026/3187; K. Kaarelson, "A Fast
+  Algorithm for Elliptic-Curve Discrete Logarithms",
+  `github.com/kaarelkaarelson/fast-ecdlp` (31 October 2026, version 2
+  of 1 November; Apache-2.0); Liu, Zhang and Ren, ePrint 2026/3020
+  (received 24 November 2026). The analyses read on
+  31 December and again on 2 January: A. Menezes, "Remarks on
+  subexponential-time ECDLP attacks", 18 December 2026,
   `cryptography101.ca/wp-content/uploads/ecdlp.pdf`; M. Ivezic,
   "Subexponential ECDLP Claims: No P-256 Break Shown", postquantum.com,
   26 November 2026, updated 23 December
@@ -5011,15 +5031,20 @@ Machine's copy, arXiv directly):
 ## 8. Changelog
 
 * **v2.68** (2 January 2027) — §5.1m, the elliptic-curve context
-  paragraph and its sources, after #74's review (item 10): the
-  preprints and the analyses are cited by title, author, date and
-  location; the claims are a series of five from October to December,
-  not two; the costs are the analyses' own figures (about `2^151` and
-  `2^87.5` for a 256-bit prime ignoring the hidden constants, about
-  `2^391` with them), against Pollard rho's `2^128` as every cited
-  analysis puts it, replacing a `2^126.5` that none of them gives; the
-  philly-bitdevs reference predates the December preprint and is cited
-  for the October claims only. No conclusion moves.
+  paragraph and its sources, after #74's review (item 10): the preprints
+  and the analyses are cited by title, author, date and location; the
+  claims are a series of five from October to December, not two; the
+  costs are the analyses' own figures (about `2^151` and `2^87.5` for a
+  256-bit prime ignoring the hidden constants, about `2^391` with them),
+  against Pollard rho's `2^128` as every cited analysis puts it,
+  replacing a `2^126.5` that none of them gives; MPCVault's analysis is
+  named as being of the narrower `sqrt(6)` claim for curves with
+  additional structure, with its `2^107.1` leading-term illustration and
+  the post's own reasons it bounds nothing; the philly-bitdevs reference
+  predates the December preprint and is cited for the October claims
+  only. The short commit pins of the Waystone artefacts (§7,
+  `wayscript.rs`, the vectors) are full hashes (#74, item 9). No
+  conclusion moves.
 * **v2.67** (2 January 2027) — §5.1d, corrections to v2.64 after its
   review: BIP 360 is at 0.13.0 since commit
   `19fd0174b11aaaf31b724c9ba3e5d5a026d4c2ad` of 4 December, as §5.1c

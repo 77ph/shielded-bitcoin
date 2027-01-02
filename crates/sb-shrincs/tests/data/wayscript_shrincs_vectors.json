@@ -1,5 +1,5 @@
 {
- "source": "bitcoin-2050/bitcoin-core, branch waystone, commit 2d8a60db1f08 (1 January 2027), src/test/data/wayscript_spends.json, MIT licence; the entries whose every signature is of key type 0x40 (SHRINCS alone), and one refused entry",
+ "source": "bitcoin-2050/bitcoin-core, branch waystone, commit 2d8a60db1f08255ab24e9f81c14f205df49c7bd4 (1 January 2027), src/test/data/wayscript_spends.json, MIT licence; the entries whose every signature is of key type 0x40 (SHRINCS alone), and one refused entry",
  "entries": [
   {
    "name": "key type 0x40: SHRINCS",

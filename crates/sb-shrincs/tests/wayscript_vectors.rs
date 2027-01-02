@@ -2,7 +2,7 @@
 //! implementation's spends: `tests/data/wayscript_shrincs_vectors.json`
 //! holds the entries of `src/test/data/wayscript_spends.json` of the
 //! Bitcoin Core branch `waystone` of `bitcoin-2050/bitcoin-core` (commit
-//! 2d8a60db1f08, 1 January 2027, MIT) whose every signature is of key type
+//! 2d8a60db1f08255ab24e9f81c14f205df49c7bd4, 1 January 2027, MIT) whose every signature is of key type
 //! `0x40`, SHRINCS alone, made by that branch's Python reference
 //! (`test/functional/test_framework/wayscript.py`), plus one refused entry.
 //! For each: the message this crate computes equals the file's, its hash
