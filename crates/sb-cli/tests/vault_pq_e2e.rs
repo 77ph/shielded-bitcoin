@@ -18,7 +18,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use bitcoin::ScriptBuf;
-use sb_indexer::chain::fake::{FakeHttp, Shared};
+use sb_indexer::chain::fake::{FakeElectrum, FakeHttp, Shared};
 use sb_indexer::chain::mock::MockChain;
 
 fn owner_only(path: &std::path::Path) {
@@ -125,6 +125,7 @@ fn a_shrincs_vault_pays_succeeds_and_recovers() {
     chain.push_block(vec![]);
     let shared = Shared::new(chain);
     let http = FakeHttp::start(shared.clone());
+    let electrum = FakeElectrum::start(shared.clone());
     let cli = Cli {
         data: dir.clone(),
         profile: dir.join("profile.json"),
@@ -545,6 +546,175 @@ fn a_shrincs_vault_pays_succeeds_and_recovers() {
     let state = cli.ok(&["vault-key", "--name", "operator"]);
     assert!(
         state.contains("key 3 is current, 1 of its leaves reserved") && !state.contains("pending"),
+        "{state}"
+    );
+    assert!(cli.ok(&["status"]).contains(": backed"));
+
+    // a succession with more coins on the current key than leaves left
+    // (#69): two more coins land on key 3's script (anyone can pay it; the
+    // ledger holds every output to a vault script), and the state is put
+    // at 14 leaves reserved (raising it is allowed, lowering is not): the
+    // two leaves left go to the two largest coins, the third coin moves
+    // through the stateless half, and nothing stays on the retired key
+    shared.fund(&script_hex(&vault3), 4_000);
+    shared.fund(&script_hex(&vault3), 3_000);
+    salt += 1;
+    shared.mine(salt);
+    cli.ok(&["sync"]);
+    assert_eq!(shared.utxos(&script_hex(&vault3)).len(), 3);
+    let mut w: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&state_path).unwrap()).unwrap();
+    assert_eq!(w["key_index"], 3);
+    w["counter"] = serde_json::json!(14);
+    std::fs::write(&state_path, serde_json::to_string_pretty(&w).unwrap()).unwrap();
+    withdraw(&cli, &shared, &mut salt, "alice", "500", &alice_funding);
+    cli.fails(
+        &["payouts", "--name", "operator", "--fee-rate", "1"],
+        "has 2 of its 16 leaves left",
+    );
+    let key4 = cli.ok(&["vault-key", "--name", "operator", "--index", "4"]);
+    let vault4 = field(&key4, "script:").to_string();
+    let handed = cli.ok(&[
+        "payouts",
+        "--name",
+        "operator",
+        "--fee-rate",
+        "1",
+        "--succeed",
+    ]);
+    assert!(
+        handed.contains(
+            "moves 3 coin(s) of the current key with 2 leaf(s) left: 1 through the stateless half"
+        ) && handed.contains("SHRINCS vault key 4")
+            && handed.contains("hands the vault on in"),
+        "{handed}"
+    );
+    {
+        let pool = shared.mempool.lock().unwrap();
+        assert_eq!(pool.len(), 1, "the succession alone");
+        let tx = &pool[0];
+        assert_eq!(tx.input.len(), 3, "every coin: {tx:?}");
+        let mut sizes: Vec<usize> = tx
+            .input
+            .iter()
+            .map(|i| i.witness.nth(0).unwrap().len())
+            .collect();
+        sizes.sort();
+        assert_eq!(
+            sizes[2], 5_777,
+            "the stateless half for the third coin: {sizes:?}"
+        );
+        assert!(
+            sizes[0] < 1_000 && sizes[1] < 1_000,
+            "two leaves: {sizes:?}"
+        );
+    }
+    salt += 1;
+    shared.mine(salt);
+    cli.ok(&["sync"]);
+    assert!(shared.utxos(&script_hex(&vault3)).is_empty());
+    assert_eq!(shared.utxos(&script_hex(&vault4)).len(), 1);
+    let state = cli.ok(&["vault-key", "--name", "operator"]);
+    assert!(
+        state.contains("key 4 is current, 0 of its leaves reserved") && !state.contains("pending"),
+        "{state}"
+    );
+    // the pending payout rode the succession; it is paid
+    assert!(
+        shared
+            .utxos(&script_of(&alice_funding))
+            .iter()
+            .any(|(_, v, _)| *v == 500)
+    );
+
+    // a recovery from a pending succession the node lost: the operator's
+    // word that it will never confirm, so it is not sent again first (#69);
+    // the recovery's own transaction is the only one the node gets
+    let key5 = cli.ok(&["vault-key", "--name", "operator", "--index", "5"]);
+    let vault5 = field(&key5, "script:").to_string();
+    let handed = cli.ok(&[
+        "payouts",
+        "--name",
+        "operator",
+        "--fee-rate",
+        "1",
+        "--succeed",
+    ]);
+    assert!(handed.contains("SHRINCS vault key 5"), "{handed}");
+    let lost = {
+        let mut pool = shared.mempool.lock().unwrap();
+        assert_eq!(pool.len(), 1);
+        let lost = pool[0].compute_txid();
+        pool.clear();
+        lost
+    };
+    let recovered = cli.ok(&[
+        "payouts",
+        "--name",
+        "operator",
+        "--fee-rate",
+        "1",
+        "--succeed",
+        "--recover",
+    ]);
+    assert!(
+        recovered.contains("SHRINCS vault key 5") && recovered.contains("handed on in"),
+        "{recovered}"
+    );
+    {
+        let pool = shared.mempool.lock().unwrap();
+        assert_eq!(
+            pool.len(),
+            1,
+            "the recovery alone, not the lost succession again"
+        );
+        assert_ne!(pool[0].compute_txid(), lost);
+        assert_eq!(pool[0].input[0].witness.nth(0).unwrap().len(), 5_777);
+    }
+    salt += 1;
+    shared.mine(salt);
+    cli.ok(&["sync"]);
+    assert!(shared.utxos(&script_hex(&vault4)).is_empty());
+    assert_eq!(shared.utxos(&script_hex(&vault5)).len(), 1);
+    let state = cli.ok(&["vault-key", "--name", "operator"]);
+    assert!(
+        state.contains("key 5 is current, 0 of its leaves reserved") && !state.contains("pending"),
+        "{state}"
+    );
+
+    // the Electrum publisher (#69: its spender listing was untested): a
+    // payout whose mempool half is read at an Electrum server, under the
+    // accepted split view; the leaf-reuse bound reads the address's
+    // history there, and the payment goes out through it
+    withdraw(&cli, &shared, &mut salt, "alice", "700", &alice_funding);
+    let via_electrum = format!("electrum:{}", electrum.url());
+    let paid = cli.ok(&[
+        "--publish-via",
+        &via_electrum,
+        "payouts",
+        "--name",
+        "operator",
+        "--fee-rate",
+        "1",
+        "--accept-publisher-view",
+    ]);
+    assert!(
+        paid.contains("paid in") && paid.contains("WARNING: the mempool half"),
+        "{paid}"
+    );
+    assert_eq!(shared.mempool.lock().unwrap().len(), 1);
+    salt += 1;
+    shared.mine(salt);
+    cli.ok(&["sync"]);
+    assert!(
+        shared
+            .utxos(&script_of(&alice_funding))
+            .iter()
+            .any(|(_, v, _)| *v == 700)
+    );
+    let state = cli.ok(&["vault-key", "--name", "operator"]);
+    assert!(
+        state.contains("key 5 is current, 1 of its leaves reserved"),
         "{state}"
     );
     assert!(cli.ok(&["status"]).contains(": backed"));
