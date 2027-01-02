@@ -40,3 +40,8 @@ remember them. The release's own file replaces this one when it is tagged.
   one. Swaps recorded before keep their key path. An agreement whose `v_btc` cannot pay either fixed
   spend at the agreed rate is refused at `offer` and `accept`; `--stateless` is refused under a P2WSH
   HTLC, where it was accepted and ignored.
+- **The vault key's state** (#69, point 3): the wallet file's field marks the key exhausted once the state
+  file exists, so a wallet file restored without it recovers through the stateless half instead of
+  signing from an old counter; the chain's current key is found past the gap; the backing rule counts a
+  change below the dust limit as outflow; a listing run takes the lock; a run whose first payout hands
+  the vault on stops there and says the rest waits for the succession's block.
