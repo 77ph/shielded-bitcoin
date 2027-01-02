@@ -48,3 +48,9 @@ remember them. The release's own file replaces this one when it is tagged.
 - **The anchor window's tip is the full source's** where `--chain` names one after `|`: the same chain that
   a first reveal's funding and burial are read from, so a light indexer behind the node no longer decides
   whether a transfer is inside the window. A `light:` source alone is read as before.
+- **The relayer's kept pairs, continued** (the review of #77): a pair whose commit spends an output of a
+  dead pair's commit or reveal is dropped with it in the same pass; a commit that got no answer has its
+  reveal tried at once; a refusal is the node's own verdict alone (Esplora's 4xx, Core's codes -22, -25
+  and -26, an Electrum server's error object), not a reply that failed to parse or a gateway's error; the
+  blocks are not read again while the tip is unchanged; an older ledger's entry without commit bytes is
+  the fee vault's to resend again; one log line per pair and pass.

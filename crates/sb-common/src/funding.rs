@@ -550,10 +550,12 @@ pub trait Publisher {
     }
 }
 
-/// A broadcast the node answered with a refusal — Esplora's 4xx, a
-/// JSON-RPC error object from Core or from an Electrum server: the
+/// A broadcast the node answered with a refusal — Esplora's 4xx, Core's
+/// verdict on the transaction (`sendrawtransaction`'s codes -22, -25 and
+/// -26), an Electrum server's error object for the request: the
 /// transaction never entered that node's mempool. Any other failure (a
-/// timeout, a reply that did not parse) leaves it unknown whether it did,
+/// timeout, a reply that did not parse, a gateway's error object in front
+/// of a hosted node, Core warming up) leaves it unknown whether it did,
 /// and a caller that holds the signed bytes keeps them for another try
 /// rather than treat the transaction as never sent.
 #[derive(Debug)]
@@ -570,6 +572,46 @@ impl std::error::Error for Refused {}
 /// Was this broadcast error the node's refusal, as against no answer?
 pub fn is_refusal(e: &anyhow::Error) -> bool {
     e.chain().any(|c| c.downcast_ref::<Refused>().is_some())
+}
+
+/// Is this `sendrawtransaction` error code Core's verdict on the
+/// transaction itself? -22 (`RPC_DESERIALIZATION_ERROR`: the bytes are
+/// not a transaction), -25 (`RPC_VERIFY_ERROR`: missing or spent inputs
+/// and the other consensus failures) and -26 (`RPC_VERIFY_REJECTED`: the
+/// mempool's policy). Any other code — -27 (already in the chain), -28
+/// (warming up), -32xxx (a malformed request), a gateway's own object —
+/// says nothing about whether the node took the transaction.
+pub fn core_refuses(code: i64) -> bool {
+    matches!(code, -22 | -25 | -26)
+}
+
+/// Core's `sendrawtransaction` error as the publisher reports it: refused
+/// on the node's verdict alone (`core_refuses`), anything else a plain
+/// failure.
+fn core_broadcast_error(e: crate::chain::ChainError) -> anyhow::Error {
+    match e {
+        crate::chain::ChainError::Rpc(m)
+            if crate::chain::rpc::rpc_code(&m).is_some_and(core_refuses) =>
+        {
+            anyhow::Error::new(Refused(format!("sendrawtransaction: {m}")))
+        }
+        other => anyhow!("sendrawtransaction: {other}"),
+    }
+}
+
+/// An Electrum broadcast as the publisher reports it: the server's error
+/// object for the request is its refusal; a connection failure or a reply
+/// that did not parse is a plain failure.
+fn electrum_broadcast_result(
+    r: Result<Result<Txid, String>, crate::chain::ChainError>,
+) -> Result<Txid> {
+    match r {
+        Ok(Ok(txid)) => Ok(txid),
+        Ok(Err(m)) => Err(anyhow::Error::new(Refused(format!(
+            "electrum broadcast: {m}"
+        )))),
+        Err(other) => Err(anyhow!("electrum broadcast: {other}")),
+    }
 }
 
 fn tx_from_hex(hex: &str) -> Result<Transaction> {
@@ -760,13 +802,9 @@ impl Publisher for ElectrumPublisher {
     }
 
     fn broadcast(&self, tx: &Transaction) -> Result<Txid> {
-        self.electrum.broadcast(tx).map_err(|e| match e {
-            // the server's error object is its answer
-            crate::chain::ChainError::Rpc(m) => {
-                anyhow::Error::new(Refused(format!("electrum broadcast: {m}")))
-            }
-            other => anyhow!("electrum broadcast: {other}"),
-        })
+        // the server's error object for this request is its answer; "no
+        // result" or a reply that did not parse is not
+        electrum_broadcast_result(self.electrum.broadcast_split(tx))
     }
 
     /// `scripthash.get_history` (every transaction of the script the
@@ -851,14 +889,7 @@ impl Publisher for RpcPublisher {
         let res = self
             .rpc
             .call("sendrawtransaction", serde_json::json!([hex]))
-            .map_err(|e| match e {
-                // an error object with a code is the node's answer; a body
-                // that did not parse, or no reply, is none
-                crate::chain::ChainError::Rpc(m) if crate::chain::rpc::rpc_code(&m).is_some() => {
-                    anyhow::Error::new(Refused(format!("sendrawtransaction: {m}")))
-                }
-                other => anyhow!("sendrawtransaction: {other}"),
-            })?;
+            .map_err(core_broadcast_error)?;
         res.as_str().context("txid")?.parse().context("txid")
     }
 
@@ -1449,5 +1480,76 @@ mod tests {
                 .inputs,
             vec![2]
         );
+    }
+}
+
+#[cfg(test)]
+mod refusal_tests {
+    use super::*;
+    use crate::chain::ChainError;
+
+    fn txid() -> Txid {
+        "1111111111111111111111111111111111111111111111111111111111111111"
+            .parse()
+            .unwrap()
+    }
+
+    /// The marker is found through `context`, as the callers wrap it.
+    #[test]
+    fn a_refusal_is_seen_through_context() {
+        let e = anyhow::Error::new(Refused("dust".into())).context("the commit");
+        assert!(is_refusal(&e));
+        let e = anyhow!("timed out").context("the commit");
+        assert!(!is_refusal(&e));
+    }
+
+    /// Core: the mempool's and the decoder's verdicts refuse; a gateway's
+    /// object, "already in chain", "warming up" and a body that did not
+    /// parse do not.
+    #[test]
+    fn core_refuses_on_its_verdict_alone() {
+        for (code, refused) in [
+            (-22, true),
+            (-25, true),
+            (-26, true),
+            (-27, false),
+            (-28, false),
+            (-1, false),
+            (-32600, false),
+            (504, false),
+        ] {
+            let m = format!(r#"{{"code":{code},"message":"x"}}"#);
+            let e = core_broadcast_error(ChainError::Rpc(m));
+            assert_eq!(is_refusal(&e), refused, "code {code}: {e:#}");
+        }
+        for m in ["no result", "upstream request timeout", "<html>502</html>"] {
+            assert!(!is_refusal(&core_broadcast_error(ChainError::Rpc(
+                m.into()
+            ))));
+        }
+        assert!(!is_refusal(&core_broadcast_error(ChainError::Http(
+            "connection reset".into()
+        ))));
+    }
+
+    /// Electrum: the server's error object refuses; a connection failure,
+    /// "no result" and a reply that is not a txid do not.
+    #[test]
+    fn electrum_refuses_on_the_servers_error_object_alone() {
+        assert_eq!(electrum_broadcast_result(Ok(Ok(txid()))).unwrap(), txid());
+        let e = electrum_broadcast_result(Ok(Err(
+            "the transaction was rejected by network rules".into()
+        )))
+        .unwrap_err();
+        assert!(is_refusal(&e), "{e:#}");
+        for other in [
+            ChainError::Http("electrum connection closed".into()),
+            ChainError::Rpc("no result".into()),
+            ChainError::Rpc("bad txid".into()),
+            ChainError::Decode("odd length".into()),
+        ] {
+            let e = electrum_broadcast_result(Err(other)).unwrap_err();
+            assert!(!is_refusal(&e), "{e:#}");
+        }
     }
 }
