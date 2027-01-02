@@ -3600,8 +3600,10 @@ mod tests {
         .unwrap();
         let leaf = sb_shrincs::script::leaf(key.public());
         let control = sb_shrincs::script::control_block(&[]);
-        let address =
-            sb_shrincs::script::single_leaf_address(key.public(), bitcoin::Network::Regtest);
+        let address = sb_shrincs::script::p2mr_address(
+            &sb_shrincs::script::tapleaf_hash(&leaf),
+            bitcoin::Network::Regtest,
+        );
         let spend = |counter: u64, annex: bool, leaf: &bitcoin::ScriptBuf| {
             let mut w = bitcoin::Witness::new();
             w.push(key.sign_stateful(b"m", counter).unwrap());
