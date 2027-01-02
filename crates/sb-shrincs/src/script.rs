@@ -117,8 +117,11 @@ pub fn witness(above: &[&[u8]], sig: &[u8], leaf: &Script, control: &[u8]) -> Wi
 /// shape (`[sig, (what the leaf consumes above it,) leaf, control]`):
 /// the signature is the first element in every shape [`witness`] makes,
 /// the leaf the second to last; `None` if the control block is not the
-/// branch's. What a reader of the chain uses to tell which script a
-/// spend used and which leaf of the key signed it.
+/// branch's, a witness with an annex included: the last element is taken
+/// as the control block. What a reader of the chain uses to tell which
+/// script a spend used and which leaf of the key signed it; a reader of a
+/// spend that may carry an annex takes the script with
+/// `sb_common::carrier::tapscript_of`.
 pub fn leaf_of_witness(w: &Witness) -> Option<(Vec<u8>, ScriptBuf)> {
     if w.len() < 3 {
         return None;

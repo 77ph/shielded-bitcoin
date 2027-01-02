@@ -509,7 +509,7 @@ version 2 output is anyone-can-spend where the drafts do not run.
 **Sizes.** One byte more in the head (49-byte key against 48) and one
 more in the signature (the hash-type byte) than §9; the control block
 is one byte in both. The fake node's pair for the 89-byte mint is
-§9's plus two bytes of witness, well under half a kilobyte
+§9's plus two bytes of witness, under 500 vB for the pair
 (`crates/sb-cli/tests/carrier_pq_e2e.rs`,
 `carrier_under_the_waystone_drafts_end_to_end`). No node of the drafts
 has accepted the pair yet: the drafts name their reference
