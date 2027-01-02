@@ -78,6 +78,8 @@ struct EsploraUtxo {
 #[derive(Debug, Deserialize)]
 struct EsploraStatus {
     confirmed: bool,
+    #[serde(default)]
+    block_height: Option<u32>,
 }
 
 #[derive(Clone, Debug)]
@@ -85,6 +87,10 @@ pub struct Utxo {
     pub outpoint: OutPoint,
     pub value: u64,
     pub confirmed: bool,
+    /// The height of the block the publisher shows the coin in, when it
+    /// names one (Esplora's `status.block_height`, Electrum's `height`,
+    /// `scantxoutset`'s `height`); none for a coin in the mempool.
+    pub height: Option<u32>,
 }
 
 /// A coin together with the key that can spend it.
@@ -575,6 +581,7 @@ impl Publisher for EsploraPublisher {
                     },
                     value: u.value,
                     confirmed: u.status.confirmed,
+                    height: u.status.block_height.filter(|_| u.status.confirmed),
                 })
             })
             .collect()
@@ -717,10 +724,11 @@ impl Publisher for ElectrumPublisher {
             .map_err(|e| anyhow!("electrum listunspent: {e}"))?;
         Ok(list
             .into_iter()
-            .map(|(txid, vout, value, confirmed)| Utxo {
+            .map(|(txid, vout, value, height)| Utxo {
                 outpoint: OutPoint { txid, vout },
                 value,
-                confirmed,
+                confirmed: height > 0,
+                height: (height > 0).then_some(height),
             })
             .collect())
     }
@@ -802,6 +810,7 @@ impl Publisher for RpcPublisher {
                 outpoint: OutPoint { txid, vout },
                 value: amount.to_sat(),
                 confirmed: true,
+                height: u["height"].as_u64().map(|h| h as u32),
             });
         }
         Ok(out)
@@ -1030,6 +1039,7 @@ mod tests {
             },
             value,
             confirmed,
+            height: confirmed.then_some(1),
         }
     }
 

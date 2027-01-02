@@ -298,11 +298,20 @@ depth, as the swap's funding must be before its key signs: a funding
 still in the mempool or in a shallower block is refused until then,
 since a replacement or a reorganisation could move the payment to an
 outpoint the key can no longer sign for. The depth is read in one
-chain view, the deployment's chain source, which must itself show the
-coin's block within the deployment's window; a coin the publisher
-lists but the chain source does not show is refused, not taken as
-buried, since a chain source behind the publisher or on another fork
-would otherwise let the one message name a coin at one block; a pair the wallet built
+chain view, the deployment's full chain source: the node that lists
+the coin names its block, and that block of the chain source must
+hold the coin; a coin listed without a block, a block the chain source
+has not reached, or a block of the chain source without the coin is
+refused, not taken as buried, since a chain source behind the
+publisher or on another fork would otherwise let the one message name
+a coin at one block. The block is read at any depth: until #69 the
+chain source was walked back from the tip through the deployment's
+window, and a mint's commit funded more than a window ago, which no
+anchor rule refuses, was refused for good with its coin at the commit
+address. A `light:` chain source without a full source after `|` is
+refused up front for this first reveal, since a light block holds the
+deployment's own transactions and not a plain payment to a commit
+address; with one, the full source is read; a pair the wallet built
 itself records its message for its own unconfirmed commit, which only
 the wallet could replace), and signs once. A reveal already signed is
 never signed again: its bytes are kept in the record before the
@@ -379,7 +388,9 @@ answer "never signed" is a negative proven from what was read, so a
 view that cannot be complete refuses instead of signing: a backend
 that cannot list an address's history (Core's `scantxoutset` RPC
 without a wallet; Esplora and Electrum can), a light chain source
-that serves blocks in part, a block the source lacks, a chain source
+without a full source after `|` (with one, the full source is read;
+a light block holds the deployment's transactions only), a block the
+source lacks, a chain source
 whose tip is below the deployment's activation, or an Esplora list
 shorter than the count the server reports for the address (Esplora
 caps its mempool page; the counts are read first and each list is

@@ -593,7 +593,7 @@ impl Electrum {
     pub fn listunspent(
         &self,
         script: &ScriptBuf,
-    ) -> Result<Vec<(Txid, u32, u64, bool)>, ChainError> {
+    ) -> Result<Vec<(Txid, u32, u64, u32)>, ChainError> {
         let v = self.call(
             "blockchain.scripthash.listunspent",
             json!([Self::scripthash(script)]),
@@ -611,8 +611,9 @@ impl Electrum {
             let value = u["value"]
                 .as_u64()
                 .ok_or_else(|| ChainError::Rpc("value".into()))?;
-            let confirmed = u["height"].as_u64().unwrap_or(0) > 0;
-            out.push((txid, vout, value, confirmed));
+            // the block's height; 0 (or, on some servers, -1) in the mempool
+            let height = u["height"].as_u64().unwrap_or(0) as u32;
+            out.push((txid, vout, value, height));
         }
         Ok(out)
     }

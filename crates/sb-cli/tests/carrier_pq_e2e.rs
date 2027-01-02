@@ -452,6 +452,28 @@ fn carrier_under_the_drafted_rules_end_to_end() {
     );
     assert!(split.contains("--accept-publisher-view"), "{split}");
     assert_eq!(std::fs::read_to_string(&entry_path).unwrap(), entry);
+    // a light chain source without a full source after `|` cannot show a
+    // plain payment to the commit address: refused by name before the
+    // light source is asked anything (the one named here does not exist)
+    let light = Cli {
+        data: cli.data.clone(),
+        profile: cli.profile.clone(),
+        chain: "light:http://127.0.0.1:9/none".into(),
+    };
+    light.fails(
+        &[
+            "publish",
+            &label,
+            "--name",
+            "alice",
+            "--reveal",
+            "--publish-via",
+            &cli.chain,
+            "--accept-publisher-view",
+        ],
+        "a light one with no full source",
+    );
+    assert_eq!(std::fs::read_to_string(&entry_path).unwrap(), entry);
     // the command line's fee rate does not move the reveal: the recorded one signs
     let revealed = cli.ok(&[
         "publish",
@@ -798,6 +820,72 @@ fn carrier_under_the_drafted_rules_end_to_end() {
     // 2500 after the externally funded reveal, 300 from the refused-then-resent
     // pair, 300 relayed
     assert_eq!(balance(&cli.ok(&["scan", "--name", "bob"])), 3100);
+    let status = cli.ok(&["status"]);
+    assert!(
+        status.contains(": backed") && !status.contains("breach"),
+        "{status}"
+    );
+
+    // a mint's commit funded from outside and revealed more than a window
+    // (100 blocks) later: no anchor rule refuses a mint, and the funding's
+    // block is read where the publisher puts it, at any depth (#69)
+    let built = cli.ok(&[
+        "mint",
+        "--name",
+        "alice",
+        "--amount",
+        "2000",
+        "--fee-rate",
+        "1",
+        "--no-broadcast",
+    ]);
+    assert!(built.contains("witness carrier: commit output"), "{built}");
+    let deep_label = outbox_label(&built);
+    let commit_line = built
+        .lines()
+        .find(|l| l.starts_with("witness carrier"))
+        .unwrap();
+    let value: u64 = commit_line
+        .split_whitespace()
+        .nth(4)
+        .unwrap()
+        .parse()
+        .unwrap();
+    let commit_addr = commit_line
+        .split(" to ")
+        .nth(1)
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .to_string();
+    cli.ok(&[
+        "fund-send",
+        "--name",
+        "bob",
+        "--to",
+        &commit_addr,
+        "--amount",
+        &value.to_string(),
+        "--fee-rate",
+        "1",
+    ]);
+    shared.mine(3000);
+    for salt in 3001..3111 {
+        shared.mine(salt);
+    }
+    let deep = cli.ok(&["publish", &deep_label, "--name", "alice", "--reveal"]);
+    assert!(deep.contains("reveal "), "{deep}");
+    {
+        let pool = shared.mempool.lock().unwrap();
+        assert_eq!(
+            pool.len(),
+            1,
+            "the reveal of the mint funded 111 blocks ago"
+        );
+    }
+    shared.mine(3200);
+    cli.ok(&["sync"]);
     let status = cli.ok(&["status"]);
     assert!(
         status.contains(": backed") && !status.contains("breach"),
