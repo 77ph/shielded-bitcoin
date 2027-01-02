@@ -1,4 +1,4 @@
-# Swap extension profile (draft v0.1)
+# Swap extension profile (draft v0.2)
 
 An atomic swap between a shielded note and transparent Bitcoin through
 the reserved leaf slot `h_aux` and a standard Bitcoin HTLC: the paper's
@@ -451,3 +451,7 @@ replay, an HTLC claim with a wrong preimage rejected by the node.
 * **v0.1** — initial draft: in-circuit SHA-256 lock, keyless locked-note
   nullifier, kind `0x03` with a 64-byte aux section, `h_anchor` as the
   18th public input, the X/Y protocol with `T_htlc + Δ ≤ t_refund`.
+* **v0.2** (2 January 2027) — §9 step 3: under a SHRINCS HTLC the key's
+  path carries a random value kept in the party's swap record (#69), and
+  `offer` and `accept` refuse a value that cannot pay either fixed spend
+  at the agreed rate.
