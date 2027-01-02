@@ -58,3 +58,9 @@ remember them. The release's own file replaces this one when it is tagged.
   is at most the tip, as the pending rule, the vault and the wallet count; the kept-pair pass counted the
   tip itself as one deep and so ended a pair, and freed its nullifiers, one block before the pending rule
   released them.
+- **Fee vault, two pending-entry corrections** (#87): a reclaim whose transfer is accepted in a carrier not
+  the vault's is settled (the vault's notes moved to the client all the same), where it was reverted and the
+  credit given back for a payment made; a draw or reclaim whose carrier the network reports in a block while
+  replay has not accepted its transfer (the anchor left the window before the carrier was mined) is reverted
+  `K_min` blocks after the first such answer, where it stayed charged and pending for ever. The ledger entry
+  gains an optional `carrier_in_chain_at`; older ledgers load unchanged.
