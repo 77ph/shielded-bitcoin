@@ -2084,12 +2084,16 @@ fn seen_leaf_bound(
     let mut bound = 0u64;
     for tx in publisher.spenders_seen(address, outpoints)? {
         for input in &tx.input {
-            let Some((sig, script)) = sb_shrincs::script::leaf_of_witness(&input.witness) else {
-                continue;
-            };
-            if script != leaf {
+            // the leaf as the consensus reads it, annex-aware (the script
+            // before the control block, or before the control block and
+            // an annex); a spend of the leaf behind an annex is a spend
+            // of the leaf, and its signature is the first witness item
+            if sb_indexer::carrier::tapscript_of(&input.witness).as_ref() != Some(&leaf) {
                 continue;
             }
+            let Some(sig) = input.witness.nth(0).map(|s| s.to_vec()) else {
+                continue;
+            };
             let Some(depth) = sb_shrincs::leaf_depth(&sig) else {
                 continue;
             };
@@ -3732,6 +3736,90 @@ mod tests {
         assert_eq!(
             PublishMode::pick(false, None, Some("v".into()), Some(9)).name(),
             "fee-vault"
+        );
+    }
+
+    /// A publisher whose node shows the transactions given, nothing else.
+    struct Shows(Vec<bitcoin::Transaction>);
+    impl funding::Publisher for Shows {
+        fn utxos(&self, _address: &bitcoin::Address) -> Result<Vec<funding::Utxo>> {
+            Ok(vec![])
+        }
+        fn spenders_seen(
+            &self,
+            _address: &bitcoin::Address,
+            _outpoints: &[bitcoin::OutPoint],
+        ) -> Result<Vec<bitcoin::Transaction>> {
+            Ok(self.0.clone())
+        }
+        fn broadcast(&self, tx: &bitcoin::Transaction) -> Result<bitcoin::Txid> {
+            Ok(tx.compute_txid())
+        }
+    }
+
+    /// The node-side bound on the vault key's counter reads a spend of the
+    /// leaf behind a BIP 341 annex as it reads one without: the leaf is
+    /// located as the consensus locates it, and the signature is the first
+    /// witness item. A reader that wants the control block last misses the
+    /// annexed spend, and a copy of the wallet would sign the leaf again.
+    #[test]
+    fn the_leaf_bound_sees_an_annexed_spend() {
+        let key = sb_shrincs::Key::derive(
+            &[7u8; 32],
+            "sb/v1/vault/shrincs/0",
+            sb_shrincs::Structure::vault(),
+        )
+        .unwrap();
+        let leaf = sb_shrincs::script::leaf(key.public());
+        let control = sb_shrincs::script::control_block(&[]);
+        let address = sb_shrincs::script::p2mr_address(
+            &sb_shrincs::script::tapleaf_hash(&leaf),
+            bitcoin::Network::Regtest,
+        );
+        let spend = |counter: u64, annex: bool, leaf: &bitcoin::ScriptBuf| {
+            let mut w = bitcoin::Witness::new();
+            w.push(key.sign_stateful(b"m", counter).unwrap());
+            w.push(leaf.as_bytes());
+            w.push(&control);
+            if annex {
+                w.push([0x50u8, 9, 9]);
+            }
+            bitcoin::Transaction {
+                version: bitcoin::transaction::Version::TWO,
+                lock_time: bitcoin::absolute::LockTime::ZERO,
+                input: vec![bitcoin::TxIn {
+                    previous_output: bitcoin::OutPoint::null(),
+                    script_sig: bitcoin::ScriptBuf::new(),
+                    sequence: bitcoin::Sequence::MAX,
+                    witness: w,
+                }],
+                output: vec![],
+            }
+        };
+        let annexed = spend(5, true, &leaf);
+        assert!(
+            sb_shrincs::script::leaf_of_witness(&annexed.input[0].witness).is_none(),
+            "the lenient reader does not see the leaf behind the annex"
+        );
+        let bound = seen_leaf_bound(&Shows(vec![annexed]), &key, &address, &[]).unwrap();
+        assert_eq!(bound, 6, "counter 5 used: the next is 6");
+        let plain = spend(2, false, &leaf);
+        assert_eq!(
+            seen_leaf_bound(&Shows(vec![plain]), &key, &address, &[]).unwrap(),
+            3
+        );
+        // another key's leaf, annexed or not, is not this key's use
+        let other = sb_shrincs::Key::derive(
+            &[8u8; 32],
+            "sb/v1/vault/shrincs/0",
+            sb_shrincs::Structure::vault(),
+        )
+        .unwrap();
+        let other_leaf = sb_shrincs::script::leaf(other.public());
+        let foreign = spend(9, true, &other_leaf);
+        assert_eq!(
+            seen_leaf_bound(&Shows(vec![foreign]), &key, &address, &[]).unwrap(),
+            0
         );
     }
 }
