@@ -1,4 +1,4 @@
-# What remains of §22, and why not now (draft v0.7)
+# What remains of §22, and why not now (draft v0.8)
 
 Status: a closing document for the paper's §22, the companion of the
 roadmap. Every item of §22 now ends in one of two ways: as an
@@ -134,13 +134,18 @@ simulation-extractable, so that the caveat of §14.3 actually closes,
 and (c) a carrier limit exists under which 16–32 bytes decide
 standardness. None of the three holds on 29 October 2026.
 
-A fourth condition since 30 December 2026: both systems are
+A fourth reason not to, since 30 December 2026: both systems are
 pairing-based, and the US follow-up statement of that day puts
 "Elliptic Curve Pairing-based cryptography" among the three classes
 that "are the most vulnerable and should be mitigated immediately"
-(`POST-QUANTUM.md` §5.1c, v2.63). No attack is stated, and nothing
-here can check one; but a lever worth at most 32 bytes is not pulled
-by moving onto the class an official text asks to leave first.
+(`POST-QUANTUM.md` §5.1c, v2.63). The paper's family is already on
+that class (Groth16 on BLS12-381), so a switch would not move it onto
+the class but keep it there, with a new pairing-based system and a new
+setup. No attack is stated, and nothing here can check one; but a
+lever worth at most 32 bytes is not pulled by building a new system on
+the class an official text asks to leave first. While the statement
+stands, a fourth condition joins (a)–(c): (d) pairing-based
+cryptography is off the list of classes to leave.
 
 ## 2. Certified-recipient lineage (§22.4, Appendix D)
 
@@ -622,6 +627,11 @@ Measurements: `experiments/twochain` (both 2-chains, `--prove`) and
 
 ## 6. Changelog
 
+* **v0.8** (1 January 2027) — §1, corrections to v0.7 after its
+  review: the paper's family is already on pairings, so Polymath and
+  Pari would be a new system on the class, not a move onto it; the
+  statement is a fourth reason, and the condition it sets is stated
+  as (d). No figure changes.
 * **v0.7** (31 December 2026) — §1: a fourth condition for Polymath
   and Pari, both pairing-based, from the US follow-up statement of
   30 December. No figure changes.
