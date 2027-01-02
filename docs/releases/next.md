@@ -11,6 +11,25 @@ remember them. The release's own file replaces this one when it is tagged.
   note trees with no error on either side. **A succession on a deployment needs its readers on this
   version first.** `signet-dev-3` has had no succession and stays on its one vault script until the
   README's install line names a release with this rule (#55).
+- **Deployment files are read strictly** (#21, #28, #29; both families). `const_salt` must be the salt
+  derived from the deployment's name (`SaltMismatch` otherwise; it was a convention the loader never
+  checked), and a field the reader does not know is an error (a misspelt field used to be ignored). Every
+  command that follows a deployment prints one line on stderr: the name, an identifier over the whole file
+  as it is written back, whether the setup is the insecure one, the vault script (and for Variant A whether
+  the replay keys are pinned); `--expect-deployment <id>` (or `SB_EXPECT_DEPLOYMENT`) refuses a file with
+  another identifier. The shipped files under `deployments/` load unchanged, with the identifiers pinned
+  by tests. A hand-edited file that `0.1.0-pre.2` accepted can be refused by this release if it carries a
+  salt not derived from its name or a field the reader does not know.
+- **Variant A: a deployment pins the replay chain's key set** (#22, `replay_pin`, optional; a client's
+  check, not a rule of replay, so no saved state changes). `replay-decide` refuses key files whose pin
+  differs and refuses to decide under a deployment that pins nothing unless `--unpinned-keys` is given
+  (with a warning); `replay-prove` prints the pin and refuses a differing one. `signet-a-3` carries its
+  pin. `deployments/signet-a-2.json` is removed (#24): superseded by `signet-a-3`, of a profile the code
+  already refused to load; the run records that name it stay.
+- **A new published crate, `shbtc-shrincs`** (#59; `crates/sb-shrincs`, library `sb_shrincs`): the
+  common, indexer and command-line crates depend on it, so the release publishes it too. Its first upload
+  is by hand from the release's tag, before the workflow's run (`docs/RELEASES.md`, the steps for a crate
+  that joins in a later release).
 - **A vault under the drafted rules** (`docs/POST-QUANTUM.md` §5.1k; #51, #57, #60, #62): the vault key's
   signer, its counter bound read from one coherent chain, and the refusal of a publisher that is not the
   chain source's node unless `sb payouts --accept-publisher-view` is given. None of this touches a
