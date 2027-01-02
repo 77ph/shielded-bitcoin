@@ -326,6 +326,39 @@ fn handle_http(mut conn: TcpStream, s: &Shared) {
     }
 }
 
+/// The confirmed history of an address, newest first, 25 a page, paged by
+/// the last txid seen (Esplora's `/address/:addr/txs/chain[/:last]`).
+fn address_history(s: &Shared, addr: &str, after: Option<&str>) -> (u16, &'static str, Vec<u8>) {
+    let script = addr
+        .parse::<bitcoin::Address<bitcoin::address::NetworkUnchecked>>()
+        .map(|a| a.assume_checked().script_pubkey())
+        .unwrap_or_default();
+    let mut confirmed: Vec<(Transaction, u32)> = s
+        .txs_touching(&script)
+        .into_iter()
+        .filter_map(|(t, h)| h.map(|h| (t, h)))
+        .collect();
+    confirmed.sort_by_key(|(_, h)| std::cmp::Reverse(*h));
+    let skip = match after {
+        Some(l) => confirmed
+            .iter()
+            .position(|(t, _)| t.compute_txid().to_string() == l)
+            .map(|i| i + 1)
+            .unwrap_or(confirmed.len()),
+        None => 0,
+    };
+    let list: Vec<Value> = confirmed
+        .iter()
+        .skip(skip)
+        .take(25)
+        .map(|(t, h)| {
+            json!({"txid": t.compute_txid().to_string(),
+                   "status": {"confirmed": true, "block_height": h}})
+        })
+        .collect();
+    (200, "application/json", serde_json::to_vec(&list).unwrap())
+}
+
 fn esplora(s: &Shared, path: &str) -> (u16, &'static str, Vec<u8>) {
     let chain = s.chain.lock().unwrap();
     let text = |t: String| (200u16, "text/plain", t.into_bytes());
@@ -355,6 +388,24 @@ fn esplora(s: &Shared, path: &str) -> (u16, &'static str, Vec<u8>) {
             Some(b) => (200, "application/octet-stream", serialize(&b)),
             None => (404, "text/plain", b"Block not found".to_vec()),
         },
+        // Esplora's address summary: the counts of confirmed and
+        // unconfirmed transactions touching the address
+        ["address", addr] => {
+            drop(chain);
+            let script = addr
+                .parse::<bitcoin::Address<bitcoin::address::NetworkUnchecked>>()
+                .map(|a| a.assume_checked().script_pubkey())
+                .unwrap_or_default();
+            let all = s.txs_touching(&script);
+            let confirmed = all.iter().filter(|(_, h)| h.is_some()).count();
+            let unconfirmed = all.len() - confirmed;
+            let v = json!({
+                "address": addr,
+                "chain_stats": {"tx_count": confirmed},
+                "mempool_stats": {"tx_count": unconfirmed},
+            });
+            (200, "application/json", serde_json::to_vec(&v).unwrap())
+        }
         ["address", addr, "utxo"] => {
             drop(chain);
             let script = addr
@@ -370,6 +421,16 @@ fn esplora(s: &Shared, path: &str) -> (u16, &'static str, Vec<u8>) {
                 })
                 .collect();
             (200, "application/json", serde_json::to_vec(&list).unwrap())
+        }
+        // the confirmed history, newest first, 25 a page, paged by the
+        // last txid seen (Esplora's shape)
+        ["address", addr, "txs", "chain"] => {
+            drop(chain);
+            address_history(s, addr, None)
+        }
+        ["address", addr, "txs", "chain", last] => {
+            drop(chain);
+            address_history(s, addr, Some(last))
         }
         ["address", addr, "txs", "mempool"] => {
             drop(chain);

@@ -36,6 +36,7 @@
 
 pub mod script;
 pub mod sighash;
+pub mod wayscript;
 
 use hkdf::Hkdf;
 use sha2::Sha256;
@@ -203,11 +204,19 @@ impl Key {
     /// At or past the last leaf this returns [`Error::Exhausted`] and no
     /// signature.
     pub fn sign_stateful(&self, msg: &[u8], counter: u64) -> Result<Vec<u8>, Error> {
+        self.sign_stateful_in(msg, counter, CTX)
+    }
+
+    /// [`Self::sign_stateful`] under another context string: the rules of
+    /// Wayscript use `bitcoin0` ([`crate::wayscript::CTX`]), the branch's
+    /// `bitcoin/tapscript` ([`CTX`]). A signature under one context is not
+    /// valid under another, which is what a context is for (BIP 363).
+    pub fn sign_stateful_in(&self, msg: &[u8], counter: u64, ctx: &[u8]) -> Result<Vec<u8>, Error> {
         let leaves = self.structure.leaves();
         if counter >= leaves {
             return Err(Error::Exhausted { counter, leaves });
         }
-        let sig = shrincs::sign(msg, CTX, &self.secret, Some(counter), None)?;
+        let sig = shrincs::sign(msg, ctx, &self.secret, Some(counter), None)?;
         if !sig.is_stateful() {
             return Err(Error::NotStateful(counter));
         }
@@ -218,7 +227,17 @@ impl Key {
     /// the recovery path. With `rand`, hedged; without, deterministic (the
     /// reference's `opt_rand=None`).
     pub fn sign_stateless(&self, msg: &[u8], rand: Option<&[u8; 16]>) -> Result<Vec<u8>, Error> {
-        let sig = shrincs::sign(msg, CTX, &self.secret, None, rand)?;
+        self.sign_stateless_in(msg, rand, CTX)
+    }
+
+    /// [`Self::sign_stateless`] under another context string.
+    pub fn sign_stateless_in(
+        &self,
+        msg: &[u8],
+        rand: Option<&[u8; 16]>,
+        ctx: &[u8],
+    ) -> Result<Vec<u8>, Error> {
+        let sig = shrincs::sign(msg, ctx, &self.secret, None, rand)?;
         if !sig.is_stateless() {
             // a stateful signature here would be a leaf spent outside the
             // counter's bookkeeping: refused, release build included
@@ -230,7 +249,12 @@ impl Key {
 
 /// Does `sig` sign `msg` under `pk` and [`CTX`]? Either half.
 pub fn verify(pk: &[u8; PUBLIC_KEY_SIZE], msg: &[u8], sig: &[u8]) -> bool {
-    shrincs::verify(msg, sig, CTX, pk)
+    verify_in(pk, msg, sig, CTX)
+}
+
+/// [`verify`] under another context string.
+pub fn verify_in(pk: &[u8; PUBLIC_KEY_SIZE], msg: &[u8], sig: &[u8], ctx: &[u8]) -> bool {
+    shrincs::verify(msg, sig, ctx, pk)
 }
 
 /// The byte length of the stateful signature `counter` makes under
