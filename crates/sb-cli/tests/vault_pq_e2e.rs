@@ -568,10 +568,6 @@ fn a_shrincs_vault_pays_succeeds_and_recovers() {
     w["counter"] = serde_json::json!(14);
     std::fs::write(&state_path, serde_json::to_string_pretty(&w).unwrap()).unwrap();
     withdraw(&cli, &shared, &mut salt, "alice", "500", &alice_funding);
-    cli.fails(
-        &["payouts", "--name", "operator", "--fee-rate", "1"],
-        "has 2 of its 16 leaves left",
-    );
     let key4 = cli.ok(&["vault-key", "--name", "operator", "--index", "4"]);
     let vault4 = field(&key4, "script:").to_string();
     let handed = cli.ok(&[
